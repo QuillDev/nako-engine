@@ -32,6 +32,8 @@ pub linear struct App {
     /// What the steps since the last draw took, and when the last one ended.
     cost: editor.Cost = editor.Cost {}
     stepped: f64 = 0.0
+    /// Whether the last draw was put off because the graphics card is behind.
+    is_late: bool = false
     renderer: Option<gfx.Renderer> = .None
     resources: gfx.Resources
 }
@@ -85,7 +87,10 @@ fn App.draw(mut s: App, scale: f32, now: f64) -> bool needs { gfx.Driver, Page }
     }
     let frame = s.e.frame(scale)
     let built = Page.now()
-    if gfx.show(mut s.renderer, .Canvas, frame, mut s.resources, w, h).is_none() { if s.e.status.is_empty() { s.e.status = NO_3D } }
+    let shown = gfx.show(mut s.renderer, .Canvas, frame, mut s.resources, w, h)
+    s.is_late = shown == .Some(false)
+    if s.is_late { return false }
+    if shown.is_none() { if s.e.status.is_empty() { s.e.status = NO_3D } }
     else if s.e.status == NO_3D { s.e.status = "" }
     let sent = Page.now()
     cost.build = (built - from).to_f32()

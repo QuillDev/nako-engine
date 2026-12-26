@@ -200,15 +200,17 @@ pub fn nako_model(at: u64, name: [u8], file: [u8]) {
     std.hot.box_put(at, move o)
 }
 
-/// Draws the scene. Returns 1 while it plays, plus 2 when the panels need drawing again and 4 when there is a recording to save.
+/// Draws the scene. Returns 1 while it plays, plus 2 when the panels need drawing again, 4 when there is a recording to save and 8 when nothing else will draw the frame it put off.
 @export("nako_draw")
 pub fn nako_draw(at: u64, scale: f32, now: f64) -> u32 {
     let o = std.hot.box_take<Open>(at)
     let changed = provide { webgl.Gl, Page } { provide { webgl.Renderer } { o.app.draw(scale, now) } }
     let plays = o.app.e.play.is_some()
     let keeps = o.app.e.wants_recording
+    // While it plays or measures, the next step is on its way already. A second one would draw twice in a frame.
+    let is_late = o.app.is_late && !plays && !o.app.e.is_measuring()
     std.hot.box_put(at, move o)
-    (if plays { 1u32 } else { 0u32 }) | (if changed { 2u32 } else { 0u32 }) | (if keeps { 4u32 } else { 0u32 })
+    (if plays { 1u32 } else { 0u32 }) | (if changed { 2u32 } else { 0u32 }) | (if keeps { 4u32 } else { 0u32 }) | (if is_late { 8u32 } else { 0u32 })
 }
 
 /// Copies out the recording to save and returns its length. Asking without room for it keeps it.

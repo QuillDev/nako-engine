@@ -22,6 +22,7 @@ export async function openWindow(...args) {
     document.documentElement.dataset.plays = (state & 1) > 0
     if (state & 2) wake()
     if (state & 4) keep()
+    if (state & 8) requestAnimationFrame(wake)
   }
   // The frame just returned points into Blood's memory, so the scene waits until it has been used.
   own.step = (...args) => { const result = run(...args); queueMicrotask(draw); return result }
