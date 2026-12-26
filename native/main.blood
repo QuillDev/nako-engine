@@ -7,7 +7,7 @@ fn named(key: input.Key) -> (str, ui.KeyIn) {
         .Backspace => ("Backspace", .Backspace), .Delete => ("Delete", .Delete)
         .Home => ("Home", .Home), .End => ("End", .End), .PageUp => ("PageUp", .PageUp), .PageDown => ("PageDown", .PageDown)
         .Left => ("ArrowLeft", .Left), .Right => ("ArrowRight", .Right), .Up => ("ArrowUp", .Up), .Down => ("ArrowDown", .Down)
-        .Function(n) => ("", .F { n: n.to_u8() })
+        .Function(n) => ("F$n", .F { n: n.to_u8() })
     }
 }
 
@@ -125,6 +125,7 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
         }
         let .Some((w, h)) = win.size() else { wait = true; continue }
         let scale = win.scale()
+        e.scale = scale
         let (width, height) = (std.f32.max(1.0, std.f32.round(w.to_f32() / scale)), std.f32.max(1.0, std.f32.round(h.to_f32() / scale)))
         if width != e.window.w || height != e.window.h {
             e.window = nako.ui.spot(0.0, 0.0, width, height)
@@ -147,8 +148,10 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
             }
         }
         let frame = frame(e, shell, scene, scale) ?? return 3
+        let cpu = std.perf.now_ns() - now
         let shown = win.present(frame)
-        wait = shown.is_some() && e.play.is_none() && !scene.wants_frame_now()
+        if e.stats.is_on && shown.is_some() { e.stats.add(now.to_f64() / 1000000.0, cpu.to_f64() / 1000000.0, win.report()) }
+        wait = shown.is_some() && e.play.is_none() && !e.stats.is_on && !scene.wants_frame_now()
     }
 }
 

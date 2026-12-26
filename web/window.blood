@@ -79,7 +79,7 @@ pub fn step_surface(at: u64, now: u64, kind: u32, mods: u32, a: i32, b: i32, mut
         header = o.surface.step(mut o.app.e, now, 0u32, 0u32, 0, 0)
     }
     o.app.save()
-    if o.app.e.play.is_some() { header.wakeup = .Now }
+    if o.app.e.play.is_some() || o.app.e.stats.is_on { header.wakeup = .Now }
     std.hot.box_put(at, move o)
     ui.web.write_header(header, mut out)
 }
@@ -197,9 +197,9 @@ pub fn nako_model(at: u64, name: [u8], file: [u8]) {
 
 /// Draws the scene. Returns 1 while it plays, plus 2 when the panels need drawing again.
 @export("nako_draw")
-pub fn nako_draw(at: u64, scale: f32) -> u32 {
+pub fn nako_draw(at: u64, scale: f32, now: f64, cpu: f64) -> u32 {
     let o = std.hot.box_take<Open>(at)
-    let changed = provide { webgl.Gl } { provide { webgl.Renderer } { o.app.draw(scale) } }
+    let changed = provide { webgl.Gl } { provide { webgl.Renderer } { o.app.draw(scale, now, cpu) } }
     let plays = o.app.e.play.is_some()
     std.hot.box_put(at, move o)
     (if plays { 1u32 } else { 0u32 }) | (if changed { 2u32 } else { 0u32 })

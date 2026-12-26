@@ -55,9 +55,11 @@ fn App.load(mut s: App, name: str, file: [u8]) {
     s.e.status = ""
 }
 
+/// `now` is the time of the browser's frame, and `cpu` what our own code took since the last draw, both in milliseconds.
 /// The canvas lies under the panels, which the page draws. True when what they say changed.
-fn App.draw(mut s: App, scale: f32) -> bool needs { gfx.Driver } {
+fn App.draw(mut s: App, scale: f32, now: f64, cpu: f64) -> bool needs { gfx.Driver } {
     let (w, h) = (std.f32.round(s.e.window.w * scale).to_u32(), std.f32.round(s.e.window.h * scale).to_u32())
+    s.e.scale = scale
     let was = s.e.status.clone()
     for c in s.e.index.changes(s.e.world) {
         match c {
@@ -67,6 +69,7 @@ fn App.draw(mut s: App, scale: f32) -> bool needs { gfx.Driver } {
     }
     if gfx.show(mut s.renderer, .Canvas, s.e.frame(scale), mut s.resources, w, h).is_none() { if s.e.status.is_empty() { s.e.status = NO_3D } }
     else if s.e.status == NO_3D { s.e.status = "" }
+    if s.e.stats.is_on && s.renderer is .Some(r) { s.e.stats.add(now, cpu, r.report()) }
     s.e.status != was
 }
 

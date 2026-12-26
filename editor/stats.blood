@@ -1,0 +1,71 @@
+/// The performance figures F3 shows.
+namespace editor
+
+const EVERY_MS: f64 = 500.0
+
+/// `at` is when the last frame was and `from` when this count began. The rest of the first group is counted since then, and the second is what shows.
+struct Stats {
+    is_on: bool = false
+    at: f64 = 0.0
+    from: f64 = 0.0
+    frames: u64 = 0
+    longest: f64 = 0.0
+    work: f64 = 0.0
+
+    is_ready: bool = false
+    frame_ms: f64 = 0.0
+    slowest: f64 = 0.0
+    cpu_ms: f64 = 0.0
+    report: gfx.Report = gfx.Report {}
+}
+
+/// Call this after each frame. `now` is in milliseconds, and `cpu` is what our own code took. A second draw at the same time adds only its work.
+fn Stats.add(mut s: Stats, now: f64, cpu: f64, move report: gfx.Report) {
+    if s.at == 0.0 { s.at = now; s.from = now; return }
+    s.work += cpu
+    if now <= s.at { return }
+    s.longest = std.f64.max(s.longest, now - s.at)
+    s.at = now
+    s.frames += 1
+    if now - s.from < EVERY_MS { return }
+    let n = s.frames.to_f64()
+    let next = Stats { is_on: true, is_ready: true, at: now, from: now, frame_ms: (now - s.from) / n, slowest: s.longest, cpu_ms: s.work / n, report: move report }
+    s = move next
+}
+
+fn ms(v: f64) -> str { "${nako.ui.digits(v, 1, false)} ms" }
+fn count(v: Option<u64>) -> str { if v is .Some(n) { nako.ui.digits(n.to_f64(), 0, true) } else { "Unknown" } }
+
+fn Editor.draw_stats(mut e: Editor) {
+    if !e.stats.is_on { return }
+    let r = e.stats.report.clone()
+    let rows: Vec<(str, str)> = [("FPS", "Measuring")]
+    if e.stats.is_ready {
+        let v = e.view()
+        let cubes = e.world.objects.len() - e.index.models.len()
+        rows = [
+            ("FPS", nako.ui.digits(1000.0 / e.stats.frame_ms, 0, false))
+            ("Frame", ms(e.stats.frame_ms))
+            ("Slowest frame", ms(e.stats.slowest))
+            ("CPU", ms(e.stats.cpu_ms))
+            ("GPU", if r.gpu_ms is .Some(t) { ms(t.to_f64()) } else { "Unknown" })
+            ("Draw calls", count(r.calls))
+            ("Triangles", count(r.triangles))
+            ("Cubes drawn", "${count(r.spots)} of ${count(.Some(cubes))}")
+            ("Size", "${(v.w * e.scale).to_u64()} × ${(v.h * e.scale).to_u64()}")
+            ("Renderer", match r.backend { .Vulkan => "Vulkan", .Metal => "Metal", .WebGl => "WebGL", .Cpu => "CPU" }),
+        ]
+    }
+    let named = !r.card.is_empty() && e.stats.is_ready
+    let view = e.view()
+    let at = nako.ui.spot(view.x + 12.0, view.y + 12.0, 300.0, rows.len().to_f32() * 20.0 + (if named { 36.0 } else { 16.0 }))
+    e.paper.open(at)
+    e.paper.block(at, nako.ui.PAPER, 8.0)
+    let col = nako.ui.Column { at: nako.ui.spot(at.x + 12.0, at.y + 8.0, at.w - 24.0, at.h), gap: 0.0 }
+    for (label, text) in rows {
+        let own = col.next(20.0)
+        e.paper.write(own, label, nako.ui.Type { ink: nako.ui.GREY })
+        e.paper.write(nako.ui.spot(own.x + 110.0, own.y, own.w - 110.0, own.h), text, nako.ui.Type {})
+    }
+    if named { let own = col.next(20.0); e.paper.write(own, e.paper.short(r.card, 13.0, nako.ui.REGULAR, own.w), nako.ui.Type {}) }
+}

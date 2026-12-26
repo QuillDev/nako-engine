@@ -23,6 +23,9 @@ struct Editor {
     /// What to say instead of showing the scene.
     status: str = ""
     wants_save: bool = false
+    stats: Stats = Stats {}
+    /// Pixels per point.
+    scale: f32 = 1.0
     note: str = ""
 }
 
@@ -117,7 +120,11 @@ fn Editor.compose(mut e: Editor) {
         let view = e.view()
         e.paper.write(view, e.status, nako.ui.Type { size: 14.0, ink: nako.ui.GREY, align: .Center })
     }
-    if e.play.is_some() { return }
+    if e.play.is_none() { e.draw_panels() }
+    e.draw_stats()
+}
+
+fn Editor.draw_panels(mut e: Editor) {
     e.draw_picked()
     if e.is_narrow() { return }
     e.draw_objects()

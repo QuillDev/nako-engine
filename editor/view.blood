@@ -79,6 +79,7 @@ fn Editor.lean(mut e: Editor, right: f32, ahead: f32) {
 }
 /// Does what a key is for. False leaves it to a field or a button.
 fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
+    if key == "F3" { e.stats = Stats { is_on: !e.stats.is_on }; return true }
     if cmd {
         if key == "s" { e.on(.Save); return true }
         if key == "d" && e.play.is_none() && !typing { e.on(.Copy); return true }
