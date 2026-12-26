@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 OUT=${1:?usage: build-web.sh OUT}
-BLOOD=${BLOOD:-$HOME/.blood/toolchains/v0.0.23/blood}
+BLOOD=${BLOOD:-$HOME/.blood/toolchains/v0.0.24/blood}
 kit=nako-ui/kit/web/js host=nako-ui/web
 mkdir -p "$OUT"
 rm -f "$OUT/app.wasm"
