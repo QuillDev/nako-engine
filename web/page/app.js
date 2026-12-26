@@ -4,7 +4,8 @@ const MODELS = ['nako']
 const city = Number(new URLSearchParams(location.search).get('city')) || 0
 const encoder = new TextEncoder()
 let tell = () => 0, plays = () => false
-const wake = () => dispatchEvent(new Event('nako-wake'))
+// A scene that plays steps once a frame by itself. A step for each move of a finger would only draw frames nobody sees.
+const wake = () => { if (document.documentElement.dataset.plays !== 'true') dispatchEvent(new Event('nako-wake')) }
 
 async function load(url) {
   const answer = await fetch(new URL(url, import.meta.url))
