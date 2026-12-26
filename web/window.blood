@@ -1,15 +1,24 @@
 /// What the page in the browser calls. The window's state stays in here, and the page holds a number for it.
 namespace editor.web
 
-pub struct Open { surface: ui.web.Surface<editor.Msg>, app: App }
+pub linear struct Open { surface: ui.web.Surface<editor.Msg>, app: App }
 
 @export("open_surface")
 pub fn open_surface(w: f32, h: f32, reduced: u32) -> u64 {
-    std.hot.box_new(Open { surface: ui.web.Surface.open<editor.Msg>(w, h, reduced != 0), app: App.new(w, h) })
+    match std.hot.try_box_new<Open>(Open { surface: ui.web.Surface.open<editor.Msg>(w, h, reduced != 0), app: App.new(w, h) }) {
+        .Ok(at) => at
+        .Err(o) => { provide { webgl.Gl } { provide { webgl.Renderer } { Open.close(move o) } }; 0 }
+    }
 }
 
 @export("close_surface")
-pub fn close_surface(at: u64) { let _ = std.hot.try_box_drop<Open>(at) }
+pub fn close_surface(at: u64) { provide { webgl.Gl } { provide { webgl.Renderer } { Open.close(std.hot.box_into_inner<Open>(at)) } } }
+
+fn Open.close(move o: Open) needs { gfx.Driver } {
+    let Open { app, .. } = o
+    let App { renderer, .. } = app
+    if move renderer is .Some(r) { gfx.Renderer.close(move r) }
+}
 
 /// The browser's widths of the printable ASCII characters at 1 pt, for each face in turn.
 @export("nako_text")
@@ -190,7 +199,7 @@ pub fn nako_model(at: u64, name: [u8], file: [u8]) {
 @export("nako_draw")
 pub fn nako_draw(at: u64, scale: f32) -> u32 {
     let o = std.hot.box_take<Open>(at)
-    let changed = provide { webgl.Gl } { o.app.draw(scale) }
+    let changed = provide { webgl.Gl } { provide { webgl.Renderer } { o.app.draw(scale) } }
     let plays = o.app.e.play.is_some()
     std.hot.box_put(at, move o)
     (if plays { 1u32 } else { 0u32 }) | (if changed { 2u32 } else { 0u32 })

@@ -100,7 +100,7 @@ fn frame(e: editor.Editor, shell: ui.Window, scene: ui.Scene<editor.Msg>, scale:
     if render(mut f, fb, bytes, scale, e.text) { .Some(move f) } else { .None }
 }
 
-fn run(path: str) -> u8 needs { desktop.Host, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
+fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
     let e = editor.Editor {}
     if std.sys.Fs.exists(path) ?? false {
         let text = std.sys.Fs.read_text(path) ?? { std.sys.Stdio.eprintln("$path can't be opened"); return 1 }
@@ -147,6 +147,10 @@ fn run(path: str) -> u8 needs { desktop.Host, std.Unsafe, std.sys.Fs, std.sys.St
 
 pub fn main() -> u8 {
     provide { std.Unsafe } {
-        provide { desktop.Host, std.sys.Host } { run(std.sys.Env.arg(0) ?? "scene.json") }
+        provide { desktop.Host, std.sys.Host } {
+            let path = std.sys.Env.arg(0) ?? "scene.json"
+            // The one place that picks what draws.
+            if std.os.target() is .MacOs { provide { metal.Renderer } { run(path) } } else { provide { vulkan.Renderer } { run(path) } }
+        }
     }
 }
