@@ -2,6 +2,7 @@
 import { openWindow as open } from './nako-window.js'
 import { openBrowser } from './webgpu/browser.js'
 import { webgl } from './webgl.js'
+import { save } from './save.js'
 import { compare } from './compare.js'
 export * from './blood-window.js'
 
@@ -23,10 +24,8 @@ export async function openWindow(...args) {
   function keep() {
     const length = e.nako_recording(handle, 0, 0) >>> 0, at = e.blood_alloc(length, 16) >>> 0
     e.nako_recording(handle, at, length)
-    const url = URL.createObjectURL(new Blob([new Uint8Array(memory.buffer, at, length)], { type: 'application/json' }))
+    save('nako-profile', new Uint8Array(memory.buffer, at, length))
     e.blood_free(at, length)
-    Object.assign(document.createElement('a'), { href: url, download: 'nako-profile.json' }).click()
-    setTimeout(() => URL.revokeObjectURL(url), 60000)
   }
   const test = compare(e, handle, gpu, draws)
   const draw = () => {

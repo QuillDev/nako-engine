@@ -1,7 +1,7 @@
 // Starts the editor, loads its models, and adds held keys, other mouse buttons and touch.
 const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105, city: 106, aim: 107, about: 108 }
 const MODELS = ['nako']
-const city = Number(new URLSearchParams(location.search).get('city')) || 0
+const city = Number(new URLSearchParams(location.search).get('city') ?? 100000)
 const encoder = new TextEncoder()
 let tell = () => 0, plays = () => false
 // A scene that plays steps once a frame by itself. A step for each move of a finger would only draw frames nobody sees.
@@ -31,6 +31,7 @@ export const app = {
         const file = await load(`./${name}.vrm`)
         put(encoder.encode(name), at => put(file, from => e.nako_model(handle, at, name.length, from, file.length)))
       }
+      document.documentElement.dataset.ready = true
       wake()
     })().catch(() => say("Nako couldn't load. Refresh to try again."))
   },

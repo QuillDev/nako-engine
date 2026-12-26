@@ -7,6 +7,8 @@ const WAYS = [
   ['All in view, one pass', { way: 'view', straight: false, splits: false }],
   ['All in view, one pass, on the canvas', { way: 'view', straight: true, splits: false }],
 ]
+import { save } from './save.js'
+
 const LOOK = 103, FRAMES = 240, SKIP = 40, ROUNDS = 2, KEY = 'nako-compare'
 const params = new URLSearchParams(location.search)
 
@@ -35,7 +37,7 @@ async function edges() {
 
 export function compare(e, handle, gpu, draws) {
   const panel = document.createElement('div'), label = document.createElement('p'), start = document.createElement('button')
-  panel.id = 'compare'; start.textContent = 'Compare'
+  panel.id = 'compare'; start.textContent = 'Start benchmark'; start.hidden = true; label.textContent = 'Loading…'
   panel.append(label, start); document.body.append(panel)
   const wake = () => dispatchEvent(new Event('nako-wake'))
   const runs = gpu ? Array(ROUNDS).fill(WAYS).flat() : Array(ROUNDS).fill([['WebGL', null]]).flat()
@@ -61,21 +63,30 @@ export function compare(e, handle, gpu, draws) {
     }
     const result = JSON.parse(sessionStorage.getItem(KEY) ?? '{"runs":[]}')
     result.runs.push(...all)
-    const url = URL.createObjectURL(new Blob([JSON.stringify(result)], { type: 'application/json' }))
-    label.textContent = 'Done. Save the file and send it.'
-    start.textContent = 'Save'; start.hidden = false
-    start.onclick = () => Object.assign(document.createElement('a'), { href: url, download: 'nako-compare.json' }).click()
+    sessionStorage.removeItem(KEY)
+    const keep = () => save('nako-benchmark', JSON.stringify(result))
+    keep()
+    label.textContent = 'Done. The file is in your downloads.'
+    start.textContent = 'Save again'; start.hidden = false
+    start.onclick = keep
     window.compared = result
   }
   const begin = () => {
     start.hidden = true
+    // The screen going dark would stop the run.
+    navigator.wakeLock?.request('screen').catch(() => {})
     const play = [...document.querySelectorAll('#access button')].find(b => /^Play/.test(b.getAttribute('aria-label') ?? b.textContent))
     play?.click()
     setTimeout(() => { was = 0; next(); wake() }, 1500)
   }
   start.onclick = begin
   // The second half starts by itself, once the models are in.
-  if (!gpu && params.has('gl') && sessionStorage.getItem(KEY)) { start.hidden = true; label.textContent = 'WebGL next…'; setTimeout(begin, 8000) }
+  const ready = () => {
+    if (!document.documentElement.dataset.ready) return void setTimeout(ready, 200)
+    if (!gpu && params.has('gl') && sessionStorage.getItem(KEY)) { label.textContent = 'WebGL next…'; setTimeout(begin, 2000) }
+    else { label.textContent = ''; start.hidden = false }
+  }
+  ready()
   return state => {
     if (at < 0) return
     // A frame that was put off is not a frame.
