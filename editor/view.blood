@@ -5,7 +5,7 @@ namespace editor
 enum Drag { None, Orbit, Pan, Axis { axis: u64, x: f32, y: f32, from: engine.V3 }, Ground { grab: engine.V3, from: engine.V3 } }
 
 /// `start` is the scene to go back to. `held` is forward, back, left and right.
-struct Play { start: engine.World, view: engine.Camera, who: u64, body: engine.Body, held: [bool; 4] = [false; 4], jumps: bool = false, right: f32 = 0.0, ahead: f32 = 0.0 }
+struct Play { start: engine.World, view: engine.Camera, who: u64, body: engine.Body, actor: engine.Actor, held: [bool; 4] = [false; 4], jumps: bool = false, right: f32 = 0.0, ahead: f32 = 0.0 }
 
 const AXES: [u32; 3] = [0xef4444, 0x22c55e, 0x3b82f6]
 const GRAB: f32 = 9.0
@@ -26,7 +26,8 @@ fn Editor.toggle_play(mut e: Editor) {
         return
     }
     let .Some(who) = e.player() else { return }
-    e.play = .Some(Play { start: e.world.clone(), view: e.camera, who, body: engine.Body { at: e.world.objects[who].at } })
+    let body = engine.Body { at: e.world.objects[who].at, turn: engine.radians(e.world.objects[who].turn), is_grounded: true }
+    e.play = .Some(Play { start: e.world.clone(), view: e.camera, who, body, actor: engine.Actor.new(body) })
     e.camera.distance = 4.5
     e.camera.pitch = 0.25
     e.follow()
@@ -40,6 +41,7 @@ fn Editor.follow(mut e: Editor) {
 fn push(yes: bool, no: bool) -> f32 { (if yes { 1.0 } else { 0.0 }) - (if no { 1.0 } else { 0.0 }) }
 
 fn Editor.tick(mut e: Editor, dt: f32) {
+    if dt <= 0.0 { return }
     let boxes = e.boxes()
     let camera = e.camera
     let .Some(p) = e.play else { return }
@@ -48,10 +50,11 @@ fn Editor.tick(mut e: Editor, dt: f32) {
     let way = camera.ahead().times(push(p.held[0], p.held[1]) + p.ahead).add(camera.right().times(push(p.held[3], p.held[2]) + p.right))
     next.body.step(boxes[p.who], way, p.jumps, dt, solids)
     next.jumps = false
-    if next.body.at.y < -20.0 { next.body = engine.Body { at: p.start.objects[p.who].at } }
+    if next.body.at.y < -20.0 { next.body = engine.Body { at: p.start.objects[p.who].at, turn: next.body.turn, is_grounded: true }; next.actor = engine.Actor.new(next.body) }
     let who = p.who
     e.world.objects[who].at = next.body.at
-    if way.length() > 0.1 { e.world.objects[who].turn = std.f32.atan2(way.x, way.z) * 57.29578 }
+    e.world.objects[who].turn = next.body.turn * 57.29578
+    if engine.find(e.models, e.world.objects[who].model) is .Some(i) && e.models[i].rig is .Some(r) { next.actor.tick(r, next.body, dt) }
     e.play = .Some(move next)
     e.follow()
 }
@@ -203,8 +206,9 @@ fn Editor.frame(e: Editor, scale: f32) -> gfx.Frame {
     let f = gfx.Frame.new(e.window.w.to_u32(), e.window.h.to_u32(), scale)
     f.clear(BACKGROUND)
     let v = e.view()
+    let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) && !p.actor.pose.joints.is_empty() { .Some((p.who, p.actor.pose.clone())) } else { .None }
     let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
-    if w > 0 && h > 0 && f.scene(e.world.scene(e.models, e.camera, w, h, BACKGROUND)) {
+    if w > 0 && h > 0 && f.scene(e.world.scene(e.models, e.camera, w, h, BACKGROUND, acting)) {
         let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([v.x, v.y, v.w, v.h]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})
     }
     f

@@ -1,0 +1,91 @@
+namespace engine
+
+priv fn alike(a: V3, b: V3) -> bool { a.sub(b).length() < 0.002 }
+priv fn floor() -> [Aabb; 1] { [Aabb { min: v3(-50.0, -1.0, -50.0), max: v3(50.0, 0.0, 50.0) }] }
+priv fn person(at: V3) -> Aabb { Aabb { min: v3(at.x - 0.2, at.y, at.z - 0.2), max: v3(at.x + 0.2, at.y + 1.7, at.z + 0.2) } }
+
+/// Hips and two legs, standing on the floor.
+priv fn legs() -> Rig {
+    let r = Rig { nodes: [RigNode { parent: .None, at: v3(0.0, 0.88, 0.0) }], joints: [], bones: Map.new<str, u64>() }
+    r.bones.insert("hips", 0)
+    for (name, x) in [("left", 0.07f32), ("right", -0.07)] {
+        for (part, y, z) in [("UpperLeg", 0.866f32, 0.0f32), ("LowerLeg", 0.518, 0.006), ("Foot", 0.113, -0.013)] {
+            let n = r.nodes.len()
+            r.nodes.push(RigNode { parent: .Some(if part == "UpperLeg" { 0 } else { n - 1 }), at: v3(x, y, z) })
+            r.joints.push(Joint { node: n, bind: IDENTITY })
+            r.bones.insert("$name$part", n)
+        }
+    }
+    r
+}
+priv fn ankle(a: Actor, b: Body, i: u64) -> V3 {
+    let m = a.pose.joints[i * 3 + 2]
+    b.at.add(turned(turn_around(UP, b.turn), v3(m[12], m[13], m[14])))
+}
+
+test "she turns to where she is told a little at a time, the short way round, then walks there" {
+    let b = Body { at: V3 {}, turn: radians(170.0), is_grounded: true }
+    let most = 0.0f32
+    for _ in 0..90 {
+        let was = b.turn
+        b.step(person(b.at), v3(-1.0, 0.0, 0.0), false, 0.016, floor())
+        let by = nearest_angle(b.turn - was)
+        assert by > -0.001
+        most = std.f32.max(most, by)
+    }
+    assert most < radians(8.0) && std.f32.abs(nearest_angle(b.turn - radians(270.0))) < 0.01
+    assert b.at.x < -1.0
+}
+
+test "what the body does picks the act" {
+    let still = Body { at: V3 {}, is_grounded: true }
+    assert act_after(.Idle, 1.0, still) == .Idle
+    assert act_after(.Idle, 1.0, Body { spin: 3.0, ..still }) == .Turn
+    assert act_after(.Idle, 1.0, Body { speed: 1.0, ..still }) == .Walk
+    assert act_after(.Walk, 1.0, Body { fall: 5.0, is_grounded: false, ..still }) == .Rise
+    assert act_after(.Rise, 0.3, Body { fall: -0.5, is_grounded: false, ..still }) == .Fall
+    assert act_after(.Walk, 1.0, Body { speed: 1.0, fall: -0.5, is_grounded: false, ..still }) == .Walk
+    assert act_after(.Fall, 0.3, still) == .Land && act_after(.Land, 0.1, still) == .Land && act_after(.Land, 0.3, still) == .Idle
+}
+
+test "a foot on the ground stays put while she walks over it" {
+    let r = legs()
+    let b = Body { at: V3 {}, is_grounded: true }
+    let a = Actor.new(b)
+    for _ in 0..120 { b.step(person(b.at), v3(0.0, 0.0, 1.0), false, 0.01, floor()); a.tick(r, b, 0.01) }
+    let from = b.at.z
+    // The flat part of a step, between the heel landing and lifting.
+    let (seen, slid) = (0u64, 0.0f32)
+    for _ in 0..100 {
+        let was = [ankle(a, b, 0), ankle(a, b, 1)]
+        b.step(person(b.at), v3(0.0, 0.0, 1.0), false, 0.01, floor())
+        a.tick(r, b, 0.01)
+        for i in 0..2u64 {
+            let now = ankle(a, b, i)
+            if was[i].y < 0.114 && now.y < 0.114 { seen += 1; slid = std.f32.max(slid, std.f32.abs(now.z - was[i].z)) }
+        }
+    }
+    assert b.at.z - from > 1.4 && seen > 30 && slid < 0.004
+}
+
+test "a leg reaches where its foot should go and keeps its length" {
+    let r = legs()
+    let s = r.stand()
+    let to = v3(0.1, 0.25, 0.2)
+    s.reach(r, 1, 2, 3, Foot { at: to })
+    s.settle(r, V3 {})
+    assert alike(s.at[3], to) && s.at[2].z > 0.1
+    assert std.f32.abs(s.at[2].sub(s.at[1]).length() - r.nodes[2].at.sub(r.nodes[1].at).length()) < 0.001
+}
+
+test "hair swings after the head and stays out of a collider" {
+    let r = Rig { nodes: [RigNode { parent: .None, at: v3(0.0, 1.0, 0.0) }], joints: [], bones: Map.new<str, u64>() }
+    r.colliders = [Collider { node: 0, from: v3(0.0, -0.5, 0.0), to: v3(0.0, -0.5, 0.0), radius: 0.2 }]
+    r.springs = [Spring { links: [Link { node: 0, arm: v3(0.0, -0.5, 0.0), stiffness: 0.5, drag: 0.4, pull: v3(0.0, -0.1, 0.0), radius: 0.02 }], colliders: [0] }]
+    let s = r.stand()
+    let w = r.sway(s)
+    w.now[0] = v3(0.05, 0.5, 0.0)
+    for _ in 0..200 { s.own[0] = NO_TURN; r.swing(mut s, mut w, 0.016) }
+    assert w.now[0].sub(v3(0.0, 0.5, 0.0)).length() > 0.215
+    assert std.f32.abs(w.now[0].sub(s.at[0]).length() - 0.5) < 0.001
+}

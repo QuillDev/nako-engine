@@ -1,0 +1,247 @@
+/// How a person moves. What the body does picks an act, and each act fades into the next.
+namespace engine
+
+@derive(Copy, Eq, Show)
+pub enum Act { Idle, Turn, Walk, Rise, Fall, Land }
+
+/// Moves one skeleton. Give it a tick after each step of its body.
+pub struct Actor {
+    pub act: Act = .Idle
+    /// Seconds since the act began, and since it all did.
+    since: f32 = 0.0
+    time: f32 = 0.0
+    /// Strides walked. A whole one is both feet.
+    stride: f32 = 0.0
+    /// How much of each look shows. They add up to one.
+    shares: [f32; 5] = [1.0, 0.0, 0.0, 0.0, 0.0]
+    speed: f32 = 0.0
+    spin: f32 = 0.0
+    body: Body
+    sway: Option<Sway> = .None
+    pub pose: gfx.Pose = gfx.Pose {}
+}
+pub fn Actor.new(body: Body) -> Actor { Actor { body } }
+
+/// Strides a second. A foot on the ground moves back as fast as the body moves ahead, so a slower walk takes shorter steps.
+const PACE: f32 = 1.9
+/// The part of a stride a foot is on the ground.
+const PLANTED: f32 = 0.555
+const LANDING: f32 = 0.2
+/// The longest time springs move in one go. Their stiffness and drag are made for this.
+const SPRING_STEP: f32 = 0.0166667
+
+/// What the body is doing, after `was` for `since` seconds.
+pub fn act_after(was: Act, since: f32, b: Body) -> Act {
+    if !b.is_grounded {
+        if b.fall > 0.0 { return .Rise }
+        // A small drop, such as a kerb, isn't a fall.
+        return if b.fall < -1.5 || was == .Rise || was == .Fall { .Fall } else { was }
+    }
+    if b.speed > 0.15 { return .Walk }
+    if was == .Rise || was == .Fall || was == .Land && since < LANDING { return .Land }
+    if std.f32.abs(b.spin) > 0.8 { .Turn } else { .Idle }
+}
+fn Act.look(a: Act) -> u64 { match a { .Idle => 0, .Turn | .Walk => 1, .Rise => 2, .Fall => 3, .Land => 4 } }
+/// How fast an act takes over.
+fn Act.haste(a: Act) -> f32 { match a { .Idle => 9.0, .Turn | .Walk => 13.0, .Rise => 18.0, .Fall => 8.0, .Land => 24.0 } }
+
+const BODY: [str; 14] = ["hips", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm", "leftHand", "rightHand"]
+const SIDES: [str; 2] = ["left", "right"]
+const FINGERS: [str; 4] = ["Index", "Middle", "Ring", "Little"]
+const KNUCKLES: [(str, f32); 3] = [("Proximal", 1.0), ("Intermediate", 1.4), ("Distal", 0.68)]
+
+/// One way to hold the body: a turn for each of `BODY`, how far the hips are from rest, and each foot from its resting ankle.
+@derive(Copy)
+struct Look { turns: [[f32; 4]; 14], hips: V3, feet: [Foot; 2] }
+
+const X: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }
+const Z: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 }
+fn side(i: u64) -> f32 { if i == 0 { 1.0 } else { -1.0 } }
+
+fn Look.new() -> Look { Look { turns: [NO_TURN; 14], hips: V3 {}, feet: [Foot { at: V3 {} }; 2] } }
+fn Look.lean(mut l: Look, ahead: f32, twist: f32, tilt: f32) {
+    l.turns[1] = turn_xyz(v3(ahead * 0.32, twist * 0.36, tilt * 0.3))
+    l.turns[2] = turn_xyz(v3(ahead * 0.53, twist * 0.64, tilt * 0.7))
+    l.turns[3] = turn_around(X, ahead * 0.15)
+    l.turns[4] = turn_xyz(v3(ahead * -0.37, twist * -0.35, tilt * -0.3))
+    l.turns[5] = turn_xyz(v3(ahead * -0.45, twist * -0.42, tilt * -0.4))
+}
+/// `swing` lifts the arm ahead, `drop` lowers it from straight out, and `bend` closes the elbow. All are radians.
+fn Look.arm(mut l: Look, i: u64, swing: f32, drop: f32, bend: f32) {
+    let s = side(i)
+    l.turns[6 + i] = turn_around(Z, s * -0.09)
+    l.turns[8 + i] = turn_after(turn_after(turn_around(X, 0.0 - swing), turn_around(Z, 0.0 - s * drop)), turn_around(UP, s * 0.27))
+    l.turns[10 + i] = turn_around(UP, 0.0 - s * bend)
+    l.turns[12 + i] = turn_xyz(v3(0.0, s * 0.05, s * -0.1))
+}
+
+fn idle(t: f32) -> Look {
+    let l = Look.new()
+    let (breath, _) = std.f32.sin_cos(t * 1.7)
+    let (drift, _) = std.f32.sin_cos(t * 0.55)
+    let (glance, _) = std.f32.sin_cos(t * 0.37 + 0.6)
+    l.hips = v3(0.012 * drift, -0.002 + 0.001 * breath, 0.0)
+    l.turns[0] = turn_around(Z, 0.012 * drift)
+    l.lean(0.02 + 0.014 * breath, 0.03 * drift, -0.02 * drift)
+    l.turns[5] = turn_xyz(v3(0.012 * breath - 0.01, 0.09 * glance, 0.03 * drift))
+    for i in 0..2u64 {
+        l.arm(i, 0.05 + 0.012 * breath, 1.19 - 0.01 * breath, 0.36 + 0.02 * breath)
+        l.feet[i] = Foot { at: v3(side(i) * 0.006, 0.0, 0.0), yaw: side(i) * 0.07, knee: side(i) * 0.05 }
+    }
+    l
+}
+
+/// One foot of a walk, from heel to toe. `phase` runs from 0, when the heel lands, to 1. `half` is half the way it covers on the ground.
+fn planted(phase: f32, half: f32, i: u64) -> Foot {
+    let swing = (phase - PLANTED) / (1.0 - PLANTED)
+    // Shorter steps roll the foot less.
+    let big = std.f32.clamp(half / 0.2, 0.0, 1.0)
+    let push = ramp(phase, 0.438, 0.65) - ramp(phase, 0.65, 0.835)
+    let heel = 1.0 - ramp(phase, 0.0, 0.115) + ramp(phase, 0.805, 0.966)
+    let pitch = (0.45 * push - 0.115 * heel) * (0.3 + 0.7 * big)
+    let (s, c) = std.f32.sin_cos(pitch)
+    // The ankle turns over the lowest point of the sole, so the shoe stays on the floor.
+    let height = std.f32.max(0.1126 * c - 0.069 * s, std.f32.max(0.1126 * c + 0.11 * s, std.f32.max(0.111 * c + 0.128 * s, 0.106 * c + 0.164 * s))) - 0.1126
+    let roll = (if pitch > 0.0 { 0.162 } else { -0.069 }) * (1.0 - c) + 0.11 * s
+    let (up, _) = std.f32.sin_cos(std.f32.PI * std.f32.clamp(swing, 0.0, 1.0))
+    let ahead = if swing < 0.0 { half - 2.0 * half * phase / PLANTED } else { 2.0 * half * ramp(swing, 0.0, 1.0) - half }
+    let past = 0.012 * ramp(phase, PLANTED, 0.718) * (1.0 - ramp(phase, 0.718, 0.97))
+    Foot { at: v3(side(i) * past, height + up * up * 0.055, ahead + roll), pitch, yaw: side(i) * 0.046, knee: side(i) * 0.036 }
+}
+
+/// `speed` is in metres a second. At nothing she steps in place, which is how she turns around.
+fn walk(stride: f32, speed: f32) -> Look {
+    let l = Look.new()
+    let half = speed * PLANTED / PACE * 0.5
+    let big = std.f32.clamp(speed / WALK, 0.0, 1.0)
+    let a = stride * std.f32.TAU
+    let (sway, swing) = std.f32.sin_cos(a - 0.18)
+    let (_, bob) = std.f32.sin_cos(2.0 * a - 0.65)
+    let (nod, _) = std.f32.sin_cos(2.0 * a - 0.75)
+    // Her legs are almost straight at rest, so she is highest over a planted foot and dips only between steps.
+    l.hips = v3(0.026 * sway, -0.01 - 0.014 * big - (0.004 + 0.013 * big) * bob, 0.0)
+    l.turns[0] = turn_xyz(v3(0.0, -0.1 * swing * big, 0.034 * sway))
+    l.lean(0.02 + 0.035 * big + 0.02 * nod * big, 0.2 * swing * big, -0.05 * sway)
+    for i in 0..2u64 {
+        // Arms go against the legs, and the elbow follows a little late.
+        let (_, late) = std.f32.sin_cos(a - 0.67)
+        let ahead = 0.0 - side(i) * swing * big
+        l.arm(i, 0.07 + 0.34 * ahead, 1.17, 0.42 + 0.1 * big - 0.16 * side(i) * late * big)
+        l.feet[i] = planted(std.f32.fract(stride + 0.5 * i.to_f32()), half, i)
+    }
+    l
+}
+
+fn rise() -> Look {
+    let l = Look.new()
+    l.lean(0.1, 0.0, 0.0)
+    for i in 0..2u64 { l.arm(i, 0.35, 0.85, 0.7) }
+    l.feet = [Foot { at: v3(0.0, 0.13, 0.05), pitch: 0.5 }, Foot { at: v3(0.0, 0.05, -0.05), pitch: 0.65 }]
+    l
+}
+fn fall(t: f32) -> Look {
+    let l = Look.new()
+    let (wave, _) = std.f32.sin_cos(t * 9.0)
+    l.lean(0.06, 0.0, 0.0)
+    for i in 0..2u64 { l.arm(i, 0.15, 0.55 + 0.05 * wave * side(i), 0.5) }
+    l.feet = [Foot { at: v3(0.005, 0.05, 0.06), pitch: 0.25 }, Foot { at: v3(-0.005, 0.08, -0.03), pitch: 0.4 }]
+    l
+}
+fn land() -> Look {
+    let l = Look.new()
+    l.hips = v3(0.0, -0.11, -0.03)
+    l.lean(0.26, 0.0, 0.0)
+    for i in 0..2u64 {
+        l.arm(i, 0.2, 0.95, 0.65)
+        l.feet[i] = Foot { at: v3(side(i) * 0.012, 0.0, 0.0), yaw: side(i) * 0.08, knee: side(i) * 0.12 }
+    }
+    l
+}
+
+/// A mix of looks by their shares.
+fn blend(looks: [Look], shares: [f32]) -> Look {
+    let out = Look { turns: [[0.0; 4]; 14], hips: V3 {}, feet: [Foot { at: V3 {} }; 2] }
+    for n in 0..looks.len() {
+        let (l, k) = (looks[n], shares[n])
+        if k < 0.001 { continue }
+        out.hips = out.hips.add(l.hips.times(k))
+        for i in 0..2u64 {
+            let f = l.feet[i]
+            let o = out.feet[i]
+            out.feet[i] = Foot { at: o.at.add(f.at.times(k)), pitch: o.pitch + f.pitch * k, yaw: o.yaw + f.yaw * k, knee: o.knee + f.knee * k }
+        }
+        for i in 0..14u64 {
+            let (a, b) = (out.turns[i], l.turns[i])
+            // A turn and its negative are the same turn.
+            let sign = if a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0 { 0.0 - k } else { k }
+            for c in 0..4u64 { out.turns[i][c] = a[c] + b[c] * sign }
+        }
+    }
+    for i in 0..14u64 {
+        let q = out.turns[i]
+        let n = std.f32.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+        out.turns[i] = if n < 0.0001 { NO_TURN } else { [q[0] / n, q[1] / n, q[2] / n, q[3] / n] }
+    }
+    out
+}
+
+fn Rig.hold(r: Rig, l: Look) -> Stand {
+    let s = r.stand()
+    for i in 0..14u64 { s.set(r, BODY[i], l.turns[i]) }
+    for i in 0..2u64 { for f in 0..4u64 { for k in 0..3u64 {
+        let spread = if k == 0 { side(i) * (1.5 - f.to_f32()) * 0.053 } else { 0.0 }
+        s.set(r, "${SIDES[i]}${FINGERS[f]}${KNUCKLES[k].0}", turn_xyz(v3(0.0, spread, 0.0 - side(i) * (0.18 + 0.035 * f.to_f32()) * KNUCKLES[k].1)))
+    } } }
+    for i in 0..2u64 { s.set(r, "${SIDES[i]}ThumbMetacarpal", turn_around(UP, side(i) * 0.4)) }
+    s.settle(r, l.hips)
+    for i in 0..2u64 {
+        let upper = r.bone("${SIDES[i]}UpperLeg") ?? continue
+        let lower = r.bone("${SIDES[i]}LowerLeg") ?? continue
+        let foot = r.bone("${SIDES[i]}Foot") ?? continue
+        s.reach(r, upper, lower, foot, Foot { at: r.nodes[foot].at.add(l.feet[i].at), ..l.feet[i] })
+    }
+    s.settle(r, l.hips)
+    s
+}
+
+/// Standing, before anything has moved.
+pub fn Rig.still(r: Rig) -> gfx.Pose { r.hold(idle(0.0)).pose(r) }
+
+pub fn Actor.tick(mut a: Actor, r: Rig, b: Body, dt: f32) {
+    if dt <= 0.0 { return }
+    let act = act_after(a.act, a.since, b)
+    if act != a.act {
+        // The first step starts with the feet side by side.
+        if act.look() == 1 && a.act.look() != 1 { a.stride = 0.28 }
+        a.act = act
+        a.since = 0.0
+    } else { a.since += dt }
+    a.time += dt
+    a.stride = std.f32.fract(a.stride + PACE * dt)
+    let soft = 1.0 - std.f32.exp(-10.0 * dt)
+    a.speed += (b.speed - a.speed) * soft
+    a.spin += (b.spin - a.spin) * soft
+    let quick = 1.0 - std.f32.exp(0.0 - act.haste() * dt)
+    for i in 0..5u64 { a.shares[i] = a.shares[i] + ((if i == act.look() { 1.0 } else { 0.0 }) - a.shares[i]) * quick }
+    let l = blend([idle(a.time), walk(a.stride, a.speed), rise(), fall(a.time), land()], a.shares)
+    // She looks where she is turning and leans into it.
+    l.turns[0] = turn_after(turn_around(Z, a.spin * a.speed * -0.012), l.turns[0])
+    l.turns[4] = turn_after(l.turns[4], turn_around(UP, a.spin * 0.03))
+    l.turns[5] = turn_after(l.turns[5], turn_around(UP, a.spin * 0.035))
+    let s = r.hold(l)
+    let w = if a.sway.take() is .Some(own) { move own } else { r.sway(s) }
+    // Springs lag behind the body's own movement, but only by part of it, so cloth never flies up in a fall.
+    let went = turned(turn_around(UP, 0.0 - b.turn), a.body.at.sub(b.at))
+    let back = turn_around(UP, nearest_angle(a.body.turn - b.turn) * 0.1)
+    let steps = std.f32.ceil(dt / SPRING_STEP).to_u64()
+    let by = v3(went.x * 0.35, 0.0, went.z * 0.35)
+    if by.length() < 0.5 { for i in 0..w.now.len() {
+        w.now[i] = turned(back, w.now[i]).add(by)
+        w.was[i] = turned(back, w.was[i]).add(by)
+    } }
+    for _ in 0..steps { r.swing(mut s, mut w, dt / steps.to_f32()) }
+    s.settle(r, l.hips)
+    a.pose = s.pose(r)
+    a.sway = .Some(move w)
+    a.body = b
+}

@@ -1,4 +1,4 @@
-/// Reads a binary glTF or VRM file into meshes in their resting pose.
+/// Reads a binary glTF or VRM file into meshes, and a skeleton when it is a person.
 namespace engine
 
 pub struct BadModel { pub why: str }
@@ -17,7 +17,8 @@ pub struct Material {
     pub sharpness: f32 = 0.0
     pub outline: f32 = 0.0
 }
-pub struct Model { pub parts: Vec<Part>, pub pictures: Vec<paint.Bitmap>, pub bounds: Aabb }
+/// `rig` is for a person. Anything else stays as the file has it.
+pub struct Model { pub parts: Vec<Part>, pub pictures: Vec<paint.Bitmap>, pub bounds: Aabb, pub rig: Option<Rig> = .None }
 
 @derive(std.Json)
 struct BufferView { @std.Json(rename: "byteOffset") offset: u64 = 0, @std.Json(rename: "byteLength") length: u64 = 0, @std.Json(rename: "byteStride") stride: u64 = 0 }
@@ -67,13 +68,28 @@ struct MaterialEntry { @std.Json(rename: "pbrMetallicRoughness") pbr: Pbr = Pbr 
 @derive(std.Json)
 struct Bone { node: u64 = 0 }
 @derive(std.Json)
-struct Bones { @std.Json(rename: "leftUpperArm") left: Option<Bone> = .None, @std.Json(rename: "rightUpperArm") right: Option<Bone> = .None }
-@derive(std.Json)
-struct Humanoid { @std.Json(rename: "humanBones") bones: Bones = Bones {} }
+struct Humanoid { @std.Json(rename: "humanBones") bones: Map<str, Bone> = Map.new<str, Bone>() }
 @derive(std.Json)
 struct Vrm { humanoid: Humanoid = Humanoid {} }
 @derive(std.Json)
-struct Extras { @std.Json(rename: "VRMC_vrm") vrm: Option<Vrm> = .None }
+struct Shape { offset: Vec<f32> = [], radius: f32 = 0.0, tail: Vec<f32> = [] }
+@derive(std.Json)
+struct Shapes { sphere: Option<Shape> = .None, capsule: Option<Shape> = .None }
+@derive(std.Json)
+struct ColliderEntry { node: u64 = 0, shape: Shapes = Shapes {} }
+@derive(std.Json)
+struct ColliderGroup { colliders: Vec<u64> = [] }
+@derive(std.Json)
+struct SpringJoint {
+    node: u64 = 0, stiffness: f32 = 1.0, @std.Json(rename: "hitRadius") radius: f32 = 0.0, @std.Json(rename: "dragForce") drag: f32 = 0.5
+    @std.Json(rename: "gravityPower") gravity: f32 = 0.0, @std.Json(rename: "gravityDir") down: Vec<f32> = []
+}
+@derive(std.Json)
+struct SpringEntry { joints: Vec<SpringJoint> = [], @std.Json(rename: "colliderGroups") groups: Vec<u64> = [] }
+@derive(std.Json)
+struct Springs { colliders: Vec<ColliderEntry> = [], @std.Json(rename: "colliderGroups") groups: Vec<ColliderGroup> = [], springs: Vec<SpringEntry> = [] }
+@derive(std.Json)
+struct Extras { @std.Json(rename: "VRMC_vrm") vrm: Option<Vrm> = .None, @std.Json(rename: "VRMC_springBone") springs: Option<Springs> = .None }
 @derive(std.Json)
 struct Gltf {
     @std.Json(rename: "bufferViews") views: Vec<BufferView> = []
@@ -129,34 +145,62 @@ priv fn local(n: Node) -> [f32; 16] {
     transform(at, q, size)
 }
 
-/// How far a person's arms drop from their sides-out pose.
-const ARM_DROP: f32 = 68.0
-
-/// Where every node ends up.
-priv fn poses(g: Gltf) -> Vec<[f32; 16]> fails { BadModel } {
-    let (left, right) = if g.extensions.vrm is .Some(v) {
-        (if v.humanoid.bones.left is .Some(b) { b.node } else { std.u64.MAX }, if v.humanoid.bones.right is .Some(b) { b.node } else { std.u64.MAX })
-    } else { (std.u64.MAX, std.u64.MAX) }
-    let out: Vec<[f32; 16]> = Vec.filled(g.nodes.len(), IDENTITY)
+/// Every node with its parent and where it rests, parents first.
+priv fn tree(g: Gltf) -> Vec<(u64, Option<u64>, [f32; 16])> fails { BadModel } {
     let is_child = Vec.filled(g.nodes.len(), false)
     for n in g.nodes { for c in n.children { if c >= g.nodes.len() || is_child[c] { fail bad("The model's parts don't form a tree") }; is_child[c] = true } }
-    let todo: Vec<(u64, [f32; 16])> = []
-    for i in 0..g.nodes.len() { if !is_child[i] { todo.push((i, IDENTITY)) } }
+    let out: Vec<(u64, Option<u64>, [f32; 16])> = []
+    for i in 0..g.nodes.len() { if !is_child[i] { out.push((i, .None, local(g.nodes[i]))) } }
     let next: u64 = 0
-    while next < todo.len() {
-        let (i, above) = todo[next]
+    while next < out.len() {
+        let (i, _, m) = out[next]
+        for c in g.nodes[i].children { out.push((c, .Some(next), multiply(m, local(g.nodes[c])))) }
         next += 1
-        let m = multiply(above, local(g.nodes[i]))
-        if i == left || i == right {
-            let (s, c) = std.f32.sin_cos(radians(if i == left { 0.0 - ARM_DROP } else { ARM_DROP }) * 0.5)
-            let at = v3(m[12], m[13], m[14])
-            m[12] = 0.0; m[13] = 0.0; m[14] = 0.0
-            m = multiply(transform(at, [0.0, 0.0, s, c], v3(1.0, 1.0, 1.0)), m)
-        }
-        out[i] = m
-        for c in g.nodes[i].children { todo.push((c, m)) }
     }
     out
+}
+priv fn place_of(m: [f32; 16]) -> V3 { v3(m[12], m[13], m[14]) }
+priv fn vector(v: Vec<f32>, other: V3) -> V3 { if v.len() == 3 { v3(v[0], v[1], v[2]) } else { other } }
+
+/// A person's skeleton without its joints, or nothing for a model that can't stand. `order` says where each of the file's nodes went.
+priv fn read_rig(g: Gltf, nodes: Vec<(u64, Option<u64>, [f32; 16])>, order: Vec<u64>) -> Option<Rig> {
+    let .Some(v) = g.extensions.vrm else { return .None }
+    let out = Rig { nodes: [RigNode { parent: n.1, at: place_of(n.2) } for n in nodes], joints: [], bones: Map.new<str, u64>() }
+    for name in v.humanoid.bones.keys_view() {
+        if v.humanoid.bones.lookup(name) is .Some(b) && b.node < order.len() { out.bones.insert(name.clone(), order[b.node]) }
+    }
+    for name in ["hips", "leftUpperLeg", "leftLowerLeg", "leftFoot", "rightUpperLeg", "rightLowerLeg", "rightFoot"] { if out.bone(name).is_none() { return .None } }
+    let .Some(s) = g.extensions.springs else { return .Some(move out) }
+    // Which of the file's colliders each kept one came from.
+    let kept: Vec<u64> = []
+    for i in 0..s.colliders.len() {
+        let c = s.colliders[i]
+        if c.node >= order.len() { continue }
+        let (shape, is_long) = if c.shape.capsule is .Some(own) { (own.clone(), true) } else if c.shape.sphere is .Some(own) { (own.clone(), false) } else { continue }
+        let n = order[c.node]
+        let from = apply_turn(nodes[n].2, vector(shape.offset, V3 {}))
+        out.colliders.push(Collider { node: n, from, to: if is_long { apply_turn(nodes[n].2, vector(shape.tail, V3 {})) } else { from }, radius: shape.radius })
+        kept.push(i)
+    }
+    for one in s.springs {
+        let own = Spring { links: [], colliders: [] }
+        for group in one.groups {
+            if group >= s.groups.len() { continue }
+            for c in s.groups[group].colliders { for i in 0..kept.len() { if kept[i] == c { own.colliders.push(i) } } }
+        }
+        for i in 0..one.joints.len() {
+            // The last joint only marks where the one before it ends.
+            if i + 1 >= one.joints.len() { break }
+            let j = one.joints[i]
+            if j.node >= order.len() || one.joints[i + 1].node >= order.len() { break }
+            let at = order[j.node]
+            let arm = out.nodes[order[one.joints[i + 1].node]].at.sub(out.nodes[at].at)
+            if arm.length() < 0.0001 { break }
+            own.links.push(Link { node: at, arm, stiffness: j.stiffness, drag: std.f32.clamp(j.drag, 0.0, 1.0), pull: vector(j.down, v3(0.0, -1.0, 0.0)).times(j.gravity), radius: j.radius })
+        }
+        out.springs.push(move own)
+    }
+    .Some(move out)
 }
 
 priv fn color_of(v: Vec<f32>, other: [f32; 4]) -> [f32; 4] { if v.len() < 3 { other } else { [v[0], v[1], v[2], if v.len() > 3 { v[3] } else { 1.0 }] } }
@@ -187,32 +231,78 @@ pub fn Model.read(file: [u8]) -> Model fails { BadModel } {
         let image.Image { w, h, pixels } = p
         pictures.push(paint.Bitmap { w: w.to_u64(), h: h.to_u64(), px: move pixels })
     }
-    let poses = poses(g)?
-    let far = std.f32.MAX
-    let out = Model { parts: [], pictures: [], bounds: Aabb { min: v3(far, far, far), max: v3(0.0 - far, 0.0 - far, 0.0 - far) } }
-    for i in 0..g.nodes.len() {
+    let nodes = tree(g)?
+    let order = Vec.filled(g.nodes.len(), 0u64)
+    for i in 0..nodes.len() { order[nodes[i].0] = i }
+    let rig = read_rig(g, nodes, order)
+    // A person's joints, all in one list. Anything else is set in place here and has none.
+    let list: Vec<Joint> = []
+    let out = Model { parts: [], pictures: [], bounds: Aabb { min: V3 {}, max: V3 {} } }
+    for (i, _, place) in nodes {
         let .Some(m) = g.nodes[i].mesh else { continue }
         if m >= g.meshes.len() { fail bad("The file points at missing data") }
         let joints: Vec<[f32; 16]> = []
+        let first = list.len()
         if g.nodes[i].skin is .Some(s) {
             if s >= g.skins.len() { fail bad("The file points at missing data") }
             let inverse: Option<Numbers> = if g.skins[s].inverse is .Some(a) { .Some(numbers(g, bin, a)?) } else { .None }
             if inverse is .Some(n) && (n.wide != 16 || n.count < g.skins[s].joints.len()) { fail bad("The model's bones can't be read") }
             for j in 0..g.skins[s].joints.len() {
                 let bone = g.skins[s].joints[j]
-                if bone >= poses.len() { fail bad("The model's bones can't be read") }
+                if bone >= order.len() { fail bad("The model's bones can't be read") }
                 let from = IDENTITY
                 if inverse is .Some(n) { for k in 0..16u64 { from[k] = part(n, bin, j, k) } }
-                joints.push(multiply(poses[bone], from))
+                joints.push(multiply(nodes[order[bone]].2, from))
+                list.push(joint(order[bone], place_of(nodes[order[bone]].2), joints[j]))
             }
+            // Meshes that share a skin share its joints.
+            for before in 0..first { if first + joints.len() == list.len() && same(list, before, first) { list = list[0..first].to_vec(); first = before; break } }
+        } else if rig.is_some() {
+            joints.push(place)
+            list.push(joint(order[i], place_of(place), place))
         }
         for p in g.meshes[m].primitives {
             if p.mode != 4 { continue }
-            out.parts.push(read_part(g, bin, p, poses[i], joints, pictures, mut out.bounds)?)
+            out.parts.push(read_part(g, bin, p, place, joints, if rig.is_some() { .Some(first) } else { .None }, pictures)?)
         }
     }
     if out.parts.is_empty() { fail bad("There is nothing to draw in this model") }
+    if move rig is .Some(own) {
+        if list.len() > gfx.MOST_JOINTS { fail bad("The model has too many bones") }
+        own.joints = move list
+        out.bounds = bounds(out.parts, own.still())
+        out.rig = .Some(move own)
+    } else { out.bounds = bounds(out.parts, gfx.Pose {}) }
     out.pictures = move pictures
+    out
+}
+
+priv fn joint(node: u64, at: V3, from: [f32; 16]) -> Joint {
+    let bind = from
+    bind[12] = bind[12] - at.x
+    bind[13] = bind[13] - at.y
+    bind[14] = bind[14] - at.z
+    Joint { node, bind }
+}
+/// Whether the joints from `b` to the end also start at `a`.
+priv fn same(list: Vec<Joint>, a: u64, b: u64) -> bool {
+    if a + (list.len() - b) > b { return false }
+    for i in 0..list.len() - b { if list[a + i].node != list[b + i].node || list[a + i].bind != list[b + i].bind { return false } }
+    true
+}
+
+priv fn bounds(parts: Vec<Part>, pose: gfx.Pose) -> Aabb {
+    let far = std.f32.MAX
+    let out = Aabb { min: v3(far, far, far), max: v3(0.0 - far, 0.0 - far, 0.0 - far) }
+    for one in parts { for p in one.mesh.points {
+        let own = v3(p.pos[0], p.pos[1], p.pos[2])
+        let at = if pose.joints.is_empty() { own } else { V3 {} }
+        if !pose.joints.is_empty() { for i in 0..4u64 { if p.weights[i] != 0.0 { at = at.add(apply(pose.joints[p.joints[i].to_u64()], own).times(p.weights[i])) } } }
+        for k in 0..3u64 {
+            out.min.set_axis(k, std.f32.min(out.min.axis(k), at.axis(k)))
+            out.max.set_axis(k, std.f32.max(out.max.axis(k), at.axis(k)))
+        }
+    } }
     out
 }
 
@@ -230,7 +320,8 @@ priv fn read_material(g: Gltf, index: Option<u64>) -> Material {
     }
 }
 
-priv fn read_part(g: Gltf, bin: [u8], p: Primitive, place: [f32; 16], joints: Vec<[f32; 16]>, pictures: Vec<paint.Bitmap>, mut bounds: Aabb) -> Part fails { BadModel } {
+/// `first` is where a person's joints for this part start. Without it the shape is set in place.
+priv fn read_part(g: Gltf, bin: [u8], p: Primitive, place: [f32; 16], joints: Vec<[f32; 16]>, first: Option<u64>, pictures: Vec<paint.Bitmap>) -> Part fails { BadModel } {
     let at = numbers(g, bin, p.attributes.position ?? fail bad("The model has no shape"))?
     let normal = numbers(g, bin, p.attributes.normal ?? fail bad("The model has no normals"))?
     if at.wide != 3 || at.component != 5126 || normal.wide != 3 || normal.component != 5126 || normal.count < at.count { fail bad("The model's shape can't be read") }
@@ -248,25 +339,31 @@ priv fn read_part(g: Gltf, bin: [u8], p: Primitive, place: [f32; 16], joints: Ve
     let points: Vec<gfx.MeshPoint> = Vec.with_capacity(at.count)
     for i in 0..at.count {
         let m = place
+        let holds: [f32; 4] = [0.0; 4]
+        let shares: [f32; 4] = [1.0, 0.0, 0.0, 0.0]
         if which is .Some(w) && weights is .Some(k) && !joints.is_empty() {
             m = [0.0; 16]
             for j in 0..4u64 {
-                let share = part(k, bin, i, j)
-                if share == 0.0 { continue }
+                shares[j] = part(k, bin, i, j)
+                if shares[j] == 0.0 { continue }
                 let bone = whole(w, bin, i, j).to_u64()
                 if bone >= joints.len() { fail bad("The model's bones can't be read") }
-                for c in 0..16u64 { m[c] = m[c] + joints[bone][c] * share }
+                holds[j] = bone.to_f32()
+                for c in 0..16u64 { m[c] = m[c] + joints[bone][c] * shares[j] }
             }
         }
+        if first is .Some(from) {
+            m = IDENTITY
+            // Some files' shares miss one by a little, and the rest of the point would stay behind.
+            let all = shares[0] + shares[1] + shares[2] + shares[3]
+            if all <= 0.0 { fail bad("The model's bones can't be read") }
+            for j in 0..4u64 { shares[j] = shares[j] / all; holds[j] = holds[j] + from.to_f32() }
+        } else { shares = [0.0; 4]; holds = [0.0; 4] }
         let pos = apply(m, v3(part(at, bin, i, 0), part(at, bin, i, 1), part(at, bin, i, 2)))
         let n = apply_turn(m, v3(part(normal, bin, i, 0), part(normal, bin, i, 1), part(normal, bin, i, 2))).unit()
         let (u, v) = if uv is .Some(t) { (part(t, bin, i, 0), part(t, bin, i, 1)) } else { (0.0f32, 0.0f32) }
-        for k in 0..3u64 {
-            bounds.min.set_axis(k, std.f32.min(bounds.min.axis(k), pos.axis(k)))
-            bounds.max.set_axis(k, std.f32.max(bounds.max.axis(k), pos.axis(k)))
-        }
         points.push(gfx.MeshPoint {
-            pos: [pos.x, pos.y, pos.z], normal: [n.x, n.y, n.z], uv: [u, v]
+            pos: [pos.x, pos.y, pos.z], normal: [n.x, n.y, n.z], uv: [u, v], joints: holds, weights: shares
             edge: material.outline * (if outline_picture is .Some(k) { sample(pictures[k], u, v, 1) } else { 1.0 })
             shift: if shift_picture is .Some(k) { sample(pictures[k], u, v, 0) * shift_scale } else { 0.0 }
         })

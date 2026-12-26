@@ -47,3 +47,40 @@ pub fn transform(at: V3, q: [f32; 4], size: V3) -> [f32; 16] {
 pub fn radians(degrees: f32) -> f32 { degrees * 0.017453293 }
 /// A turn around Y, in degrees.
 pub fn turn_y(degrees: f32) -> [f32; 4] { let (s, c) = std.f32.sin_cos(radians(degrees) * 0.5); [0.0, s, 0.0, c] }
+
+/// Turns are unit quaternions (x, y, z, w), and angles are radians.
+pub const NO_TURN: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+pub const UP: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+pub fn turn_around(axis: V3, angle: f32) -> [f32; 4] { let (s, c) = std.f32.sin_cos(angle * 0.5); [axis.x * s, axis.y * s, axis.z * s, c] }
+/// Turns by `b` first, then `a`.
+pub fn turn_after(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
+}
+pub fn turn_back(q: [f32; 4]) -> [f32; 4] { [0.0 - q[0], 0.0 - q[1], 0.0 - q[2], q[3]] }
+pub fn turned(q: [f32; 4], p: V3) -> V3 {
+    let u = v3(q[0], q[1], q[2])
+    let t = u.cross(p).times(2.0)
+    p.add(t.times(q[3])).add(u.cross(t))
+}
+/// The shortest turn that points `a` along `b`.
+pub fn turn_between(a: V3, b: V3) -> [f32; 4] {
+    let (u, v) = (a.unit(), b.unit())
+    let c = u.cross(v)
+    let w = 1.0 + u.dot(v)
+    if w < 0.000001 { return turn_around(u.cross(if std.f32.abs(u.x) < 0.9 { v3(1.0, 0.0, 0.0) } else { UP }).unit(), std.f32.PI) }
+    let n = std.f32.sqrt(c.dot(c) + w * w)
+    [c.x / n, c.y / n, c.z / n, w / n]
+}
+/// Around X, then Y, then Z, each in the axes the last one left.
+pub fn turn_xyz(a: V3) -> [f32; 4] {
+    turn_after(turn_after(turn_around(v3(1.0, 0.0, 0.0), a.x), turn_around(UP, a.y)), turn_around(v3(0.0, 0.0, 1.0), a.z))
+}
+/// The same angle between half a turn left and half a turn right.
+pub fn nearest_angle(a: f32) -> f32 { std.f32.rem_euclid(a + std.f32.PI, std.f32.TAU) - std.f32.PI }
+/// 0 up to `a`, 1 from `b`, and smooth between them.
+pub fn ramp(x: f32, a: f32, b: f32) -> f32 { let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0); t * t * (3.0 - 2.0 * t) }

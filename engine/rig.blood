@@ -1,0 +1,134 @@
+/// A person's skeleton. Every turn is in the model's own axes and is nothing while it rests, however the file's bones point.
+namespace engine
+
+pub struct Rig {
+    /// Parents come before their children.
+    pub nodes: Vec<RigNode>
+    pub joints: Vec<Joint>
+    /// Nodes by the names VRM gives a person's bones.
+    pub bones: Map<str, u64>
+    pub springs: Vec<Spring> = []
+    pub colliders: Vec<Collider> = []
+}
+/// `at` is where it rests.
+@derive(Copy)
+pub struct RigNode { pub parent: Option<u64>, pub at: V3 }
+/// `bind` goes from where the mesh was made to the resting node.
+@derive(Copy)
+pub struct Joint { pub node: u64, pub bind: [f32; 16] }
+
+/// Hair, a tail or cloth. Each link swings around its node and drags the next one along.
+pub struct Spring { pub links: Vec<Link>, pub colliders: Vec<u64> }
+/// `arm` goes from the node to the next one at rest.
+@derive(Copy)
+pub struct Link { pub node: u64, pub arm: V3, pub stiffness: f32, pub drag: f32, pub pull: V3, pub radius: f32 }
+/// A ball, or a capsule between two points. Both are measured from the resting node.
+@derive(Copy)
+pub struct Collider { pub node: u64, pub from: V3, pub to: V3, pub radius: f32 }
+
+/// Where the skeleton is. `own` turns each node against its parent. `turn` and `at` are what that comes to.
+struct Stand { own: Vec<[f32; 4]>, turn: Vec<[f32; 4]>, at: Vec<V3> }
+
+fn Rig.stand(r: Rig) -> Stand {
+    Stand { own: Vec.filled(r.nodes.len(), NO_TURN), turn: Vec.filled(r.nodes.len(), NO_TURN), at: [n.at for n in r.nodes] }
+}
+fn Rig.bone(r: Rig, name: str) -> Option<u64> { r.bones.lookup(name) }
+fn Rig.rest(r: Rig, name: str) -> V3 { if r.bone(name) is .Some(i) { r.nodes[i].at } else { V3 {} } }
+
+/// Bones the model doesn't have are left out.
+fn Stand.set(mut s: Stand, r: Rig, name: str, q: [f32; 4]) { if r.bone(name) is .Some(i) { s.own[i] = q } }
+
+fn Stand.settle_one(mut s: Stand, r: Rig, i: u64) {
+    let .Some(p) = r.nodes[i].parent else { s.turn[i] = s.own[i]; s.at[i] = r.nodes[i].at; return }
+    s.turn[i] = turn_after(s.turn[p], s.own[i])
+    s.at[i] = s.at[p].add(turned(s.turn[p], r.nodes[i].at.sub(r.nodes[p].at)))
+}
+/// `moved` is how far the hips are from where they rest.
+fn Stand.settle(mut s: Stand, r: Rig, moved: V3) {
+    let hips = r.bone("hips")
+    for i in 0..r.nodes.len() {
+        s.settle_one(r, i)
+        if hips == .Some(i) { s.at[i] = s.at[i].add(moved) }
+    }
+}
+
+fn Stand.pose(s: Stand, r: Rig) -> gfx.Pose {
+    gfx.Pose { joints: [multiply(transform(s.at[j.node], s.turn[j.node], v3(1.0, 1.0, 1.0)), j.bind) for j in r.joints] }
+}
+
+/// Where a leg should put its ankle. `knee` is the way the knee points, around Y.
+@derive(Copy)
+struct Foot { at: V3, pitch: f32 = 0.0, yaw: f32 = 0.0, knee: f32 = 0.0 }
+
+/// Bends a leg to bring its ankle to `f.at`, or as near as it reaches.
+fn Stand.reach(mut s: Stand, r: Rig, upper: u64, lower: u64, foot: u64, f: Foot) {
+    let .Some(hips) = r.nodes[upper].parent else { return }
+    s.settle_one(r, upper)
+    let thigh = r.nodes[lower].at.sub(r.nodes[upper].at)
+    let shin = r.nodes[foot].at.sub(r.nodes[lower].at)
+    let (l, m) = (thigh.length(), shin.length())
+    let to = f.at.sub(s.at[upper])
+    let far = std.f32.clamp(to.length(), std.f32.abs(l - m) + 0.001, l + m - 0.0001)
+    let way = to.unit()
+    let along = (l * l + far * far - m * m) / (2.0 * far)
+    let out = std.f32.sqrt(std.f32.max(0.0, l * l - along * along))
+    let ahead = turned(turn_around(UP, f.knee), v3(0.0, 0.0, 1.0))
+    let knee = way.times(along).add(ahead.sub(way.times(ahead.dot(way))).unit().times(out))
+    let yaw = turn_around(UP, f.yaw)
+    let up_turn = turn_after(turn_between(turned(yaw, thigh), knee), yaw)
+    let low_turn = turn_after(turn_between(turned(yaw, shin), way.times(far).sub(knee)), yaw)
+    s.own[upper] = turn_after(turn_back(s.turn[hips]), up_turn)
+    s.own[lower] = turn_after(turn_back(up_turn), low_turn)
+    s.own[foot] = turn_after(turn_back(low_turn), turn_after(yaw, turn_around(v3(1.0, 0.0, 0.0), f.pitch)))
+}
+
+/// Where the end of every link is and was, in order.
+struct Sway { now: Vec<V3>, was: Vec<V3> }
+
+fn Rig.sway(r: Rig, s: Stand) -> Sway {
+    let ends: Vec<V3> = []
+    for one in r.springs { for l in one.links { ends.push(s.at[l.node].add(turned(s.turn[l.node], l.arm))) } }
+    Sway { now: ends.clone(), was: move ends }
+}
+
+/// The nearest point of a collider's middle line.
+fn Collider.middle(c: Collider, r: Rig, s: Stand, p: V3) -> V3 {
+    let a = s.at[c.node].add(turned(s.turn[c.node], c.from))
+    let along = turned(s.turn[c.node], c.to.sub(c.from))
+    let long = along.dot(along)
+    if long < 0.0000001 { return a }
+    a.add(along.times(std.f32.clamp(p.sub(a).dot(along) / long, 0.0, 1.0)))
+}
+
+/// Extra room around a limb. Cloth hangs between its links, where nothing holds it off the leg.
+const CLEAR: f32 = 0.014
+
+/// Swings every spring for `dt` seconds, as VRM describes it, and turns its nodes to follow.
+fn Rig.swing(r: Rig, mut s: Stand, mut w: Sway, dt: f32) {
+    let k: u64 = 0
+    for one in r.springs {
+        for l in one.links {
+            s.settle_one(r, l.node)
+            let at = s.at[l.node]
+            let still = turned(s.turn[l.node], l.arm)
+            let long = l.arm.length()
+            let next = w.now[k].add(w.now[k].sub(w.was[k]).times(1.0 - l.drag)).add(still.unit().times(l.stiffness * dt)).add(l.pull.times(dt))
+            next = at.add(next.sub(at).unit().times(long))
+            // The end, then the middle, which a round leg can push through while the end is clear.
+            for part in [1.0f32, 0.5] { for i in one.colliders {
+                let c = r.colliders[i]
+                let p = at.add(next.sub(at).times(part))
+                let off = p.sub(c.middle(r, s, p))
+                let gap = off.length() - c.radius - l.radius - (if c.from == c.to { 0.0 } else { CLEAR })
+                if gap < 0.0 { next = at.add(next.sub(off.unit().times(gap / part)).sub(at).unit().times(long)) }
+            } }
+            w.was[k] = w.now[k]
+            w.now[k] = next
+            // Turn it towards its end, against its parent.
+            let q = turn_after(turn_between(still, next.sub(at)), s.turn[l.node])
+            if r.nodes[l.node].parent is .Some(p) { s.own[l.node] = turn_after(turn_back(s.turn[p]), q) }
+            s.turn[l.node] = q
+            k += 1
+        }
+    }
+}
