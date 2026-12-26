@@ -1,12 +1,22 @@
 // Nako UI's window, with the renderer's calls and the scene drawn under it after each step.
 import { openWindow as open } from './nako-window.js'
+import { openBrowser } from './webgpu/browser.js'
 import { webgl } from './webgl.js'
 export * from './blood-window.js'
+
+// Blood names the calls of both renderers, and only one of them gets the canvas.
+async function unused(bytes) {
+  const calls = WebAssembly.Module.imports(await WebAssembly.compile(bytes)).filter(({ name }) => /^(webgl|browser)_/.test(name))
+  return Object.fromEntries(calls.map(({ name }) => [name, () => { throw Error(`${name} has no canvas`) }]))
+}
 
 export async function openWindow(...args) {
   let memory
   const wake = () => dispatchEvent(new Event('nako-wake'))
-  const own = await open(...args, { ...webgl(document.getElementById('scene'), () => memory, wake), nako_now: () => performance.now() })
+  const canvas = document.getElementById('scene')
+  const gpu = await openBrowser(canvas, () => memory, console.error, { needsGpu: true, restored: wake })
+  const draws = gpu?.imports ?? webgl(canvas, () => memory, wake)
+  const own = await open(...args, { ...await unused(args[0]), ...draws, nako_now: () => performance.now(), nako_has_webgpu: () => Number(!!gpu) })
   memory = own.exports.memory
   const { exports: e, handle, step: run } = own
   function keep() {

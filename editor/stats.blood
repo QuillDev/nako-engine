@@ -37,7 +37,7 @@ fn Stats.add(mut s: Stats, now: f64, cpu: f64, move report: gfx.Report) -> bool 
 fn ms(v: f64) -> str { "${nako.ui.digits(v, 1, false)} ms" }
 fn count(v: Option<u64>) -> str { if v is .Some(n) { nako.ui.digits(n.to_f64(), 0, true) } else { "Unknown" } }
 
-fn renderer_name(b: gfx.Backend) -> str { match b { .Vulkan => "Vulkan", .Metal => "Metal", .WebGl => "WebGL", .Cpu => "CPU" } }
+fn renderer_name(b: gfx.Backend) -> str { match b { .Vulkan => "Vulkan", .Metal => "Metal", .WebGl => "WebGL", .WebGpu => "WebGPU", .Canvas2D => "Canvas", .Cpu => "CPU" } }
 
 const SLICES: [u32; 10] = [0x3b82f6, 0x22c55e, 0xf97316, 0xec4899, 0xeab308, 0x8b5cf6, 0x14b8a6, 0xef4444, 0x84cc16, 0x06b6d4]
 const REST: u32 = 0x52525b

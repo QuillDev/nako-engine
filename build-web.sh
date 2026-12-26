@@ -12,4 +12,5 @@ cp $kit/abi.js $kit/editor.js $kit/host.js $kit/trap.js $host/js/input.js $host/
 cp $kit/render.js "$OUT/blood-render.js"
 cp $kit/window.js "$OUT/blood-window.js"
 cp $host/js/window.js "$OUT/nako-window.js"
+sh renderer/browser/copy.sh "$OUT/webgpu"
 cp assets/*.vrm "$OUT/"
