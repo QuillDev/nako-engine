@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sums up a recording the editor saved: tools/profile.py nako-profile.json"""
+"""Sums up a recording the editor saved: tools/profile.py FILE"""
 import json, statistics as st, sys
 
 r = json.load(open(sys.argv[1]))

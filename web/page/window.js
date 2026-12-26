@@ -1,6 +1,7 @@
 // Nako UI's window, with the renderer's calls and the scene drawn under it after each step.
 import { openWindow as open } from './nako-window.js'
 import { webgl } from './webgl.js'
+import { save } from './save.js'
 export * from './blood-window.js'
 
 export async function openWindow(...args) {
@@ -12,10 +13,8 @@ export async function openWindow(...args) {
   function keep() {
     const length = e.nako_recording(handle, 0, 0) >>> 0, at = e.blood_alloc(length, 16) >>> 0
     e.nako_recording(handle, at, length)
-    const url = URL.createObjectURL(new Blob([new Uint8Array(memory.buffer, at, length)], { type: 'application/json' }))
+    save('nako-profile', new Uint8Array(memory.buffer, at, length))
     e.blood_free(at, length)
-    Object.assign(document.createElement('a'), { href: url, download: 'nako-profile.json' }).click()
-    setTimeout(() => URL.revokeObjectURL(url), 60000)
   }
   const draw = () => {
     const state = e.nako_draw(handle, Math.min(devicePixelRatio || 1, 2), document.timeline.currentTime ?? performance.now())
