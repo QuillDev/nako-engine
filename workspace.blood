@@ -3,7 +3,7 @@ Workspace {
     members: ["engine", "editor", "native", "web",
         "nako-ui/ui", "nako-ui/kit/abi", "nako-ui/kit/doc", "nako-ui/kit/handoff", "nako-ui/kit/render_plan", "nako-ui/kit/tokens", "nako-ui/kit/authority", "nako-ui/kit/ui", "nako-ui/kit/web", "nako-ui/web",
         "nako-ui/linux-host",
-        "renderer/host", "renderer/desktop", "renderer/input", "renderer/gfx", "renderer/paint", "renderer/presenter", "renderer/recovery", "renderer/vulkan", "renderer/webgl",
+        "renderer/host", "renderer/desktop", "renderer/input", "renderer/gfx", "renderer/paint", "renderer/presenter", "renderer/recovery", "renderer/vulkan", "renderer/webgl", "renderer/browser",
         "renderer/win32", "renderer/win32_vulkan", "renderer/x11", "renderer/x11_input", "renderer/x11_text", "renderer/x11_vulkan",
         "renderer/appkit", "renderer/metal",
     ]

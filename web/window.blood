@@ -7,12 +7,16 @@ pub linear struct Open { surface: ui.web.Surface<editor.Msg>, app: App }
 pub fn open_surface(w: f32, h: f32, reduced: u32) -> u64 {
     match std.hot.try_box_new<Open>(Open { surface: ui.web.Surface.open<editor.Msg>(w, h, reduced != 0), app: App.new(w, h) }) {
         .Ok(at) => at
-        .Err(o) => { provide { webgl.Gl } { provide { webgl.Renderer } { Open.close(move o) } }; 0 }
+        .Err(o) => { provide { Page, browser.Canvas, webgl.Gl } { close(move o) }; 0 }
     }
 }
 
 @export("close_surface")
-pub fn close_surface(at: u64) { provide { webgl.Gl } { provide { webgl.Renderer } { Open.close(std.hot.box_into_inner<Open>(at)) } } }
+pub fn close_surface(at: u64) { provide { Page, browser.Canvas, webgl.Gl } { close(std.hot.box_into_inner<Open>(at)) } }
+
+fn close(move o: Open) needs { Page, browser.Canvas, webgl.Gl } {
+    if Page.has_webgpu() != 0 { provide { browser.Renderer } { Open.close(move o) } } else { provide { webgl.Renderer } { Open.close(move o) } }
+}
 
 fn Open.close(move o: Open) needs { gfx.Driver } {
     let Open { app, .. } = o
@@ -208,21 +212,25 @@ pub fn nako_model(at: u64, name: [u8], file: [u8]) {
     std.hot.box_put(at, move o)
 }
 
+fn Open.draw(mut o: Open, scale: f32, now: f64) -> bool needs { gfx.Driver, Page } {
+    let log = o.app.log
+    if !o.app.e.is_measuring() { return provide { gfx.Trace.Off } { o.app.draw(scale, now) } }
+    provide { PageClock } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } {
+        // The page draws the panels between the step and this.
+        if o.app.stepped > 0.0 { gfx.Trace.add("Paint panels", (gfx.Clock.now() - o.app.stepped).to_f32()) }
+        o.app.stepped = 0.0
+        o.app.draw(scale, now)
+    } } }
+}
+
 /// Draws the scene. Returns 1 while it plays, plus 2 when the panels need drawing again, 4 when there is a recording to save and 8 when nothing else will draw the frame it put off.
 @export("nako_draw")
 pub fn nako_draw(at: u64, scale: f32, now: f64) -> u32 {
     let o = std.hot.box_take<Open>(at)
-    let log = o.app.log
-    let changed = provide { webgl.Gl, Page } { provide { webgl.Renderer } {
-        if o.app.e.is_measuring() {
-            provide { PageClock } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } {
-                // The page draws the panels between the step and this.
-                if o.app.stepped > 0.0 { gfx.Trace.add("Paint panels", (gfx.Clock.now() - o.app.stepped).to_f32()) }
-                o.app.stepped = 0.0
-                o.app.draw(scale, now)
-            } } }
-        } else { provide { gfx.Trace.Off } { o.app.draw(scale, now) } }
-    } }
+    let changed = provide { Page } {
+        if Page.has_webgpu() != 0 { provide { browser.Canvas } { provide { browser.Renderer } { o.draw(scale, now) } } }
+        else { provide { webgl.Gl } { provide { webgl.Renderer } { o.draw(scale, now) } } }
+    }
     let plays = o.app.e.play.is_some()
     let keeps = o.app.e.wants_recording
     // While it plays or measures, the next step is on its way already. A second one would draw twice in a frame.

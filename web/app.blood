@@ -17,6 +17,8 @@ const ABOUT: u32 = 108
 pub extern service Page {
     /// In milliseconds.
     fn now() -> f64 = "nako_now";
+    /// Whether the canvas belongs to WebGPU. Otherwise it is WebGL's.
+    fn has_webgpu() -> u32 = "nako_has_webgpu";
 }
 pub layer PageClock: gfx.Clock needs { Page } { fn now() -> f64 { Page.now() } }
 
