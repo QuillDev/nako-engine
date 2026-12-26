@@ -179,61 +179,28 @@ pub fn read_surface_surfaces(at: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
     count
 }
 
-/// Reads a model and keeps it until its parts are copied out. Returns its first mesh, how many, its first picture and how many.
 @export("nako_model")
-pub fn nako_model(at: u64, name: [u8], file: [u8], mut out: [u32]) -> u32 {
+pub fn nako_model(at: u64, name: [u8], file: [u8]) {
     let o = std.hot.box_take<Open>(at)
-    let ok = o.app.load(std.text.from_utf8_slice(name) ?? "", file, mut out)
-    std.hot.box_put(at, move o)
-    if ok { 1u32 } else { 0u32 }
-}
-@export("nako_model_done")
-pub fn nako_model_done(at: u64) {
-    let o = std.hot.box_take<Open>(at)
-    o.app.parts = []
-    o.app.pictures = []
+    o.app.load(std.text.from_utf8_slice(name) ?? "", file)
     std.hot.box_put(at, move o)
 }
 
-/// Each copies when there is room, and returns how many there are.
-@export("nako_points")
-pub fn nako_points(at: u64, i: u32, mut out: [vulkan.MeshPoint]) -> u32 {
+/// Draws the scene. Returns 1 while it plays.
+@export("nako_draw")
+pub fn nako_draw(at: u64, scale: f32) -> u32 {
     let o = std.hot.box_take<Open>(at)
-    let count = copy(o.app.parts[i.to_u64()].mesh.points, mut out)
+    provide { webgl.Gl } { o.app.draw(scale) }
+    let plays = o.app.e.play.is_some()
     std.hot.box_put(at, move o)
-    count
-}
-@export("nako_indices")
-pub fn nako_indices(at: u64, i: u32, mut out: [u32]) -> u32 {
-    let o = std.hot.box_take<Open>(at)
-    let count = copy(o.app.parts[i.to_u64()].mesh.indices, mut out)
-    std.hot.box_put(at, move o)
-    count
-}
-@export("nako_picture")
-pub fn nako_picture(at: u64, i: u32, mut out: [u8]) -> u32 {
-    let o = std.hot.box_take<Open>(at)
-    let count = copy(o.app.pictures[i.to_u64()].px, mut out)
-    std.hot.box_put(at, move o)
-    count
-}
-@export("nako_picture_width")
-pub fn nako_picture_width(at: u64, i: u32) -> u32 {
-    let o = std.hot.box_take<Open>(at)
-    let w = o.app.pictures[i.to_u64()].w.to_u32()
-    std.hot.box_put(at, move o)
-    w
-}
-/// The scene as numbers, laid out as `App.wire` says.
-@export("nako_scene")
-pub fn nako_scene(at: u64, mut out: [f32]) -> u32 {
-    let o = std.hot.box_take<Open>(at)
-    let count = copy(o.app.wire(), mut out)
-    std.hot.box_put(at, move o)
-    count
+    if plays { 1u32 } else { 0u32 }
 }
 
-priv fn copy<T: std.Copy>(from: Vec<T>, mut out: [T]) -> u32 {
-    if out.len() >= from.len() { for i in 0..from.len() { out[i] = from[i].clone() } }
-    from.len().to_u32()
+/// Whether a point is over a scene that is playing.
+@export("nako_plays_at")
+pub fn nako_plays_at(at: u64, x: f32, y: f32) -> u32 {
+    let o = std.hot.box_take<Open>(at)
+    let yes = o.app.e.play.is_some() && o.app.e.view().has(x, y)
+    std.hot.box_put(at, move o)
+    if yes { 1u32 } else { 0u32 }
 }

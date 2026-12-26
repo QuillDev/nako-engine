@@ -9,6 +9,7 @@ struct Play { start: engine.World, view: engine.Camera, who: u64, body: engine.B
 
 const AXES: [u32; 3] = [0xef4444, 0x22c55e, 0x3b82f6]
 const GRAB: f32 = 9.0
+const BACKGROUND: u32 = 0x18181b
 
 /// The first model walks when the scene plays.
 fn Editor.player(e: Editor) -> Option<u64> {
@@ -195,4 +196,16 @@ fn Editor.draw_picked(mut e: Editor) {
     } }
     let from = e.middle(i)
     for axis in 0..3u64 { e.line(from, e.tip(from, axis), 4.0, AXES[axis]) }
+}
+
+/// The scene behind the panels, for any renderer. A host that draws its own panels adds them to this.
+fn Editor.frame(e: Editor, scale: f32) -> gfx.Frame {
+    let f = gfx.Frame.new(e.window.w.to_u32(), e.window.h.to_u32(), scale)
+    f.clear(BACKGROUND)
+    let v = e.view()
+    let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
+    if w > 0 && h > 0 && f.scene(e.world.scene(e.models, e.camera, w, h, BACKGROUND)) {
+        let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([v.x, v.y, v.w, v.h]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})
+    }
+    f
 }

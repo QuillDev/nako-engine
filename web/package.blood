@@ -5,8 +5,8 @@ Package {
     deps: [
         Dep { name: "engine", allow_ffi: true }
         Dep { name: "editor", allow_ffi: true }
-        Dep { name: "vulkan", allow_ffi: true }
-        Dep { name: "paint" }
+        Dep { name: "gfx" }
+        Dep { name: "webgl", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.web", allow_ffi: true }
         Dep { name: "nako.ui", allow_ffi: true }

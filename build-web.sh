@@ -8,7 +8,7 @@ kit=nako-ui/kit/web/js host=nako-ui/web
 mkdir -p "$OUT"
 rm -f "$OUT/app.wasm"
 "$BLOOD" build web --target wasm32-unknown-unknown --emit cdylib -o "$OUT/app.wasm"
-cp $kit/abi.js $kit/editor.js $kit/host.js $kit/trap.js $host/js/input.js $host/js/render.js $host/page/inter* $host/page/page.css web/page/* "$OUT/"
+cp $kit/abi.js $kit/editor.js $kit/host.js $kit/trap.js $host/js/input.js $host/js/render.js $host/page/inter* $host/page/page.css web/page/* renderer/webgl/webgl.js "$OUT/"
 cp $kit/render.js "$OUT/blood-render.js"
 cp $kit/window.js "$OUT/blood-window.js"
 cp $host/js/window.js "$OUT/nako-window.js"

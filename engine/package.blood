@@ -3,7 +3,7 @@ Package {
     name: "engine"
     caps: []
     deps: [
-        Dep { name: "vulkan", allow_ffi: true }
+        Dep { name: "gfx" }
         Dep { name: "paint" }
         Dep { name: "image", source: .Blood }
     ]

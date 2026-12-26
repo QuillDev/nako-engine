@@ -1,10 +1,8 @@
 // Starts the editor, loads its models, and adds held keys, other mouse buttons and touch.
-import { start, take, view } from './scene.js'
-
 const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105 }
 const MODELS = ['nako']
 const encoder = new TextEncoder()
-let tell = () => 0
+let tell = () => 0, plays = () => false
 const wake = () => dispatchEvent(new Event('nako-wake'))
 
 async function load(url) {
@@ -22,19 +20,13 @@ export const app = {
       return put(bytes, at => e.nako_event(handle, kind, 0, a, b, c, d, at, bytes.length))
     }
     const say = text => { tell(KIND.status, 0, 0, 0, 0, text); wake() }
-    if (!start()) return say("This browser can't show 3D")
-    take(e, handle, 0, 1, 0, 0)
+    plays = (x, y) => e.nako_plays_at(handle, x, y) > 0
     void (async () => {
-      let ok = true
       for (const name of MODELS) {
         const file = await load(`./${name}.vrm`)
-        const numbers = e.blood_alloc(16, 16) >>> 0
-        ok = !!put(encoder.encode(name), at => put(file, from => e.nako_model(handle, at, name.length, from, file.length, numbers, 4)))
-        if (ok) take(e, handle, ...new Uint32Array(e.memory.buffer, numbers, 4).slice())
-        e.blood_free(numbers, 16)
+        put(encoder.encode(name), at => put(file, from => e.nako_model(handle, at, name.length, from, file.length)))
       }
-      if (ok) say('')
-      else wake()
+      wake()
     })().catch(() => say("Nako couldn't load. Refresh to try again."))
   },
 }
@@ -72,7 +64,7 @@ addEventListener('pointerdown', v => {
   const own = { x: v.clientX, y: v.clientY, does: 'edit' }
   if (v.target === stick) own.does = 'walk'
   else if (v.target === jump) own.does = 'jump'
-  else if (view.plays) { if (v.clientY < view.y) return; own.does = 'look' }
+  else if (document.documentElement.dataset.plays === 'true') { if (!plays(v.clientX, v.clientY)) return; own.does = 'look' }
   fingers.set(v.pointerId, own)
   if (own.does === 'edit') {
     if ([...fingers.values()].filter(one => one.does === 'edit').length !== 2) return

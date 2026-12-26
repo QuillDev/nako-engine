@@ -74,15 +74,8 @@ fn load_models(mut e: editor.Editor, mut win: desktop.Window) needs { std.sys.Fs
         if !file.name.ends_with(".vrm") && !file.name.ends_with(".glb") { continue }
         let bytes = std.sys.Fs.read("assets/${file.name}") ?? { std.sys.Stdio.eprintln("${file.name}: can't be opened"); continue }
         let model = engine.Model.read(bytes) catch { engine.BadModel { why } => { std.sys.Stdio.eprintln("${file.name}: $why"); continue } }
-        let engine.Model { parts, pictures, bounds } = model
-        if mesh + parts.len() > vulkan.MESHES || picture + pictures.len() > vulkan.PICTURES { std.sys.Stdio.eprintln("${file.name}: no room left for more models"); continue }
-        let one = engine.Loaded { name: file.name[0..file.name.len() - 4].clone(), mesh, picture, materials: [], bounds }
-        for p in move parts {
-            let engine.Part { mesh: shape, material } = p
-            one.materials.push(material)
-            let _ = win.mesh(mesh, move shape)
-            mesh += 1
-        }
+        let .Some((one, meshes, pictures)) = engine.Model.place(move model, file.name[0..file.name.len() - 4].clone(), mesh, picture) else { std.sys.Stdio.eprintln("${file.name}: no room left for more models"); continue }
+        for m in move meshes { let _ = win.mesh(mesh, move m); mesh += 1 }
         for p in move pictures { let _ = win.upload(picture, move p); picture += 1 }
         e.models.push(move one)
     }
@@ -100,14 +93,8 @@ fn update(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.W
     }
 }
 
-fn frame(e: editor.Editor, shell: ui.Window, scene: ui.Scene<editor.Msg>, scale: f32) -> Option<vulkan.Frame> {
-    let f = vulkan.Frame.new(e.window.w.to_u32(), e.window.h.to_u32(), scale)
-    f.clear(0x18181b)
-    let v = e.view()
-    let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
-    if w > 0 && h > 0 && f.scene(e.world.scene(e.models, e.camera, w, h, 0x18181b)) {
-        let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([v.x, v.y, v.w, v.h]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, vulkan.SCENE, paint.Clip {})
-    }
+fn frame(e: editor.Editor, shell: ui.Window, scene: ui.Scene<editor.Msg>, scale: f32) -> Option<gfx.Frame> {
+    let f = e.frame(scale)
     let fb = shell.core.fb
     let bytes = if fb.text.is_empty() { scene.slab.v.decl.bytes.view_of() } else { fb.text.view_of() }
     if render(mut f, fb, bytes, scale, e.text) { .Some(move f) } else { .None }
@@ -154,10 +141,7 @@ fn run(path: str) -> u8 needs { desktop.Host, std.Unsafe, std.sys.Fs, std.sys.St
         update(mut scene, mut e, mut shell)
         let frame = frame(e, shell, scene, scale) ?? return 3
         let shown = win.present(frame)
-        let status = if shown is .Some(.Vulkan) { "" } else { "The 3D view needs Vulkan" }
-        let changed = shown.is_some() && status != e.status
-        if changed { e.status = status }
-        wait = shown.is_some() && !changed && e.play.is_none() && !scene.wants_frame_now()
+        wait = shown.is_some() && e.play.is_none() && !scene.wants_frame_now()
     }
 }
 

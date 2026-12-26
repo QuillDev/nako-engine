@@ -3,6 +3,8 @@ Package {
     name: "editor"
     caps: []
     deps: [
+        Dep { name: "gfx" }
+        Dep { name: "paint" }
         Dep { name: "engine", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "nako.ui", allow_ffi: true }

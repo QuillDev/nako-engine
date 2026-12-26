@@ -3,7 +3,7 @@ namespace engine
 
 pub struct BadModel { pub why: str }
 
-pub struct Part { pub mesh: vulkan.Mesh, pub material: Material }
+pub struct Part { pub mesh: gfx.Mesh, pub material: Material }
 
 /// Colours are linear, and pictures are places in `Model.pictures`.
 @derive(Copy)
@@ -245,7 +245,7 @@ priv fn read_part(g: Gltf, bin: [u8], p: Primitive, place: [f32; 16], joints: Ve
     let (shift_picture, shift_scale, outline_picture): (Option<u64>, f32, Option<u64>) = if toon is .Some(t) {
         (picture_of(g, t.shift_picture), if t.shift_picture is .Some(r) { r.scale } else { 1.0 }, picture_of(g, t.outline_picture))
     } else { (.None, 1.0, .None) }
-    let points: Vec<vulkan.MeshPoint> = Vec.with_capacity(at.count)
+    let points: Vec<gfx.MeshPoint> = Vec.with_capacity(at.count)
     for i in 0..at.count {
         let m = place
         if which is .Some(w) && weights is .Some(k) && !joints.is_empty() {
@@ -265,7 +265,7 @@ priv fn read_part(g: Gltf, bin: [u8], p: Primitive, place: [f32; 16], joints: Ve
             bounds.min.set_axis(k, std.f32.min(bounds.min.axis(k), pos.axis(k)))
             bounds.max.set_axis(k, std.f32.max(bounds.max.axis(k), pos.axis(k)))
         }
-        points.push(vulkan.MeshPoint {
+        points.push(gfx.MeshPoint {
             pos: [pos.x, pos.y, pos.z], normal: [n.x, n.y, n.z], uv: [u, v]
             edge: material.outline * (if outline_picture is .Some(k) { sample(pictures[k], u, v, 1) } else { 1.0 })
             shift: if shift_picture is .Some(k) { sample(pictures[k], u, v, 0) * shift_scale } else { 0.0 }
@@ -275,7 +275,7 @@ priv fn read_part(g: Gltf, bin: [u8], p: Primitive, place: [f32; 16], joints: Ve
         let n = numbers(g, bin, a)?
         [whole(n, bin, i, 0) for i in 0..n.count]
     } else { [i.to_u32() for i in 0..at.count] }
-    let mesh = vulkan.Mesh { points: move points, indices: move indices }
+    let mesh = gfx.Mesh { points: move points, indices: move indices }
     if !mesh.is_valid() { fail bad("The model's triangles can't be read") }
     Part { mesh: move mesh, material }
 }
