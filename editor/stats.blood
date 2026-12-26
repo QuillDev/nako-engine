@@ -19,18 +19,19 @@ struct Stats {
     report: gfx.Report = gfx.Report {}
 }
 
-/// Call this after each frame. `now` is in milliseconds, and `cpu` is what our own code took. A second draw at the same time adds only its work.
-fn Stats.add(mut s: Stats, now: f64, cpu: f64, move report: gfx.Report) {
-    if s.at == 0.0 { s.at = now; s.from = now; return }
+/// Call this after each frame. `now` is in milliseconds, and `cpu` is what our own code took. A second draw at the same time adds only its work. True when new figures are ready.
+fn Stats.add(mut s: Stats, now: f64, cpu: f64, move report: gfx.Report) -> bool {
+    if s.at == 0.0 { s.at = now; s.from = now; return false }
     s.work += cpu
-    if now <= s.at { return }
+    if now <= s.at { return false }
     s.longest = std.f64.max(s.longest, now - s.at)
     s.at = now
     s.frames += 1
-    if now - s.from < EVERY_MS { return }
+    if now - s.from < EVERY_MS { return false }
     let n = s.frames.to_f64()
     let next = Stats { is_on: true, is_ready: true, at: now, from: now, frame_ms: (now - s.from) / n, slowest: s.longest, cpu_ms: s.work / n, report: move report }
     s = move next
+    true
 }
 
 fn ms(v: f64) -> str { "${nako.ui.digits(v, 1, false)} ms" }
@@ -38,55 +39,118 @@ fn count(v: Option<u64>) -> str { if v is .Some(n) { nako.ui.digits(n.to_f64(), 
 
 fn renderer_name(b: gfx.Backend) -> str { match b { .Vulkan => "Vulkan", .Metal => "Metal", .WebGl => "WebGL", .Cpu => "CPU" } }
 
+const SLICES: [u32; 10] = [0x3b82f6, 0x22c55e, 0xf97316, 0xec4899, 0xeab308, 0x8b5cf6, 0x14b8a6, 0xef4444, 0x84cc16, 0x06b6d4]
+const REST: u32 = 0x52525b
+const PIE: f32 = 104.0
+/// The most of the circle one path covers. The kit drops what a path has beyond 256 strokes.
+const PIECE: f32 = 0.25
+fn Slice.color(s: Slice) -> u32 { if s.part is .Some(i) { SLICES[i % SLICES.len()] } else { REST } }
+
 fn Editor.toggle_stats(mut e: Editor) {
     e.stats = Stats { is_on: !e.stats.is_on }
-    e.profile = Profile {}
-    e.show = engine.Drawn {}
+    e.profile = Profile.new()
 }
 
 fn Editor.stats_rows(e: Editor) -> Vec<(str, str)> {
-    if e.profile.phase is .Testing(i) { return [("Testing", "${i + 1} of ${TESTS.len()}"), ("Now", TESTS[i].clone())] }
-    if e.profile.phase is .Done { return [(t.name.clone(), ms(t.draw_ms.to_f64())) for t in e.profile.own.tests] }
     if !e.stats.is_ready { return [("FPS", "Measuring")] }
     let r = e.stats.report.clone()
     let v = e.view()
-    let cubes = e.world.objects.len() - e.index.models.len()
     [
         ("FPS", nako.ui.digits(1000.0 / e.stats.frame_ms, 0, false))
-        ("Frame", ms(e.stats.frame_ms))
         ("Slowest frame", ms(e.stats.slowest))
         ("CPU", ms(e.stats.cpu_ms))
-        ("GPU", if r.gpu_ms is .Some(t) { ms(t.to_f64()) } else { "Unknown" })
-        ("Draw calls", count(r.calls))
+        ("GPU", if r.gpu_ms is .Some(t) { "${if r.is_rough { "About " } else { "" }}${ms(t.to_f64())}" } else { "Unknown" })
         ("Triangles", count(r.triangles))
-        ("Cubes drawn", "${count(r.spots)} of ${count(.Some(cubes))}")
-        ("Size", "${(v.w * e.scale).to_u64()} × ${(v.h * e.scale).to_u64()}")
-        ("Renderer", renderer_name(r.backend)),
+        ("Cubes drawn", "${count(r.spots)} of ${count(.Some(e.world.objects.len() - e.index.models.len()))}")
+        ("Size", "${(v.w * e.scale).to_u64()} × ${(v.h * e.scale).to_u64()}"),
     ]
 }
-fn Editor.stats_spot(e: Editor, rows: u64) -> nako.ui.Spot { let v = e.view(); nako.ui.spot(v.x + 12.0, v.y + 12.0, 300.0, rows.to_f32() * 20.0 + 78.0) }
+/// What is known about the part the pie shows.
+fn Editor.part_facts(e: Editor) -> Vec<(str, str)> {
+    [(e.profile.own.fact_names[f.1].clone(), nako.ui.digits(f.2.to_f64(), 0, true)) for f in e.profile.facts if f.0 == e.profile.inside]
+}
+fn Editor.stats_spot(e: Editor) -> nako.ui.Spot {
+    let v = e.view()
+    let parts = if e.stats.is_ready { PIE + 16.0 + e.profile.slices().len().to_f32() * 24.0 + e.part_facts().len().to_f32() * 20.0 } else { 0.0 }
+    nako.ui.spot(v.x + 12.0, v.y + 12.0, 300.0, e.stats_rows().len().to_f32() * 20.0 + parts + 78.0)
+}
 /// Whether a point is on the figures, which lie over the scene.
-pub fn Editor.is_on_stats(e: Editor, x: f32, y: f32) -> bool { e.stats.is_on && e.stats_spot(e.stats_rows().len()).has(x, y) }
+pub fn Editor.is_on_stats(e: Editor, x: f32, y: f32) -> bool { e.stats.is_on && e.stats_spot().has(x, y) }
+
+/// Where a share of the circle ends, in radians from the right. It starts at the top.
+fn turn_of(share: f32) -> f32 { share * std.f32.TAU - std.f32.PI * 0.5 }
+/// Part of a slice as thin arcs from the middle out, which every host can stroke. `from` and `to` are shares of the circle, at most `PIECE` apart.
+fn slice_path(from: f32, to: f32) -> str {
+    let out = ""
+    let (a, b, mid) = (turn_of(from), turn_of(to), PIE * 0.5)
+    let r = 1.5f32
+    while r < mid {
+        out.push("M${point(mid + r * std.f32.cos(a))} ${point(mid + r * std.f32.sin(a))}A${point(r)} ${point(r)} 0 0 1 ${point(mid + r * std.f32.cos(b))} ${point(mid + r * std.f32.sin(b))}")
+        r += 2.5
+    }
+    out
+}
 
 fn Editor.draw_stats(mut e: Editor) {
     if !e.stats.is_on { return }
     let rows = e.stats_rows()
-    let card = e.stats.report.card.clone()
-    let at = e.stats_spot(rows.len())
+    let at = e.stats_spot()
     e.paper.open(at)
     e.paper.block(at, nako.ui.PAPER, 8.0)
     let col = nako.ui.Column { at: nako.ui.spot(at.x + 12.0, at.y + 8.0, at.w - 24.0, at.h), gap: 0.0 }
-    for (label, text) in rows {
-        let own = col.next(20.0)
-        e.paper.write(own, label, nako.ui.Type { ink: nako.ui.GREY })
-        e.paper.write(nako.ui.spot(own.x + 130.0, own.y, own.w - 130.0, own.h), text, nako.ui.Type {})
-    }
+    for (label, text) in rows { e.draw_figure(col.next(20.0), label, text) }
     let own = col.next(20.0)
+    let card = if e.stats.is_ready { "${renderer_name(e.stats.report.backend)}, ${e.stats.report.card}" } else { "" }
     e.paper.write(own, e.paper.short(card, 13.0, nako.ui.REGULAR, own.w), nako.ui.Type {})
+    if e.stats.is_ready { e.draw_pie(mut col) }
     col.skip(6.0)
     let row = nako.ui.Row { at: col.next(34.0) }
     let half = (at.w - 32.0) * 0.5
     let is_recording = e.profile.phase is .Recording
-    e.paper.button(row.next(half), nako.ui.Button { label: if is_recording { "Finish" } else { "Record" }, is_on: is_recording, is_off: e.is_testing() }, .Record)
+    e.paper.button(row.next(half), nako.ui.Button { label: if is_recording { "Finish" } else { "Record" }, is_on: is_recording }, .Record)
     if e.profile.phase is .Done { e.paper.button(row.next(half), nako.ui.Button { label: "Save recording" }, .Keep) }
+}
+fn Editor.draw_figure(mut e: Editor, at: nako.ui.Spot, label: str, text: str) {
+    e.paper.write(at, label, nako.ui.Type { ink: nako.ui.GREY })
+    e.paper.write(nako.ui.spot(at.x + 130.0, at.y, at.w - 130.0, at.h), text, nako.ui.Type {})
+}
+fn Editor.draw_pie(mut e: Editor, mut col: nako.ui.Column) {
+    col.skip(8.0)
+    let top = col.next(PIE)
+    let slices = e.profile.slices()
+    let inside = e.profile.inside
+    let all = std.f32.max(0.001, e.profile.shown[inside])
+    let pie = nako.ui.spot(top.x, top.y, PIE, PIE)
+    let from = 0.0f32
+    for s in slices {
+        let to = std.f32.min(1.0, from + s.ms / all)
+        if to - from > 0.002 {
+            while from < to {
+                let end = std.f32.min(to, from + PIECE)
+                e.paper.path(pie, 3.0, "", slice_path(from, end), s.color())
+                from = end
+            }
+        }
+        from = to
+    }
+    let side = nako.ui.Column { at: nako.ui.spot(top.x + PIE + 16.0, top.y, top.w - PIE - 16.0, PIE), gap: 1.0 }
+    if inside < 2 {
+        e.paper.button(side.next(34.0), nako.ui.Button { label: "CPU", is_on: inside == CPU }, .Inside { part: CPU })
+        e.paper.button(side.next(34.0), nako.ui.Button { label: "GPU", is_on: inside == GPU }, .Inside { part: GPU })
+    } else {
+        e.paper.button(side.next(34.0), nako.ui.Button { label: "Back" }, .Inside { part: e.profile.own.parts[inside].parent ?? CPU })
+        let own = side.next(34.0)
+        e.paper.write(own, e.paper.short(e.profile.own.parts[inside].name, 13.0, nako.ui.REGULAR, own.w), nako.ui.Type {})
+    }
+    e.paper.write(side.next(34.0), ms(e.profile.shown[inside].to_f64()), nako.ui.Type { size: 15.0 })
+    col.skip(8.0)
+    for s in slices {
+        let own = col.next(24.0)
+        e.paper.block(nako.ui.spot(own.x, own.y + 7.0, 10.0, 10.0), s.color(), 2.0)
+        e.paper.write(nako.ui.spot(own.x + 18.0, own.y, 140.0, own.h), e.paper.short(s.name, 13.0, nako.ui.REGULAR, 140.0), nako.ui.Type {})
+        e.paper.write(nako.ui.spot(own.x + 162.0, own.y, 72.0, own.h), "${nako.ui.digits(s.ms.to_f64(), if s.ms < 100.0 { 2 } else { 1 }, false)} ms", nako.ui.Type {})
+        e.paper.write(nako.ui.spot(own.x + 238.0, own.y, 38.0, own.h), "${nako.ui.digits((s.ms / all * 100.0).to_f64(), 0, false)}%", nako.ui.Type { ink: nako.ui.GREY })
+        if s.opens && s.part is .Some(i) { e.paper.press(own, "Inside ${s.name}", 4.0, false, .Some(nako.ui.INK), .Inside { part: i }) }
+    }
+    for (label, text) in e.part_facts() { e.draw_figure(col.next(20.0), label, text) }
 }

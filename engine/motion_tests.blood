@@ -54,14 +54,14 @@ test "a foot on the ground stays put while she walks, runs or sprints over it" {
     for speed in [WALK, RUN, SPRINT] {
         let b = Body { at: V3 {}, is_grounded: true }
         let a = Actor.new(b)
-        for _ in 0..200 { b.step(person(b.at), v3(0.0, 0.0, speed), false, 0.01, floor()); a.tick(r, b, 0.01) }
+        for _ in 0..200 { b.step(person(b.at), v3(0.0, 0.0, speed), false, 0.01, floor()); provide { gfx.Trace.Off } { a.tick(r, b, 0.01) } }
         let from = b.at.z
         // The flat part of a step, between the heel landing and lifting.
         let (seen, slid) = (0u64, 0.0f32)
         for _ in 0..100 {
             let was = [ankle(a, b, 0), ankle(a, b, 1)]
             b.step(person(b.at), v3(0.0, 0.0, speed), false, 0.01, floor())
-            a.tick(r, b, 0.01)
+            provide { gfx.Trace.Off } { a.tick(r, b, 0.01) }
             for i in 0..2u64 {
                 let now = ankle(a, b, i)
                 if was[i].y < 0.114 && now.y < 0.114 { seen += 1; slid = std.f32.max(slid, std.f32.abs(now.z - was[i].z)) }

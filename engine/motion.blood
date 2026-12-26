@@ -263,8 +263,10 @@ fn Rig.hold(r: Rig, l: Look) -> Stand {
 /// Standing, before anything has moved.
 pub fn Rig.still(r: Rig) -> gfx.Pose { r.hold(idle(0.0)).pose(r) }
 
-pub fn Actor.tick(mut a: Actor, r: Rig, b: Body, dt: f32) {
+pub fn Actor.tick(mut a: Actor, r: Rig, b: Body, dt: f32) needs { gfx.Trace } {
     if dt <= 0.0 { return }
+    gfx.Trace.start("Pose")
+    gfx.Trace.fact("Bones", r.joints.len().to_f32())
     let act = act_after(a.act, a.since, b)
     if act != a.act {
         // The first step starts with the feet side by side.
@@ -286,6 +288,8 @@ pub fn Actor.tick(mut a: Actor, r: Rig, b: Body, dt: f32) {
     l.turns[4] = turn_after(l.turns[4], turn_around(UP, look * 0.03))
     l.turns[5] = turn_after(l.turns[5], turn_around(UP, look * 0.035))
     let s = r.hold(l)
+    gfx.Trace.stop()
+    gfx.Trace.start("Hair and cloth")
     let w = if a.sway.take() is .Some(own) { move own } else { r.sway(s) }
     // Springs lag behind the body's own movement, but only by part of it, so cloth never flies up in a fall.
     let went = turned(turn_around(UP, 0.0 - b.turn), a.body.at.sub(b.at))
@@ -299,9 +303,14 @@ pub fn Actor.tick(mut a: Actor, r: Rig, b: Body, dt: f32) {
         w.now[i] = turned(back, w.now[i]).add(by)
         w.was[i] = turned(back, w.was[i]).add(by)
     } }
+    gfx.Trace.fact("Links", w.now.len().to_f32())
+    gfx.Trace.fact("Steps", steps.to_f32())
     for _ in 0..steps { r.swing(mut s, mut w, dt / steps.to_f32()) }
+    gfx.Trace.stop()
+    gfx.Trace.start("Matrices")
     s.settle(r, l.hips)
     a.pose = s.pose(r)
+    gfx.Trace.stop()
     a.sway = .Some(move w)
     a.body = b
 }

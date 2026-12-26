@@ -83,9 +83,7 @@ fn load_models(mut e: editor.Editor, mut win: desktop.Window) needs { std.sys.Fs
     }
 }
 
-fn since(from: u64, to: u64) -> f32 { (to - from).to_f32() / 1000000.0 }
-
-fn update(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.Window) {
+fn update(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.Window) needs { gfx.Trace } {
     scene.input(mut e, ui.Input.Tick { now_ns: std.perf.now_ns() })
     e.compose()
     scene.invalidate()
@@ -97,11 +95,32 @@ fn update(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.W
     }
 }
 
-fn frame(e: editor.Editor, shell: ui.Window, scene: ui.Scene<editor.Msg>, scale: f32) -> Option<gfx.Frame> {
+fn frame(e: editor.Editor, shell: ui.Window, scene: ui.Scene<editor.Msg>, scale: f32) -> Option<gfx.Frame> needs { gfx.Trace } {
     let f = e.frame(scale)
     let fb = shell.core.fb
     let bytes = if fb.text.is_empty() { scene.slab.v.decl.bytes.view_of() } else { fb.text.view_of() }
     if render(mut f, fb, bytes, scale, e.text) { .Some(move f) } else { .None }
+}
+
+/// One frame. None when it couldn't be made, and false when nothing was shown.
+fn step(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.Window, mut win: desktop.Window, dt: f32, scale: f32) -> Option<bool> needs { desktop.Host, gfx.Driver, gfx.Trace, std.Unsafe } {
+    gfx.Trace.start("Move")
+    e.tick(dt)
+    gfx.Trace.stop()
+    gfx.Trace.start("Panels")
+    update(mut scene, mut e, mut shell)
+    gfx.Trace.stop()
+    gfx.Trace.start("Draw")
+    for c in e.index.changes(e.world) {
+        match c {
+            .All(spots) => { let _ = win.crowd(engine.CUBES, spots.clone()) }
+            .One { slot, spot } => { let _ = win.respot(engine.CUBES, slot, [spot]) }
+        }
+    }
+    let f = frame(e, shell, scene, scale) ?? return .None
+    let shown = win.present(f)
+    gfx.Trace.stop()
+    .Some(shown.is_some())
 }
 
 fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
@@ -118,6 +137,8 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
     let scene = ui.Scene.open<editor.Msg>(1024, e.window.w, e.window.h)
     let shell = ui.Window.headless(.Dark)
     let last = std.perf.now_ns()
+    let log = gfx.Log.open()
+    defer gfx.Log.close(log)
     let wait = false
     loop {
         while win.next_with_modifiers(wait) is .Some((event, mods)) {
@@ -125,7 +146,7 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
             if event is .Close { return 0 }
             dispatch(mut scene, mut e, win, event, mods, win.scale())
             // A field reads its text from the last layout, so each key needs its own.
-            if event is .Key { .. } || event is .Text { .. } { update(mut scene, mut e, mut shell) }
+            if event is .Key { .. } || event is .Text { .. } { provide { gfx.Trace.Off } { update(mut scene, mut e, mut shell) } }
         }
         let .Some((w, h)) = win.size() else { wait = true; continue }
         let scale = win.scale()
@@ -138,10 +159,6 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
         e.is_held = win.hold_pointer(e.wants_pointer())
         let (dx, dy) = win.pointer_drift()
         e.look(dx / scale, dy / scale)
-        let now = std.perf.now_ns()
-        // A long pause counts as a short one, so nothing jumps.
-        e.tick(std.f32.min((now - last).to_f32() / 1000000000.0, 0.05))
-        last = now
         if e.wants_save {
             e.wants_save = false
             let saved = try std.sys.write_text(path, e.saved())
@@ -152,25 +169,16 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
             let saved = try std.sys.write_text("profile.json", e.recording("Desktop"))
             e.note = if saved.is_ok() { "Saved as profile.json" } else { "Couldn't save" }
         }
-        let ticked = std.perf.now_ns()
-        update(mut scene, mut e, mut shell)
-        let updated = std.perf.now_ns()
-        for c in e.index.changes(e.world) {
-            match c {
-                .All(spots) => { let _ = win.crowd(engine.CUBES, spots.clone()) }
-                .One { slot, spot } => { let _ = win.respot(engine.CUBES, slot, [spot]) }
-            }
-        }
-        let frame = frame(e, shell, scene, scale) ?? return 3
-        let built = std.perf.now_ns()
-        let shown = win.present(frame)
-        let sent = std.perf.now_ns()
-        if e.is_testing() { win.wait() }
-        if e.is_measuring() && shown.is_some() {
-            let cost = editor.Cost { tick: since(now, ticked), panels: since(ticked, updated), build: since(updated, built), submit: since(built, sent), wait: since(sent, std.perf.now_ns()) }
-            e.measure(now.to_f64() / 1000000.0, cost, win.report(e.wants_parts()))
-        }
-        wait = shown.is_some() && e.play.is_none() && !e.stats.is_on && !scene.wants_frame_now()
+        let now = std.perf.now_ns()
+        // A long pause counts as a short one, so nothing jumps.
+        let dt = std.f32.min((now - last).to_f32() / 1000000000.0, 0.05)
+        last = now
+        let shown = if e.is_measuring() {
+            provide { gfx.Clock.Native } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } { step(mut scene, mut e, mut shell, mut win, dt, scale) } } }
+        } else { provide { gfx.Trace.Off } { step(mut scene, mut e, mut shell, mut win, dt, scale) } }
+        let .Some(shown) = shown else { return 3 }
+        if e.is_measuring() && shown { e.measure(now.to_f64() / 1000000.0, gfx.Log.take(log), win.report(true)) }
+        wait = shown && e.play.is_none() && !e.stats.is_on && !scene.wants_frame_now()
     }
 }
 

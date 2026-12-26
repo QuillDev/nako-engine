@@ -16,7 +16,8 @@ pub fn close_surface(at: u64) { provide { webgl.Gl } { provide { webgl.Renderer 
 
 fn Open.close(move o: Open) needs { gfx.Driver } {
     let Open { app, .. } = o
-    let App { renderer, .. } = app
+    let App { renderer, log, .. } = app
+    gfx.Log.close(log)
     if move renderer is .Some(r) { gfx.Renderer.close(move r) }
 }
 
@@ -56,12 +57,11 @@ pub fn nako_asks(at: u64, mut out: [u8]) -> u32 {
     count.to_u32()
 }
 
-@export("step_surface")
-pub fn step_surface(at: u64, now: u64, kind: u32, mods: u32, a: i32, b: i32, mut out: [u32]) -> u32 {
-    let o = std.hot.box_take<Open>(at)
-    let from = provide { Page } { Page.now() }
+fn Open.step(mut o: Open, now: u64, kind: u32, mods: u32, a: i32, b: i32) -> ui.web.FrameHeader needs { gfx.Trace } {
+    gfx.Trace.start("Move")
     o.app.tick(now)
-    let ticked = provide { Page } { Page.now() }
+    gfx.Trace.stop()
+    gfx.Trace.start("Panels")
     o.app.e.compose()
     o.surface.win.invalidate()
     let header = o.surface.step(mut o.app.e, now, kind, mods, a, b)
@@ -80,11 +80,19 @@ pub fn step_surface(at: u64, now: u64, kind: u32, mods: u32, a: i32, b: i32, mut
         o.surface.win.invalidate()
         header = o.surface.step(mut o.app.e, now, 0u32, 0u32, 0, 0)
     }
+    gfx.Trace.stop()
     o.app.save()
     if o.app.e.play.is_some() || o.app.e.is_measuring() { header.wakeup = .Now }
-    o.app.stepped = provide { Page } { Page.now() }
-    o.app.cost.tick += (ticked - from).to_f32()
-    o.app.cost.panels += (o.app.stepped - ticked).to_f32()
+    header
+}
+
+@export("step_surface")
+pub fn step_surface(at: u64, now: u64, kind: u32, mods: u32, a: i32, b: i32, mut out: [u32]) -> u32 {
+    let o = std.hot.box_take<Open>(at)
+    let log = o.app.log
+    let header = if o.app.e.is_measuring() {
+        provide { Page } { provide { PageClock } { provide { gfx.Trace.On(log) } { let h = o.step(now, kind, mods, a, b); o.app.stepped = gfx.Clock.now(); h } } }
+    } else { provide { gfx.Trace.Off } { o.step(now, kind, mods, a, b) } }
     std.hot.box_put(at, move o)
     ui.web.write_header(header, mut out)
 }
@@ -204,7 +212,17 @@ pub fn nako_model(at: u64, name: [u8], file: [u8]) {
 @export("nako_draw")
 pub fn nako_draw(at: u64, scale: f32, now: f64) -> u32 {
     let o = std.hot.box_take<Open>(at)
-    let changed = provide { webgl.Gl, Page } { provide { webgl.Renderer } { o.app.draw(scale, now) } }
+    let log = o.app.log
+    let changed = provide { webgl.Gl, Page } { provide { webgl.Renderer } {
+        if o.app.e.is_measuring() {
+            provide { PageClock } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } {
+                // The page draws the panels between the step and this.
+                if o.app.stepped > 0.0 { gfx.Trace.add("Paint panels", (gfx.Clock.now() - o.app.stepped).to_f32()) }
+                o.app.stepped = 0.0
+                o.app.draw(scale, now)
+            } } }
+        } else { provide { gfx.Trace.Off } { o.app.draw(scale, now) } }
+    } }
     let plays = o.app.e.play.is_some()
     let keeps = o.app.e.wants_recording
     // While it plays or measures, the next step is on its way already. A second one would draw twice in a frame.

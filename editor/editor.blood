@@ -1,7 +1,7 @@
 /// The editor's state and its panels.
 namespace editor
 
-pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Solid, Save, Play, Figures, Record, Keep }
+pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Solid, Save, Play, Figures, Record, Keep, Inside { part: u64 } }
 
 struct Editor {
     paper: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
@@ -27,7 +27,6 @@ struct Editor {
     wants_save: bool = false
     stats: Stats = Stats {}
     profile: Profile = Profile {}
-    show: engine.Drawn = engine.Drawn {}
     /// Whether the host should save the recording to a file.
     wants_recording: bool = false
     /// Pixels per point.
@@ -113,14 +112,16 @@ fn Editor.on(mut e: Editor, msg: Msg) {
         .Remove => if e.picked is .Some(i) { let _ = try e.world.objects.remove(i); e.sort_out(); e.pick(.None) }
         .Solid => if e.picked is .Some(i) { e.world.objects[i].is_solid = !e.world.objects[i].is_solid }
         .Save => { e.wants_save = true }
-        .Play => if !e.is_testing() { e.toggle_play() }
+        .Play => e.toggle_play()
+        .Inside { part } => { e.profile.inside = part }
         .Figures => e.toggle_stats()
         .Record => e.record()
         .Keep => { e.wants_recording = true }
     }
 }
 
-fn Editor.compose(mut e: Editor) {
+fn Editor.compose(mut e: Editor) needs { gfx.Trace } {
+    gfx.Trace.start("Compose")
     e.paper = nako.ui.Paper<Msg> { text: e.text.clone(), theme: nako.ui.Theme.dark(), pointer_x: e.pointer_x, pointer_y: e.pointer_y, draft: e.typed.clone(), has_host_marks: e.has_host_marks }
     e.scroll.areas = []
     e.paper.open(e.window)
@@ -130,7 +131,8 @@ fn Editor.compose(mut e: Editor) {
         e.paper.write(view, e.status, nako.ui.Type { size: 14.0, ink: nako.ui.GREY, align: .Center })
     }
     if e.play.is_none() { e.draw_panels() }
-    e.draw_stats()
+    if e.stats.is_on { gfx.Trace.start("Profiler"); e.draw_stats(); gfx.Trace.stop() }
+    gfx.Trace.stop()
 }
 
 fn Editor.draw_panels(mut e: Editor) {

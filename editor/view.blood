@@ -43,7 +43,7 @@ fn Editor.follow(mut e: Editor, dt: f32) {
     e.play = .Some(move next)
 }
 /// The mouse moved this far while the scene plays, in points.
-fn Editor.look(mut e: Editor, dx: f32, dy: f32) { if e.play.is_some() && !e.is_testing() { e.camera.orbit(dx * 0.32, dy * 0.32) } }
+fn Editor.look(mut e: Editor, dx: f32, dy: f32) { if e.play.is_some() { e.camera.orbit(dx * 0.32, dy * 0.32) } }
 fn Editor.zoom(mut e: Editor, steps: f32) {
     if e.play is .Some(p) { let next = p.clone(); next.camera.zoom(steps); e.play = .Some(move next) } else { e.camera.zoom(steps) }
 }
@@ -53,11 +53,12 @@ fn Editor.free_pointer(mut e: Editor, on: bool) { if e.play is .Some(p) { let ne
 
 fn push(yes: bool, no: bool) -> f32 { (if yes { 1.0 } else { 0.0 }) - (if no { 1.0 } else { 0.0 }) }
 
-fn Editor.tick(mut e: Editor, dt: f32) {
-    if dt <= 0.0 || e.is_testing() { return }
+fn Editor.tick(mut e: Editor, dt: f32) needs { gfx.Trace } {
+    if dt <= 0.0 { return }
     let camera = e.camera
     let .Some(p) = e.play else { return }
     let next = p.clone()
+    gfx.Trace.start("Collide")
     let own = e.index.boxes[p.who]
     // Farther than it can get in one step.
     let reach = 1.0 + std.f32.abs(p.body.fall) * dt
@@ -67,16 +68,22 @@ fn Editor.tick(mut e: Editor, dt: f32) {
     let fast = if p.sprints { engine.SPRINT } else if p.walks { engine.WALK } else { engine.RUN }
     // A diagonal is no faster, and a thumb that leans less goes slower.
     let way = push_by.times(fast / std.f32.max(push_by.length(), 1.0))
+    gfx.Trace.fact("Cubes near her", solids.len().to_f32())
     next.body.step(own, way, p.jumps, dt, solids)
+    gfx.Trace.stop()
     next.jumps = false
     if next.body.at.y < -20.0 { next.body = engine.Body { at: p.at, turn: next.body.turn, is_grounded: true }; next.actor = engine.Actor.new(next.body) }
     let who = p.who
     e.world.objects[who].at = next.body.at
     e.world.objects[who].turn = next.body.turn * 57.29578
+    gfx.Trace.start("Update places")
     e.touch(who)
-    if engine.find(e.models, e.world.objects[who].model) is .Some(i) && e.models[i].rig is .Some(r) { next.actor.tick(r, next.body, dt) }
+    gfx.Trace.stop()
+    if engine.find(e.models, e.world.objects[who].model) is .Some(i) && e.models[i].rig is .Some(r) { gfx.Trace.start("Animate ${e.world.objects[who].name}"); next.actor.tick(r, next.body, dt); gfx.Trace.stop() }
     e.play = .Some(move next)
+    gfx.Trace.start("Camera")
     e.follow(dt)
+    gfx.Trace.stop()
 }
 
 /// Held keys walk while the scene plays. Keys go by the browser's names. False for ones it has no use for.
@@ -96,7 +103,6 @@ fn Editor.lean(mut e: Editor, right: f32, ahead: f32) {
 fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
     if key == "F3" { e.toggle_stats(); return true }
     if key == "F4" { e.record(); return true }
-    if e.is_testing() { return false }
     if cmd {
         if key == "s" { e.on(.Save); return true }
         if key == "d" && e.play.is_none() && !typing { e.on(.Copy); return true }
@@ -228,14 +234,17 @@ fn Editor.draw_picked(mut e: Editor) {
 }
 
 /// The scene behind the panels, for any renderer. A host that draws its own panels adds them to this.
-fn Editor.frame(e: Editor, scale: f32) -> gfx.Frame {
+fn Editor.frame(e: Editor, scale: f32) -> gfx.Frame needs { gfx.Trace } {
+    gfx.Trace.start("Build scene")
+    gfx.Trace.fact("Objects", e.world.objects.len().to_f32())
     let f = gfx.Frame.new(e.window.w.to_u32(), e.window.h.to_u32(), scale)
     f.clear(BACKGROUND)
     let v = e.view()
     let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) && !p.actor.pose.joints.is_empty() { .Some((p.who, p.actor.pose.clone())) } else { .None }
-    let (w, h) = (std.f32.round(v.w * scale * e.show.share).to_u32(), std.f32.round(v.h * scale * e.show.share).to_u32())
-    if w > 0 && h > 0 && f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting, e.show)) {
+    let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
+    if w > 0 && h > 0 && f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting)) {
         let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([v.x, v.y, v.w, v.h]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})
     }
+    gfx.Trace.stop()
     f
 }
