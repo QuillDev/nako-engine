@@ -59,7 +59,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
     let sun = v3(0.45, 0.8, 0.6).unit()
     let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(background), w: width, h: height, smooth: show.smooth }
     // Half a pixel is the smallest thing worth drawing.
-    if show.cubes { out.crowds.push(gfx.CrowdDraw { crowd: CUBES, details: [gfx.Detail { mesh: CUBE, least: 0.5 / height.to_f32() }], inst: gfx.MeshInst { model: IDENTITY, shade: [0.35, 0.35, 0.4, 1.0] } }) }
+    if show.cubes { out.crowds.push(gfx.CrowdDraw { crowd: CUBES, details: [gfx.Detail { mesh: CUBE, least: 0.5 / height.to_f32() }], inst: gfx.MeshInst { model: IDENTITY, shade: [0.35, 0.35, 0.4, 1.0] }, closed: true, fills: true }) }
     if !show.models { return out }
     let sight = out.sight()
     let still: Vec<Option<u64>> = Vec.filled(models.len(), .None)
