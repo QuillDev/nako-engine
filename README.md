@@ -1,18 +1,27 @@
 # nako-engine
 
-A small 3D engine and scene editor in Blood, drawn with nako-renderer.
+A small 3D engine and interactive scene editor written in [Blood](https://github.com/anomalyco/blood) and drawn with [nako-renderer](https://github.com/QuillDev/nako-renderer). Load `.vrm` or `.glb` character and world models, edit scenes and play-test them natively or in the browser, and inspect live per-frame CPU and GPU timings right inside the viewport.
 
-```
+## Why nako-engine
+
+- **Native and browser targets.** Build a fast native desktop editor or export a WebGL 2 browser build from the same Blood codebase.
+- **Edit and play in one window.** Orbit, pick, and move objects with handles, then jump straight into third-person play mode to walk, sprint, and jump around your scene.
+- **Built-in frame profiler.** Press `F3` to see live CPU and GPU frame breakdowns, or `F4` to record and inspect timings.
+- **Stress-test ready.** Open a generated 100,000-cube city in the browser build by adding `?city=100000` to the URL.
+
+## Try it
+
+Requires Blood 0.0.24.
+
+```sh
 git submodule update --init renderer nako-ui
 blood pkg fetch
 blood build editor.native.main -o build/editor
 build/editor scene.json
 ```
 
-For the browser, run `./build-web.sh OUT` with `assets/nako.vrm` in place and serve that folder. It needs WebGL 2.
+For the browser build (requires WebGL 2 and `assets/nako.vrm`):
 
-Add `?city=100000` to the address to open a generated city with about that many cubes.
-
-Use Blood 0.0.24 and run it from the repository root. Put `.vrm` or `.glb` models in `assets`. `tools/slim.py` writes a lighter copy of a model that is slow to draw.
-
-Drag to orbit, Shift-drag to pan and scroll to zoom. Click an object to pick it, then drag it or one of its handles. In play, the mouse turns the camera and WASD or the arrows run where it looks. Hold Shift to sprint, press C to switch between walking and running, jump with Space and scroll to zoom. Escape gives the mouse back, and again stops. Click the scene to take the mouse again. Profile or F3 shows how fast it draws, and keeps it drawing while it is open. The pie splits the frame into its parts. Press a part to see what is inside it, or GPU for the graphics card. Record or F4 starts a recording and ends it, and Save recording writes every part of every frame to a file. `tools/profile.py FILE` sums it up. To time something new, put `gfx.Trace.start("Name")` and `gfx.Trace.stop()` around it.
+```sh
+./build-web.sh OUT
+```
