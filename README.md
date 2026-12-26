@@ -11,6 +11,6 @@ build/editor scene.json
 
 For the browser, run `./build-web.sh OUT` with `assets/nako.vrm` in place and serve that folder. It needs WebGL 2.
 
-Use Blood 0.0.23 and run it from the repository root. Put `.vrm` or `.glb` models in `assets`.
+Use Blood 0.0.23 and run it from the repository root. Put `.vrm` or `.glb` models in `assets`. `tools/slim.py` writes a lighter copy of a model that is slow to draw.
 
 Drag to orbit, Shift-drag to pan and scroll to zoom. Click an object to pick it, then drag it or one of its handles. In play, walk with WASD or the arrows, jump with Space and stop with Escape.
