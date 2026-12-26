@@ -13,6 +13,6 @@ For the browser, run `./build-web.sh OUT` with `assets/nako.vrm` in place and se
 
 Add `?city=100000` to the address to open a generated city with about that many cubes.
 
-Use Blood 0.0.23 and run it from the repository root. Put `.vrm` or `.glb` models in `assets`. `tools/slim.py` writes a lighter copy of a model that is slow to draw.
+Use Blood 0.0.24 and run it from the repository root. Put `.vrm` or `.glb` models in `assets`. `tools/slim.py` writes a lighter copy of a model that is slow to draw.
 
 Drag to orbit, Shift-drag to pan and scroll to zoom. Click an object to pick it, then drag it or one of its handles. In play, the mouse turns the camera and WASD or the arrows run where it looks. Hold Shift to sprint, press C to switch between walking and running, jump with Space and scroll to zoom. Escape gives the mouse back, and again stops. Click the scene to take the mouse again. F3 shows how fast it draws, and keeps it drawing while it is open.
