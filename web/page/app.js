@@ -1,5 +1,5 @@
 // Starts the editor, loads its models, and adds held keys, other mouse buttons and touch.
-const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105, city: 106, aim: 107 }
+const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105, city: 106, aim: 107, about: 108 }
 const MODELS = ['nako']
 const city = Number(new URLSearchParams(location.search).get('city')) || 0
 const encoder = new TextEncoder()
@@ -23,6 +23,7 @@ export const app = {
     }
     const say = text => { tell(KIND.status, 0, 0, 0, 0, text); wake() }
     plays = (x, y) => e.nako_plays_at(handle, x, y) > 0
+    tell(KIND.about, 0, 0, 0, 0, JSON.stringify({ agent: navigator.userAgent, ratio: devicePixelRatio, screen: [screen.width, screen.height], cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory, webgpu: !!navigator.gpu, city }))
     if (city) tell(KIND.city, Math.min(city, 2_500_000))
     void (async () => {
       for (const name of MODELS) {

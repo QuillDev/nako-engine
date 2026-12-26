@@ -59,7 +59,9 @@ pub fn nako_asks(at: u64, mut out: [u8]) -> u32 {
 @export("step_surface")
 pub fn step_surface(at: u64, now: u64, kind: u32, mods: u32, a: i32, b: i32, mut out: [u32]) -> u32 {
     let o = std.hot.box_take<Open>(at)
+    let from = provide { Page } { Page.now() }
     o.app.tick(now)
+    let ticked = provide { Page } { Page.now() }
     o.app.e.compose()
     o.surface.win.invalidate()
     let header = o.surface.step(mut o.app.e, now, kind, mods, a, b)
@@ -79,7 +81,10 @@ pub fn step_surface(at: u64, now: u64, kind: u32, mods: u32, a: i32, b: i32, mut
         header = o.surface.step(mut o.app.e, now, 0u32, 0u32, 0, 0)
     }
     o.app.save()
-    if o.app.e.play.is_some() || o.app.e.stats.is_on { header.wakeup = .Now }
+    if o.app.e.play.is_some() || o.app.e.is_measuring() { header.wakeup = .Now }
+    o.app.stepped = provide { Page } { Page.now() }
+    o.app.cost.tick += (ticked - from).to_f32()
+    o.app.cost.panels += (o.app.stepped - ticked).to_f32()
     std.hot.box_put(at, move o)
     ui.web.write_header(header, mut out)
 }
@@ -195,21 +200,37 @@ pub fn nako_model(at: u64, name: [u8], file: [u8]) {
     std.hot.box_put(at, move o)
 }
 
-/// Draws the scene. Returns 1 while it plays, plus 2 when the panels need drawing again.
+/// Draws the scene. Returns 1 while it plays, plus 2 when the panels need drawing again and 4 when there is a recording to save.
 @export("nako_draw")
-pub fn nako_draw(at: u64, scale: f32, now: f64, cpu: f64) -> u32 {
+pub fn nako_draw(at: u64, scale: f32, now: f64) -> u32 {
     let o = std.hot.box_take<Open>(at)
-    let changed = provide { webgl.Gl } { provide { webgl.Renderer } { o.app.draw(scale, now, cpu) } }
+    let changed = provide { webgl.Gl, Page } { provide { webgl.Renderer } { o.app.draw(scale, now) } }
     let plays = o.app.e.play.is_some()
+    let keeps = o.app.e.wants_recording
     std.hot.box_put(at, move o)
-    (if plays { 1u32 } else { 0u32 }) | (if changed { 2u32 } else { 0u32 })
+    (if plays { 1u32 } else { 0u32 }) | (if changed { 2u32 } else { 0u32 }) | (if keeps { 4u32 } else { 0u32 })
+}
+
+/// Copies out the recording to save and returns its length. Asking without room for it keeps it.
+@export("nako_recording")
+pub fn nako_recording(at: u64, mut out: [u8]) -> u32 {
+    let o = std.hot.box_take<Open>(at)
+    let text = o.app.e.recording(o.app.about)
+    let bytes = std.bytes.of_str(text)
+    let count = bytes.len()
+    if out.len() >= count {
+        for i in 0..count { out[i] = bytes[i] }
+        o.app.e.wants_recording = false
+    }
+    std.hot.box_put(at, move o)
+    count.to_u32()
 }
 
 /// Whether a point is over a scene that is playing.
 @export("nako_plays_at")
 pub fn nako_plays_at(at: u64, x: f32, y: f32) -> u32 {
     let o = std.hot.box_take<Open>(at)
-    let yes = o.app.e.play.is_some() && o.app.e.view().has(x, y)
+    let yes = o.app.e.play.is_some() && o.app.e.view().has(x, y) && !o.app.e.is_on_stats(x, y)
     std.hot.box_put(at, move o)
     if yes { 1u32 } else { 0u32 }
 }

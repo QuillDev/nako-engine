@@ -5,19 +5,25 @@ export * from './blood-window.js'
 
 export async function openWindow(...args) {
   let memory
-  const own = await open(...args, webgl(document.getElementById('scene'), () => memory, () => dispatchEvent(new Event('nako-wake'))))
+  const wake = () => dispatchEvent(new Event('nako-wake'))
+  const own = await open(...args, { ...webgl(document.getElementById('scene'), () => memory, wake), nako_now: () => performance.now() })
   memory = own.exports.memory
-  const run = own.step
-  // What our own code took since the last draw, for the figures F3 shows.
-  let spent = 0
+  const { exports: e, handle, step: run } = own
+  function keep() {
+    const length = e.nako_recording(handle, 0, 0) >>> 0, at = e.blood_alloc(length, 16) >>> 0
+    e.nako_recording(handle, at, length)
+    const url = URL.createObjectURL(new Blob([new Uint8Array(memory.buffer, at, length)], { type: 'application/json' }))
+    e.blood_free(at, length)
+    Object.assign(document.createElement('a'), { href: url, download: 'nako-profile.json' }).click()
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
+  }
   const draw = () => {
-    const from = performance.now(), cpu = spent
-    const state = own.exports.nako_draw(own.handle, Math.min(devicePixelRatio || 1, 2), document.timeline.currentTime ?? from, cpu)
-    spent = performance.now() - from
+    const state = e.nako_draw(handle, Math.min(devicePixelRatio || 1, 2), document.timeline.currentTime ?? performance.now())
     document.documentElement.dataset.plays = (state & 1) > 0
-    if (state & 2) dispatchEvent(new Event('nako-wake'))
+    if (state & 2) wake()
+    if (state & 4) keep()
   }
   // The frame just returned points into Blood's memory, so the scene waits until it has been used.
-  own.step = (...args) => { const from = performance.now(), result = run(...args); spent += performance.now() - from; queueMicrotask(draw); return result }
+  own.step = (...args) => { const result = run(...args); queueMicrotask(draw); return result }
   return own
 }

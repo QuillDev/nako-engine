@@ -36,36 +36,57 @@ fn Stats.add(mut s: Stats, now: f64, cpu: f64, move report: gfx.Report) {
 fn ms(v: f64) -> str { "${nako.ui.digits(v, 1, false)} ms" }
 fn count(v: Option<u64>) -> str { if v is .Some(n) { nako.ui.digits(n.to_f64(), 0, true) } else { "Unknown" } }
 
+fn renderer_name(b: gfx.Backend) -> str { match b { .Vulkan => "Vulkan", .Metal => "Metal", .WebGl => "WebGL", .Cpu => "CPU" } }
+
+fn Editor.toggle_stats(mut e: Editor) {
+    e.stats = Stats { is_on: !e.stats.is_on }
+    e.profile = Profile {}
+    e.show = engine.Drawn {}
+}
+
+fn Editor.stats_rows(e: Editor) -> Vec<(str, str)> {
+    if e.profile.phase is .Testing(i) { return [("Testing", "${i + 1} of ${TESTS.len()}"), ("Now", TESTS[i].clone())] }
+    if e.profile.phase is .Done { return [(t.name.clone(), ms(t.draw_ms.to_f64())) for t in e.profile.own.tests] }
+    if !e.stats.is_ready { return [("FPS", "Measuring")] }
+    let r = e.stats.report.clone()
+    let v = e.view()
+    let cubes = e.world.objects.len() - e.index.models.len()
+    [
+        ("FPS", nako.ui.digits(1000.0 / e.stats.frame_ms, 0, false))
+        ("Frame", ms(e.stats.frame_ms))
+        ("Slowest frame", ms(e.stats.slowest))
+        ("CPU", ms(e.stats.cpu_ms))
+        ("GPU", if r.gpu_ms is .Some(t) { ms(t.to_f64()) } else { "Unknown" })
+        ("Draw calls", count(r.calls))
+        ("Triangles", count(r.triangles))
+        ("Cubes drawn", "${count(r.spots)} of ${count(.Some(cubes))}")
+        ("Size", "${(v.w * e.scale).to_u64()} × ${(v.h * e.scale).to_u64()}")
+        ("Renderer", renderer_name(r.backend)),
+    ]
+}
+fn Editor.stats_spot(e: Editor, rows: u64) -> nako.ui.Spot { let v = e.view(); nako.ui.spot(v.x + 12.0, v.y + 12.0, 300.0, rows.to_f32() * 20.0 + 78.0) }
+/// Whether a point is on the figures, which lie over the scene.
+pub fn Editor.is_on_stats(e: Editor, x: f32, y: f32) -> bool { e.stats.is_on && e.stats_spot(e.stats_rows().len()).has(x, y) }
+
 fn Editor.draw_stats(mut e: Editor) {
     if !e.stats.is_on { return }
-    let r = e.stats.report.clone()
-    let rows: Vec<(str, str)> = [("FPS", "Measuring")]
-    if e.stats.is_ready {
-        let v = e.view()
-        let cubes = e.world.objects.len() - e.index.models.len()
-        rows = [
-            ("FPS", nako.ui.digits(1000.0 / e.stats.frame_ms, 0, false))
-            ("Frame", ms(e.stats.frame_ms))
-            ("Slowest frame", ms(e.stats.slowest))
-            ("CPU", ms(e.stats.cpu_ms))
-            ("GPU", if r.gpu_ms is .Some(t) { ms(t.to_f64()) } else { "Unknown" })
-            ("Draw calls", count(r.calls))
-            ("Triangles", count(r.triangles))
-            ("Cubes drawn", "${count(r.spots)} of ${count(.Some(cubes))}")
-            ("Size", "${(v.w * e.scale).to_u64()} × ${(v.h * e.scale).to_u64()}")
-            ("Renderer", match r.backend { .Vulkan => "Vulkan", .Metal => "Metal", .WebGl => "WebGL", .Cpu => "CPU" }),
-        ]
-    }
-    let named = !r.card.is_empty() && e.stats.is_ready
-    let view = e.view()
-    let at = nako.ui.spot(view.x + 12.0, view.y + 12.0, 300.0, rows.len().to_f32() * 20.0 + (if named { 36.0 } else { 16.0 }))
+    let rows = e.stats_rows()
+    let card = e.stats.report.card.clone()
+    let at = e.stats_spot(rows.len())
     e.paper.open(at)
     e.paper.block(at, nako.ui.PAPER, 8.0)
     let col = nako.ui.Column { at: nako.ui.spot(at.x + 12.0, at.y + 8.0, at.w - 24.0, at.h), gap: 0.0 }
     for (label, text) in rows {
         let own = col.next(20.0)
         e.paper.write(own, label, nako.ui.Type { ink: nako.ui.GREY })
-        e.paper.write(nako.ui.spot(own.x + 110.0, own.y, own.w - 110.0, own.h), text, nako.ui.Type {})
+        e.paper.write(nako.ui.spot(own.x + 130.0, own.y, own.w - 130.0, own.h), text, nako.ui.Type {})
     }
-    if named { let own = col.next(20.0); e.paper.write(own, e.paper.short(r.card, 13.0, nako.ui.REGULAR, own.w), nako.ui.Type {}) }
+    let own = col.next(20.0)
+    e.paper.write(own, e.paper.short(card, 13.0, nako.ui.REGULAR, own.w), nako.ui.Type {})
+    col.skip(6.0)
+    let row = nako.ui.Row { at: col.next(34.0) }
+    let half = (at.w - 32.0) * 0.5
+    let is_recording = e.profile.phase is .Recording
+    e.paper.button(row.next(half), nako.ui.Button { label: if is_recording { "Finish" } else { "Record" }, is_on: is_recording, is_off: e.is_testing() }, .Record)
+    if e.profile.phase is .Done { e.paper.button(row.next(half), nako.ui.Button { label: "Save recording" }, .Keep) }
 }

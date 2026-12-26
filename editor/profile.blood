@@ -1,0 +1,151 @@
+/// Records where each frame's time goes. When the recording stops, the scene freezes and is drawn again with one thing left out at a time.
+namespace editor
+
+/// What our own code took in one frame, in milliseconds. `wait` is how long the graphics card kept us waiting, and only a test waits.
+@derive(Copy)
+pub struct Cost { pub tick: f32 = 0.0, pub panels: f32 = 0.0, pub paint: f32 = 0.0, pub build: f32 = 0.0, pub submit: f32 = 0.0, pub wait: f32 = 0.0 }
+fn Cost.cpu(c: Cost) -> f32 { c.tick + c.panels + c.paint + c.build + c.submit }
+
+const LONGEST_MS: f64 = 60000.0
+const TEST_MS: f64 = 1200.0
+/// Frames left out at the start of a test, while the renderer gets used to it.
+const SETTLE: u64 = 5
+const COLUMNS: [str; 14] = ["at", "gap", "tick", "panels", "paint", "build", "submit", "wait", "gpu", "calls", "triangles", "cubes", "width", "height"]
+const TESTS: [str; 10] = ["Everything", "No smoothing", "Half size", "Tiny size", "No outlines", "No pictures", "No models", "No cubes", "Nothing", "Everything again"]
+
+fn test_show(i: u64) -> engine.Drawn {
+    match i {
+        1 => engine.Drawn { smooth: false }
+        2 => engine.Drawn { share: 0.5 }
+        3 => engine.Drawn { share: 0.1 }
+        4 => engine.Drawn { outlines: false }
+        5 => engine.Drawn { pictures: false }
+        6 => engine.Drawn { models: false }
+        7 => engine.Drawn { cubes: false }
+        8 => engine.Drawn { models: false, cubes: false, share: 0.1 }
+        _ => engine.Drawn {}
+    }
+}
+
+@derive(Copy, Eq)
+enum Phase { Off, Recording, Testing(u64), Done }
+
+/// `frames` has a row of `columns` for each frame. A row of `passes` has the graphics card's time for each of `pass_names`.
+/// What isn't known is -1. The graphics card's figures can be a few frames old.
+@derive(std.Json)
+pub struct Test { pub name: str, pub samples: u32 = 0, pub frame_ms: f32 = 0.0, pub draw_ms: f32 = 0.0, pub frames: Vec<Vec<f32>> = [], pub passes: Vec<Vec<f32>> = [] }
+@derive(std.Json)
+pub struct Recording {
+    pub version: u32 = 1
+    pub host: str = ""
+    pub renderer: str = ""
+    pub card: str = ""
+    pub scale: f32 = 1.0
+    pub window: Vec<f32> = []
+    pub objects: u64 = 0
+    pub models: u64 = 0
+    pub is_playing: bool = false
+    pub samples: u32 = 0
+    pub columns: Vec<str> = []
+    pub pass_names: Vec<str> = []
+    pub frames: Vec<Vec<f32>> = []
+    pub passes: Vec<Vec<f32>> = []
+    pub tests: Vec<Test> = []
+}
+
+struct Profile { phase: Phase = .Off, from: f64 = 0.0, was: f64 = 0.0, skipped: u64 = 0, own: Recording = Recording {} }
+
+fn median(rows: [Vec<f32>], of: [u64]) -> f32 {
+    let all = [{ let sum = 0.0f32; for c in of { sum += r[c] }; sum } for r in rows]
+    if all.is_empty() { return 0.0 }
+    all.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    all[all.len() / 2]
+}
+
+fn Recording.row(mut r: Recording, report: gfx.Report) -> Vec<f32> {
+    for p in report.passes { if !r.pass_names.contains(p.name) { r.pass_names.push(p.name.clone()) } }
+    let out: Vec<f32> = Vec.filled(r.pass_names.len(), 0.0)
+    // A part done twice in a frame counts once.
+    for p in report.passes { for i in 0..r.pass_names.len() { if r.pass_names[i] == p.name { out[i] = out[i] + p.ms } } }
+    out
+}
+
+/// Whether nothing may move, so every test draws the same scene.
+pub fn Editor.is_testing(e: Editor) -> bool { e.profile.phase is .Testing(_) }
+pub fn Editor.is_measuring(e: Editor) -> bool { e.stats.is_on }
+/// Whether the renderer should time each part.
+pub fn Editor.wants_parts(e: Editor) -> bool { e.profile.phase is .Recording || e.is_testing() }
+
+fn Editor.record(mut e: Editor) {
+    match e.profile.phase {
+        .Off | .Done => { e.profile = Profile { phase: .Recording }; if !e.stats.is_on { e.stats = Stats { is_on: true } } }
+        .Recording => e.start_test(0)
+        .Testing(_) => ()
+    }
+}
+fn Editor.start_test(mut e: Editor, i: u64) {
+    e.profile.from = 0.0
+    e.profile.skipped = 0
+    if i == TESTS.len() { e.profile.phase = .Done; e.show = engine.Drawn {}; return }
+    e.profile.phase = .Testing(i)
+    e.show = test_show(i)
+    e.profile.own.tests.push(Test { name: TESTS[i].clone() })
+}
+
+/// Call this after each frame. `now` is when it began, in milliseconds.
+pub fn Editor.measure(mut e: Editor, now: f64, c: Cost, move report: gfx.Report) {
+    if !e.stats.is_on { return }
+    let gap = if e.profile.was == 0.0 { 0.0 } else { now - e.profile.was }
+    if e.profile.phase is .Recording || e.is_testing() {
+        if e.profile.from == 0.0 { e.profile.from = now }
+        let v = e.view()
+        let row = [
+            (now - e.profile.from).to_f32(), gap.to_f32(), c.tick, c.panels, c.paint, c.build, c.submit, c.wait, report.gpu_ms ?? -1.0
+            if report.calls is .Some(n) { n.to_f32() } else { -1.0 }, if report.triangles is .Some(n) { n.to_f32() } else { -1.0 }, if report.spots is .Some(n) { n.to_f32() } else { -1.0 }
+            std.f32.round(v.w * e.scale * e.show.share), std.f32.round(v.h * e.scale * e.show.share),
+        ].to_vec()
+        let parts = e.profile.own.row(report)
+        match e.profile.phase {
+            .Recording => {
+                if gap > 0.0 { e.profile.own.frames.push(move row); e.profile.own.passes.push(move parts) }
+                if e.profile.own.samples == 0 { e.describe(report) }
+                if now - e.profile.from > LONGEST_MS { e.start_test(0) }
+            }
+            .Testing(i) => {
+                e.profile.skipped += 1
+                if e.profile.skipped <= SETTLE { e.profile.from = now }
+                else {
+                    let t = e.profile.own.tests[i].clone()
+                    t.samples = report.samples
+                    t.frames.push(move row)
+                    t.passes.push(move parts)
+                    let is_over = now - e.profile.from > TEST_MS && t.frames.len() >= 3
+                    if is_over { t.frame_ms = median(t.frames, [1]); t.draw_ms = median(t.frames, [6, 7]) }
+                    e.profile.own.tests[i] = move t
+                    if is_over { e.start_test(i + 1) }
+                }
+            }
+            _ => ()
+        }
+    }
+    e.profile.was = now
+    e.stats.add(now, c.cpu().to_f64(), move report)
+}
+fn Editor.describe(mut e: Editor, r: gfx.Report) {
+    e.profile.own.renderer = renderer_name(r.backend)
+    e.profile.own.card = r.card.clone()
+    e.profile.own.samples = r.samples
+    e.profile.own.scale = e.scale
+    e.profile.own.window = [e.window.w, e.window.h]
+    e.profile.own.objects = e.world.objects.len()
+    e.profile.own.models = e.index.models.len()
+    e.profile.own.is_playing = e.play.is_some()
+    e.profile.own.columns = [c.clone() for c in COLUMNS]
+}
+
+/// The finished recording as JSON. `host` says what it ran on.
+pub fn Editor.recording(e: Editor, host: str) -> str {
+    let r = e.profile.own.clone()
+    r.host = host.clone()
+    std.json.encode(r)
+}

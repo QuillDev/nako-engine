@@ -31,7 +31,7 @@ fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.
             e.pointer_y = b
             match phase {
                 .Down => {
-                    if e.view().has(a, b) {
+                    if e.view().has(a, b) && !e.is_on_stats(a, b) {
                         scene.input(mut e, ui.Input.Focus { id: ui.NO_KEY })
                         e.press(a, b, button == left, button == middle || button == left && m.shift)
                     } else if button == left { scene.input(mut e, ui.Input.Down { x: a, y: b }) }
@@ -82,6 +82,8 @@ fn load_models(mut e: editor.Editor, mut win: desktop.Window) needs { std.sys.Fs
         e.models.push(move one)
     }
 }
+
+fn since(from: u64, to: u64) -> f32 { (to - from).to_f32() / 1000000.0 }
 
 fn update(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.Window) {
     scene.input(mut e, ui.Input.Tick { now_ns: std.perf.now_ns() })
@@ -145,7 +147,14 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
             let saved = try std.sys.write_text(path, e.saved())
             e.note = if saved.is_ok() { "Saved" } else { "Couldn't save" }
         }
+        if e.wants_recording {
+            e.wants_recording = false
+            let saved = try std.sys.write_text("profile.json", e.recording("Desktop"))
+            e.note = if saved.is_ok() { "Saved as profile.json" } else { "Couldn't save" }
+        }
+        let ticked = std.perf.now_ns()
         update(mut scene, mut e, mut shell)
+        let updated = std.perf.now_ns()
         for c in e.index.changes(e.world) {
             match c {
                 .All(spots) => { let _ = win.crowd(engine.CUBES, spots.clone()) }
@@ -153,9 +162,14 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
             }
         }
         let frame = frame(e, shell, scene, scale) ?? return 3
-        let cpu = std.perf.now_ns() - now
+        let built = std.perf.now_ns()
         let shown = win.present(frame)
-        if e.stats.is_on && shown.is_some() { e.stats.add(now.to_f64() / 1000000.0, cpu.to_f64() / 1000000.0, win.report()) }
+        let sent = std.perf.now_ns()
+        if e.is_testing() { win.wait() }
+        if e.is_measuring() && shown.is_some() {
+            let cost = editor.Cost { tick: since(now, ticked), panels: since(ticked, updated), build: since(updated, built), submit: since(built, sent), wait: since(sent, std.perf.now_ns()) }
+            e.measure(now.to_f64() / 1000000.0, cost, win.report(e.wants_parts()))
+        }
         wait = shown.is_some() && e.play.is_none() && !e.stats.is_on && !scene.wants_frame_now()
     }
 }

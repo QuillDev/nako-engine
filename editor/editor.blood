@@ -1,7 +1,7 @@
 /// The editor's state and its panels.
 namespace editor
 
-pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Solid, Save, Play }
+pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Solid, Save, Play, Figures, Record, Keep }
 
 struct Editor {
     paper: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
@@ -26,6 +26,10 @@ struct Editor {
     status: str = ""
     wants_save: bool = false
     stats: Stats = Stats {}
+    profile: Profile = Profile {}
+    show: engine.Drawn = engine.Drawn {}
+    /// Whether the host should save the recording to a file.
+    wants_recording: bool = false
     /// Pixels per point.
     scale: f32 = 1.0
     note: str = ""
@@ -109,7 +113,10 @@ fn Editor.on(mut e: Editor, msg: Msg) {
         .Remove => if e.picked is .Some(i) { let _ = try e.world.objects.remove(i); e.sort_out(); e.pick(.None) }
         .Solid => if e.picked is .Some(i) { e.world.objects[i].is_solid = !e.world.objects[i].is_solid }
         .Save => { e.wants_save = true }
-        .Play => e.toggle_play()
+        .Play => if !e.is_testing() { e.toggle_play() }
+        .Figures => e.toggle_stats()
+        .Record => e.record()
+        .Keep => { e.wants_recording = true }
     }
 }
 
@@ -141,6 +148,11 @@ fn Editor.draw_bar(mut e: Editor) {
     let row = nako.ui.Row { at: nako.ui.spot(12.0, 9.0, e.window.w - 24.0, 34.0) }
     let play = nako.ui.Button { label: if e.play.is_some() { "Stop" } else { "Play" }, kind: .Main, is_off: e.play.is_none() && e.player().is_none() }
     e.paper.button(row.last(e.paper.button_width(play, 18.0)), play, .Play)
+    // A narrow bar only has room for it while the scene plays.
+    if e.play.is_some() || !e.is_narrow() {
+        let figures = nako.ui.Button { label: "Profile", is_on: e.stats.is_on }
+        e.paper.button(row.last(e.paper.button_width(figures, 16.0)), figures, .Figures)
+    }
     if e.play.is_some() { return }
     let save = nako.ui.Button { label: "Save" }
     e.paper.button(row.last(e.paper.button_width(save, 16.0)), save, .Save)

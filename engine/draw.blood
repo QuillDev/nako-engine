@@ -49,13 +49,18 @@ priv fn linear(rgb: u32) -> [f32; 4] {
 }
 priv fn offset(p: Option<u64>, by: u64) -> Option<u64> { if p is .Some(i) { .Some(i + by) } else { .None } }
 
+/// What to draw, and at which share of the full size. Leaving things out is for finding out what they cost.
+@derive(Copy)
+pub struct Drawn { pub smooth: bool = true, pub outlines: bool = true, pub pictures: bool = true, pub models: bool = true, pub cubes: bool = true, pub share: f32 = 1.0 }
+
 /// `acting` is the one object that moves by itself, and how it stands. Every other person stands still.
 /// The cubes are the crowd at `CUBES`, which `Index.changes` keeps up to date.
-pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>) -> gfx.Scene {
+pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, show: Drawn) -> gfx.Scene {
     let sun = v3(0.45, 0.8, 0.6).unit()
-    let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(background), w: width, h: height }
+    let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(background), w: width, h: height, smooth: show.smooth }
     // Half a pixel is the smallest thing worth drawing.
-    out.crowds.push(gfx.CrowdDraw { crowd: CUBES, details: [gfx.Detail { mesh: CUBE, least: 0.5 / height.to_f32() }], inst: gfx.MeshInst { model: IDENTITY, shade: [0.35, 0.35, 0.4, 1.0] } })
+    if show.cubes { out.crowds.push(gfx.CrowdDraw { crowd: CUBES, details: [gfx.Detail { mesh: CUBE, least: 0.5 / height.to_f32() }], inst: gfx.MeshInst { model: IDENTITY, shade: [0.35, 0.35, 0.4, 1.0] } }) }
+    if !show.models { return out }
     let sight = out.sight()
     let still: Vec<Option<u64>> = Vec.filled(models.len(), .None)
     for at in index.models {
@@ -80,7 +85,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
         for k in 0..one.materials.len() {
             let m = one.materials[k]
             out.draws.push(gfx.MeshDraw {
-                mesh: one.mesh + k, picture: offset(m.picture, one.picture), shade_picture: offset(m.shade_picture, one.picture), outlined: m.outline > 0.0, pose
+                mesh: one.mesh + k, picture: if show.pictures { offset(m.picture, one.picture) } else { .None }, shade_picture: if show.pictures { offset(m.shade_picture, one.picture) } else { .None }, outlined: show.outlines && m.outline > 0.0, pose
                 inst: gfx.MeshInst { model: place, color: m.color, shade: m.shade, edge: m.edge, toon: [m.shift, m.sharpness, 0.0, 0.0] }
             })
         }

@@ -43,7 +43,7 @@ fn Editor.follow(mut e: Editor, dt: f32) {
     e.play = .Some(move next)
 }
 /// The mouse moved this far while the scene plays, in points.
-fn Editor.look(mut e: Editor, dx: f32, dy: f32) { if e.play.is_some() { e.camera.orbit(dx * 0.32, dy * 0.32) } }
+fn Editor.look(mut e: Editor, dx: f32, dy: f32) { if e.play.is_some() && !e.is_testing() { e.camera.orbit(dx * 0.32, dy * 0.32) } }
 fn Editor.zoom(mut e: Editor, steps: f32) {
     if e.play is .Some(p) { let next = p.clone(); next.camera.zoom(steps); e.play = .Some(move next) } else { e.camera.zoom(steps) }
 }
@@ -54,7 +54,7 @@ fn Editor.free_pointer(mut e: Editor, on: bool) { if e.play is .Some(p) { let ne
 fn push(yes: bool, no: bool) -> f32 { (if yes { 1.0 } else { 0.0 }) - (if no { 1.0 } else { 0.0 }) }
 
 fn Editor.tick(mut e: Editor, dt: f32) {
-    if dt <= 0.0 { return }
+    if dt <= 0.0 || e.is_testing() { return }
     let camera = e.camera
     let .Some(p) = e.play else { return }
     let next = p.clone()
@@ -94,7 +94,9 @@ fn Editor.lean(mut e: Editor, right: f32, ahead: f32) {
 }
 /// Does what a key is for. False leaves it to a field or a button.
 fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
-    if key == "F3" { e.stats = Stats { is_on: !e.stats.is_on }; return true }
+    if key == "F3" { e.toggle_stats(); return true }
+    if key == "F4" { e.record(); return true }
+    if e.is_testing() { return false }
     if cmd {
         if key == "s" { e.on(.Save); return true }
         if key == "d" && e.play.is_none() && !typing { e.on(.Copy); return true }
@@ -231,8 +233,8 @@ fn Editor.frame(e: Editor, scale: f32) -> gfx.Frame {
     f.clear(BACKGROUND)
     let v = e.view()
     let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) && !p.actor.pose.joints.is_empty() { .Some((p.who, p.actor.pose.clone())) } else { .None }
-    let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
-    if w > 0 && h > 0 && f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting)) {
+    let (w, h) = (std.f32.round(v.w * scale * e.show.share).to_u32(), std.f32.round(v.h * scale * e.show.share).to_u32())
+    if w > 0 && h > 0 && f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting, e.show)) {
         let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([v.x, v.y, v.w, v.h]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})
     }
     f
