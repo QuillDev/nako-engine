@@ -2,6 +2,7 @@
 import { openWindow as open } from './nako-window.js'
 import { openBrowser } from './webgpu/browser.js'
 import { webgl } from './webgl.js'
+import { compare } from './compare.js'
 export * from './blood-window.js'
 
 // Blood names the calls of both renderers, and only one of them gets the canvas.
@@ -14,7 +15,7 @@ export async function openWindow(...args) {
   let memory
   const wake = () => dispatchEvent(new Event('nako-wake'))
   const canvas = document.getElementById('scene')
-  const gpu = await openBrowser(canvas, () => memory, console.error, { needsGpu: true, restored: wake })
+  const gpu = new URLSearchParams(location.search).has('gl') ? null : await openBrowser(canvas, () => memory, console.error, { needsGpu: true, restored: wake })
   const draws = gpu?.imports ?? webgl(canvas, () => memory, wake)
   const own = await open(...args, { ...await unused(args[0]), ...draws, nako_now: () => performance.now(), nako_has_webgpu: () => Number(!!gpu) })
   memory = own.exports.memory
@@ -27,9 +28,11 @@ export async function openWindow(...args) {
     Object.assign(document.createElement('a'), { href: url, download: 'nako-profile.json' }).click()
     setTimeout(() => URL.revokeObjectURL(url), 60000)
   }
+  const test = compare(e, handle, gpu, draws)
   const draw = () => {
     const state = e.nako_draw(handle, Math.min(devicePixelRatio || 1, 2), document.timeline.currentTime ?? performance.now())
     document.documentElement.dataset.plays = (state & 1) > 0
+    test(state)
     if (state & 2) wake()
     if (state & 4) keep()
     if (state & 8) requestAnimationFrame(wake)
