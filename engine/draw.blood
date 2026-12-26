@@ -61,6 +61,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
     for at in index.models {
         let o = w.objects[at]
         let .Some(i) = find(models, o.model) else { continue }
+        if acting is .Some(a) && a.0 == at && camera.distance < INSIDE { continue }
         let b = index.boxes[at]
         let mid = b.min.add(b.max).times(0.5)
         // Hair, skirts and arms reach past the box, so it counts as twice the size.

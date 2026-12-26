@@ -1,0 +1,54 @@
+/// The camera behind a walking body. It circles the head and stays out of walls and the ground.
+namespace engine
+
+/// How much room the camera keeps around itself.
+const ROOM: f32 = 0.15
+/// Closer than this it would be inside her, so she isn't drawn.
+pub const INSIDE: f32 = 0.55
+
+/// `reach` is how far back the camera would like to be. `at` is where it looks, a little behind the body.
+@derive(Copy)
+pub struct Follow { reach: f32 = 4.5, at: V3, far: f32 = 0.0, is_new: bool = true }
+pub fn Follow.new() -> Follow { Follow { at: V3 {} } }
+pub fn Follow.zoom(mut f: Follow, steps: f32) { f.reach = std.f32.clamp(f.reach * std.f32.pow(1.12, steps), 1.2, 9.0) }
+
+/// How far something `room` wide gets from one point to another before a solid cube stops it.
+pub fn Index.open(x: Index, w: World, from: V3, to: V3, room: f32) -> f32 {
+    let by = to.sub(from)
+    let far = by.length()
+    if far < 0.0001 { return 0.0 }
+    let ray = Ray { from, dir: by.times(1.0 / far) }
+    let r = v3(room, room, room)
+    let area = Aabb {
+        min: v3(std.f32.min(from.x, to.x), std.f32.min(from.y, to.y), std.f32.min(from.z, to.z)).sub(r)
+        max: v3(std.f32.max(from.x, to.x), std.f32.max(from.y, to.y), std.f32.max(from.z, to.z)).add(r)
+    }
+    for i in x.near(area) {
+        if !w.objects[i].is_solid || !w.objects[i].model.is_empty() { continue }
+        let b = x.boxes[i]
+        let hit = Aabb { min: b.min.sub(r), max: b.max.add(r) }.reach(ray)
+        // It starts closer than its room, so only the cube itself counts.
+        if hit == .Some(0.0) { hit = b.hit(ray) }
+        if hit is .Some(at) { far = std.f32.min(far, at) }
+    }
+    far
+}
+
+/// Call it once a frame, after the body moved. `head` is what the camera circles.
+pub fn Follow.tick(mut f: Follow, mut c: Camera, head: V3, w: World, x: Index, dt: f32) {
+    c.pitch = std.f32.clamp(c.pitch, -0.4, 1.35)
+    let soft = 1.0 - std.f32.exp(-16.0 * dt)
+    let slow = 1.0 - std.f32.exp(-9.0 * dt)
+    // A fall or a step back to the start is no move to follow.
+    if f.is_new || head.sub(f.at).length() > 3.0 { f.at = head }
+    else { f.at = v3(f.at.x + (head.x - f.at.x) * soft, f.at.y + (head.y - f.at.y) * slow, f.at.z + (head.z - f.at.z) * soft) }
+    // Lagging behind must not put it through a corner.
+    let lag = f.at.sub(head)
+    f.at = head.add(lag.unit().times(x.open(w, head, f.at, ROOM)))
+    c.target = f.at
+    let most = x.open(w, f.at, f.at.add(c.back().times(f.reach)), ROOM)
+    // It comes closer at once and goes back gently.
+    f.far = if f.is_new || most < f.far { most } else { f.far + (most - f.far) * (1.0 - std.f32.exp(-6.0 * dt)) }
+    f.is_new = false
+    c.distance = std.f32.max(f.far, 0.05)
+}

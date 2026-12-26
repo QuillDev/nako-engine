@@ -9,6 +9,7 @@ const LOOK: u32 = 103
 const STOP: u32 = 104
 const STATUS: u32 = 105
 const CITY: u32 = 106
+const AIM: u32 = 107
 
 const NO_3D: str = "This browser can't show 3D"
 
@@ -78,7 +79,7 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
     let was = (s.e.pointer_x, s.e.pointer_y)
     match kind {
         nako.web.SIZE => { s.e.window = nako.ui.spot(0.0, 0.0, a, b) }
-        nako.web.WHEEL => { if s.e.view().has(a, b) { s.e.camera.zoom(d / 100.0) } else { return if s.e.scroll.wheel(a, b, c, d) { 1 } else { 0 } } }
+        nako.web.WHEEL => { if s.e.view().has(a, b) { s.e.zoom(d / 100.0) } else { return if s.e.scroll.wheel(a, b, c, d) { 1 } else { 0 } } }
         nako.web.DOWN | GRAB => {
             s.e.pointer_x = a
             s.e.pointer_y = b
@@ -98,6 +99,7 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
         RELEASE => return if s.e.hold(key_word(text), false) { 1 } else { 0 }
         LEAN => s.e.lean(a, b)
         LOOK => s.e.camera.orbit(a, b)
+        AIM => s.e.look(a, b)
         STOP => s.e.let_go()
         STATUS => { s.e.status = text.clone() }
         nako.web.REMEMBERED => { let saved: Option<engine.World> = try engine.World.load(text); if move saved is .Some(w) { s.e.world = move w; s.e.pick(.None); s.e.sort_out() } }

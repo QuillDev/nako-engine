@@ -19,6 +19,8 @@ struct Editor {
     camera: engine.Camera = engine.Camera {}
     picked: Option<u64> = .None
     drag: Drag = .None
+    /// Whether the window holds the pointer, so Escape gives it back first.
+    is_held: bool = false
     play: Option<Play> = .None
     /// What to say instead of showing the scene.
     status: str = ""

@@ -4,8 +4,8 @@ namespace editor
 @derive(Copy)
 enum Drag { None, Orbit, Pan, Axis { axis: u64, x: f32, y: f32, from: engine.V3 }, Ground { grab: engine.V3, from: engine.V3 } }
 
-/// `at` and `turn` are where the walker goes back to. `held` is forward, back, left and right.
-struct Play { at: engine.V3, turn: f32, view: engine.Camera, who: u64, body: engine.Body, actor: engine.Actor, held: [bool; 4] = [false; 4], jumps: bool = false, right: f32 = 0.0, ahead: f32 = 0.0 }
+/// `at` and `turn` are where the walker goes back to. `held` is forward, back, left and right. `is_free` is whether the pointer was given back.
+struct Play { at: engine.V3, turn: f32, view: engine.Camera, who: u64, body: engine.Body, actor: engine.Actor, camera: engine.Follow, held: [bool; 4] = [false; 4], sprints: bool = false, walks: bool = false, is_free: bool = false, jumps: bool = false, right: f32 = 0.0, ahead: f32 = 0.0 }
 
 const AXES: [u32; 3] = [0xef4444, 0x22c55e, 0x3b82f6]
 const GRAB: f32 = 9.0
@@ -28,16 +28,28 @@ fn Editor.toggle_play(mut e: Editor) {
     }
     let .Some(who) = e.player() else { return }
     let body = engine.Body { at: e.world.objects[who].at, turn: engine.radians(e.world.objects[who].turn), is_grounded: true }
-    e.play = .Some(Play { at: e.world.objects[who].at, turn: e.world.objects[who].turn, view: e.camera, who, body, actor: engine.Actor.new(body) })
-    e.camera.distance = 4.5
+    e.play = .Some(Play { at: e.world.objects[who].at, turn: e.world.objects[who].turn, view: e.camera, who, body, actor: engine.Actor.new(body), camera: engine.Follow.new() })
+    // From behind her.
+    e.camera.yaw = body.turn + std.f32.PI
     e.camera.pitch = 0.25
-    e.follow()
+    e.follow(0.0)
 }
 
-fn Editor.follow(mut e: Editor) {
+fn Editor.follow(mut e: Editor, dt: f32) {
     let .Some(p) = e.play else { return }
-    e.camera.target = p.body.at.add(engine.v3(0.0, 1.0, 0.0))
+    let (next, b) = (p.clone(), e.index.boxes[p.who])
+    let head = p.body.at.add(engine.v3(0.0, (b.max.y - b.min.y) * 0.82, 0.0))
+    next.camera.tick(mut e.camera, head, e.world, e.index, dt)
+    e.play = .Some(move next)
 }
+/// The mouse moved this far while the scene plays, in points.
+fn Editor.look(mut e: Editor, dx: f32, dy: f32) { if e.play.is_some() { e.camera.orbit(dx * 0.32, dy * 0.32) } }
+fn Editor.zoom(mut e: Editor, steps: f32) {
+    if e.play is .Some(p) { let next = p.clone(); next.camera.zoom(steps); e.play = .Some(move next) } else { e.camera.zoom(steps) }
+}
+/// Whether the mouse should turn the camera without a button.
+fn Editor.wants_pointer(e: Editor) -> bool { if e.play is .Some(p) { !p.is_free } else { false } }
+fn Editor.free_pointer(mut e: Editor, on: bool) { if e.play is .Some(p) { let next = p.clone(); next.is_free = on; e.play = .Some(move next) } }
 
 fn push(yes: bool, no: bool) -> f32 { (if yes { 1.0 } else { 0.0 }) - (if no { 1.0 } else { 0.0 }) }
 
@@ -51,7 +63,10 @@ fn Editor.tick(mut e: Editor, dt: f32) {
     let reach = 1.0 + std.f32.abs(p.body.fall) * dt
     let room = engine.Aabb { min: own.min.sub(engine.v3(reach, reach, reach)), max: own.max.add(engine.v3(reach, reach, reach)) }
     let solids = [e.index.boxes[i] for i in e.index.near(room) if i != p.who && e.world.objects[i].is_solid]
-    let way = camera.ahead().times(push(p.held[0], p.held[1]) + p.ahead).add(camera.right().times(push(p.held[3], p.held[2]) + p.right))
+    let push_by = camera.ahead().times(push(p.held[0], p.held[1]) + p.ahead).add(camera.right().times(push(p.held[3], p.held[2]) + p.right))
+    let fast = if p.sprints { engine.SPRINT } else if p.walks { engine.WALK } else { engine.RUN }
+    // A diagonal is no faster, and a thumb that leans less goes slower.
+    let way = push_by.times(fast / std.f32.max(push_by.length(), 1.0))
     next.body.step(own, way, p.jumps, dt, solids)
     next.jumps = false
     if next.body.at.y < -20.0 { next.body = engine.Body { at: p.at, turn: next.body.turn, is_grounded: true }; next.actor = engine.Actor.new(next.body) }
@@ -61,15 +76,15 @@ fn Editor.tick(mut e: Editor, dt: f32) {
     e.touch(who)
     if engine.find(e.models, e.world.objects[who].model) is .Some(i) && e.models[i].rig is .Some(r) { next.actor.tick(r, next.body, dt) }
     e.play = .Some(move next)
-    e.follow()
+    e.follow(dt)
 }
 
 /// Held keys walk while the scene plays. Keys go by the browser's names. False for ones it has no use for.
 fn Editor.hold(mut e: Editor, key: str, is_down: bool) -> bool {
     let .Some(p) = e.play else { return false }
     let next = p.clone()
-    let way: u64 = match key { "w" | "ArrowUp" => 0, "s" | "ArrowDown" => 1, "a" | "ArrowLeft" => 2, "d" | "ArrowRight" => 3, " " => 4, _ => return false }
-    if way < 4 { next.held[way] = is_down } else if is_down { next.jumps = true }
+    let way: u64 = match key { "w" | "ArrowUp" => 0, "s" | "ArrowDown" => 1, "a" | "ArrowLeft" => 2, "d" | "ArrowRight" => 3, " " => 4, "Shift" => 5, "c" => 6, _ => return false }
+    if way < 4 { next.held[way] = is_down } else if way == 5 { next.sprints = is_down } else if is_down && way == 4 { next.jumps = true } else if is_down { next.walks = !next.walks }
     e.play = .Some(move next)
     true
 }
@@ -86,13 +101,14 @@ fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
         return false
     }
     if e.hold(key, true) { return true }
+    if key == "Escape" && e.is_held { e.free_pointer(true); return true }
     if key == "Escape" && e.play.is_some() { e.on(.Play); return true }
     if !typing && e.play.is_none() && (key == "Delete" || key == "Backspace") { e.on(.Remove); return true }
     false
 }
 fn Editor.let_go(mut e: Editor) {
     e.drag = .None
-    if e.play is .Some(p) { let next = p.clone(); next.held = [false; 4]; next.right = 0.0; next.ahead = 0.0; e.play = .Some(move next) }
+    if e.play is .Some(p) { let next = p.clone(); next.held = [false; 4]; next.sprints = false; next.right = 0.0; next.ahead = 0.0; e.play = .Some(move next) }
 }
 
 fn Editor.middle(e: Editor, i: u64) -> engine.V3 { let b = e.index.boxes[i]; b.min.add(b.max).times(0.5) }
@@ -135,8 +151,9 @@ fn on_level(r: engine.Ray, y: f32) -> Option<engine.V3> {
 }
 
 fn Editor.press(mut e: Editor, x: f32, y: f32, is_left: bool, pans: bool) {
+    if e.play.is_some() { e.free_pointer(false); e.drag = .Orbit; return }
     if pans { e.drag = .Pan; return }
-    if !is_left || e.play.is_some() { e.drag = .Orbit; return }
+    if !is_left { e.drag = .Orbit; return }
     if e.handle_at(x, y) is .Some(axis) && e.picked is .Some(i) {
         e.drag = .Axis { axis, x, y, from: e.world.objects[i].at }
         return

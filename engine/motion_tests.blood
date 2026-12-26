@@ -28,7 +28,7 @@ test "she turns to where she is told a little at a time, the short way round, th
     let most = 0.0f32
     for _ in 0..90 {
         let was = b.turn
-        b.step(person(b.at), v3(-1.0, 0.0, 0.0), false, 0.016, floor())
+        b.step(person(b.at), v3(0.0 - WALK, 0.0, 0.0), false, 0.016, floor())
         let by = nearest_angle(b.turn - was)
         assert by > -0.001
         most = std.f32.max(most, by)
@@ -42,30 +42,33 @@ test "what the body does picks the act" {
     assert act_after(.Idle, 1.0, still) == .Idle
     assert act_after(.Idle, 1.0, Body { spin: 3.0, ..still }) == .Turn
     assert act_after(.Idle, 1.0, Body { speed: 1.0, ..still }) == .Walk
+    assert act_after(.Walk, 1.0, Body { speed: RUN, ..still }) == .Run
     assert act_after(.Walk, 1.0, Body { fall: 5.0, is_grounded: false, ..still }) == .Rise
     assert act_after(.Rise, 0.3, Body { fall: -0.5, is_grounded: false, ..still }) == .Fall
     assert act_after(.Walk, 1.0, Body { speed: 1.0, fall: -0.5, is_grounded: false, ..still }) == .Walk
     assert act_after(.Fall, 0.3, still) == .Land && act_after(.Land, 0.1, still) == .Land && act_after(.Land, 0.3, still) == .Idle
 }
 
-test "a foot on the ground stays put while she walks over it" {
+test "a foot on the ground stays put while she walks, runs or sprints over it" {
     let r = legs()
-    let b = Body { at: V3 {}, is_grounded: true }
-    let a = Actor.new(b)
-    for _ in 0..120 { b.step(person(b.at), v3(0.0, 0.0, 1.0), false, 0.01, floor()); a.tick(r, b, 0.01) }
-    let from = b.at.z
-    // The flat part of a step, between the heel landing and lifting.
-    let (seen, slid) = (0u64, 0.0f32)
-    for _ in 0..100 {
-        let was = [ankle(a, b, 0), ankle(a, b, 1)]
-        b.step(person(b.at), v3(0.0, 0.0, 1.0), false, 0.01, floor())
-        a.tick(r, b, 0.01)
-        for i in 0..2u64 {
-            let now = ankle(a, b, i)
-            if was[i].y < 0.114 && now.y < 0.114 { seen += 1; slid = std.f32.max(slid, std.f32.abs(now.z - was[i].z)) }
+    for speed in [WALK, RUN, SPRINT] {
+        let b = Body { at: V3 {}, is_grounded: true }
+        let a = Actor.new(b)
+        for _ in 0..200 { b.step(person(b.at), v3(0.0, 0.0, speed), false, 0.01, floor()); a.tick(r, b, 0.01) }
+        let from = b.at.z
+        // The flat part of a step, between the heel landing and lifting.
+        let (seen, slid) = (0u64, 0.0f32)
+        for _ in 0..100 {
+            let was = [ankle(a, b, 0), ankle(a, b, 1)]
+            b.step(person(b.at), v3(0.0, 0.0, speed), false, 0.01, floor())
+            a.tick(r, b, 0.01)
+            for i in 0..2u64 {
+                let now = ankle(a, b, i)
+                if was[i].y < 0.114 && now.y < 0.114 { seen += 1; slid = std.f32.max(slid, std.f32.abs(now.z - was[i].z)) }
+            }
         }
+        assert std.f32.abs(b.at.z - from - speed) < 0.05 && seen > 8 && slid < 0.006
     }
-    assert b.at.z - from > 1.4 && seen > 30 && slid < 0.004
 }
 
 test "a leg reaches where its foot should go and keeps its length" {

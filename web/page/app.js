@@ -1,5 +1,5 @@
 // Starts the editor, loads its models, and adds held keys, other mouse buttons and touch.
-const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105, city: 106 }
+const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105, city: 106, aim: 107 }
 const MODELS = ['nako']
 const city = Number(new URLSearchParams(location.search).get('city')) || 0
 const encoder = new TextEncoder()
@@ -42,6 +42,29 @@ addEventListener('contextmenu', v => v.preventDefault())
 addEventListener('pointerdown', v => {
   if (v.pointerType !== 'touch' && v.button > 0 && tell(KIND.grab, v.clientX, v.clientY, v.button === 1 ? 1 : 0)) { v.preventDefault(); wake() }
 }, true)
+
+// While the scene plays, the browser hides the mouse and it turns the camera. Escape gives it back, and a click takes it again.
+const stage = document.getElementById('surface'), isHeld = () => document.pointerLockElement === stage
+let played = false
+const hold = () => { if (matchMedia('(pointer: fine)').matches) Promise.resolve(stage.requestPointerLock()).catch(() => {}) }
+new MutationObserver(() => {
+  const now = document.documentElement.dataset.plays === 'true'
+  if (now === played) return
+  played = now
+  if (now) hold()
+  else if (isHeld()) document.exitPointerLock()
+}).observe(document.documentElement, { attributeFilter: ['data-plays'] })
+addEventListener('pointermove', v => { if (isHeld()) { v.stopImmediatePropagation(); tell(KIND.aim, v.movementX, v.movementY); wake() } }, true)
+addEventListener('pointerdown', v => {
+  if (isHeld()) { v.preventDefault(); v.stopImmediatePropagation() }
+  else if (played && v.pointerType === 'mouse' && plays(v.clientX, v.clientY)) hold()
+}, true)
+// The held mouse stays where it was, which may be over a button.
+addEventListener('wheel', v => {
+  if (!isHeld()) return
+  v.preventDefault(); v.stopImmediatePropagation()
+  tell(KIND.wheel, innerWidth / 2, innerHeight / 2, 0, v.deltaY * (v.deltaMode === 1 ? 24 : 1)); wake()
+}, { capture: true, passive: false })
 
 const stick = document.getElementById('stick'), knob = document.getElementById('knob'), jump = document.getElementById('jump')
 /** What each finger is doing. The first one on the editor is left to Nako UI until a second joins it. */

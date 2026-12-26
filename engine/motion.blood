@@ -2,7 +2,7 @@
 namespace engine
 
 @derive(Copy, Eq, Show)
-pub enum Act { Idle, Turn, Walk, Rise, Fall, Land }
+pub enum Act { Idle, Turn, Walk, Run, Rise, Fall, Land }
 
 /// Moves one skeleton. Give it a tick after each step of its body.
 pub struct Actor {
@@ -13,7 +13,7 @@ pub struct Actor {
     /// Strides walked. A whole one is both feet.
     stride: f32 = 0.0
     /// How much of each look shows. They add up to one.
-    shares: [f32; 5] = [1.0, 0.0, 0.0, 0.0, 0.0]
+    shares: [f32; 6] = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     speed: f32 = 0.0
     spin: f32 = 0.0
     body: Body
@@ -23,9 +23,11 @@ pub struct Actor {
 pub fn Actor.new(body: Body) -> Actor { Actor { body } }
 
 /// Strides a second. A foot on the ground moves back as fast as the body moves ahead, so a slower walk takes shorter steps.
-const PACE: f32 = 1.9
+fn pace(speed: f32) -> f32 { 1.9 + 0.4 * ramp(speed, WALK, RUN) + 0.45 * ramp(speed, RUN, SPRINT) }
 /// The part of a stride a foot is on the ground.
 const PLANTED: f32 = 0.555
+/// The same when she runs. Both feet are off the ground in between.
+const STRUCK: f32 = 0.3
 const LANDING: f32 = 0.2
 /// The longest time springs move in one go. Their stiffness and drag are made for this.
 const SPRING_STEP: f32 = 0.0166667
@@ -37,13 +39,15 @@ pub fn act_after(was: Act, since: f32, b: Body) -> Act {
         // A small drop, such as a kerb, isn't a fall.
         return if b.fall < -1.5 || was == .Rise || was == .Fall { .Fall } else { was }
     }
+    if b.speed > (if was == .Run { 2.0 } else { 2.5 }) { return .Run }
     if b.speed > 0.15 { return .Walk }
     if was == .Rise || was == .Fall || was == .Land && since < LANDING { return .Land }
     if std.f32.abs(b.spin) > 0.8 { .Turn } else { .Idle }
 }
-fn Act.look(a: Act) -> u64 { match a { .Idle => 0, .Turn | .Walk => 1, .Rise => 2, .Fall => 3, .Land => 4 } }
+fn Act.look(a: Act) -> u64 { match a { .Idle => 0, .Turn | .Walk => 1, .Rise => 2, .Fall => 3, .Land => 4, .Run => 5 } }
+fn Act.moves(a: Act) -> bool { a == .Turn || a == .Walk || a == .Run }
 /// How fast an act takes over.
-fn Act.haste(a: Act) -> f32 { match a { .Idle => 9.0, .Turn | .Walk => 13.0, .Rise => 18.0, .Fall => 8.0, .Land => 24.0 } }
+fn Act.haste(a: Act) -> f32 { match a { .Idle => 9.0, .Turn | .Walk | .Run => 13.0, .Rise => 18.0, .Fall => 8.0, .Land => 24.0 } }
 
 const BODY: [str; 14] = ["hips", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm", "leftHand", "rightHand"]
 const SIDES: [str; 2] = ["left", "right"]
@@ -91,6 +95,13 @@ fn idle(t: f32) -> Look {
     l
 }
 
+/// How far up and ahead the ankle goes when the foot tips by `pitch`. It turns over the lowest point of the sole, so the shoe stays on the floor.
+fn rolled(pitch: f32) -> (f32, f32) {
+    let (s, c) = std.f32.sin_cos(pitch)
+    let height = std.f32.max(0.1126 * c - 0.069 * s, std.f32.max(0.1126 * c + 0.11 * s, std.f32.max(0.111 * c + 0.128 * s, 0.106 * c + 0.164 * s))) - 0.1126
+    (height, (if pitch > 0.0 { 0.162 } else { -0.069 }) * (1.0 - c) + 0.11 * s)
+}
+
 /// One foot of a walk, from heel to toe. `phase` runs from 0, when the heel lands, to 1. `half` is half the way it covers on the ground.
 fn planted(phase: f32, half: f32, i: u64) -> Foot {
     let swing = (phase - PLANTED) / (1.0 - PLANTED)
@@ -99,10 +110,7 @@ fn planted(phase: f32, half: f32, i: u64) -> Foot {
     let push = ramp(phase, 0.438, 0.65) - ramp(phase, 0.65, 0.835)
     let heel = 1.0 - ramp(phase, 0.0, 0.115) + ramp(phase, 0.805, 0.966)
     let pitch = (0.45 * push - 0.115 * heel) * (0.3 + 0.7 * big)
-    let (s, c) = std.f32.sin_cos(pitch)
-    // The ankle turns over the lowest point of the sole, so the shoe stays on the floor.
-    let height = std.f32.max(0.1126 * c - 0.069 * s, std.f32.max(0.1126 * c + 0.11 * s, std.f32.max(0.111 * c + 0.128 * s, 0.106 * c + 0.164 * s))) - 0.1126
-    let roll = (if pitch > 0.0 { 0.162 } else { -0.069 }) * (1.0 - c) + 0.11 * s
+    let (height, roll) = rolled(pitch)
     let (up, _) = std.f32.sin_cos(std.f32.PI * std.f32.clamp(swing, 0.0, 1.0))
     let ahead = if swing < 0.0 { half - 2.0 * half * phase / PLANTED } else { 2.0 * half * ramp(swing, 0.0, 1.0) - half }
     let past = 0.012 * ramp(phase, PLANTED, 0.718) * (1.0 - ramp(phase, 0.718, 0.97))
@@ -112,7 +120,7 @@ fn planted(phase: f32, half: f32, i: u64) -> Foot {
 /// `speed` is in metres a second. At nothing she steps in place, which is how she turns around.
 fn walk(stride: f32, speed: f32) -> Look {
     let l = Look.new()
-    let half = speed * PLANTED / PACE * 0.5
+    let half = std.f32.min(speed, 2.2) * PLANTED / pace(speed) * 0.5
     let big = std.f32.clamp(speed / WALK, 0.0, 1.0)
     let a = stride * std.f32.TAU
     let (sway, swing) = std.f32.sin_cos(a - 0.18)
@@ -128,6 +136,54 @@ fn walk(stride: f32, speed: f32) -> Look {
         let ahead = 0.0 - side(i) * swing * big
         l.arm(i, 0.07 + 0.34 * ahead, 1.17, 0.42 + 0.1 * big - 0.16 * side(i) * late * big)
         l.feet[i] = planted(std.f32.fract(stride + 0.5 * i.to_f32()), half, i)
+    }
+    l
+}
+
+/// A smooth line through five keys, `u` from 0 to 1.
+fn through(keys: [f32; 5], u: f32) -> f32 {
+    let at = std.f32.clamp(u, 0.0, 1.0) * 4.0
+    let i = std.num.min(at.to_u64(), 3)
+    let t = at - i.to_f32()
+    let (b, c) = (keys[i], keys[i + 1])
+    let (from, to) = ((c - (if i == 0 { b } else { keys[i - 1] })) * 0.5, ((if i == 3 { c } else { keys[i + 2] }) - b) * 0.5)
+    b + t * (from + t * (3.0 * (c - b) - 2.0 * from - to + t * (2.0 * (b - c) + from + to)))
+}
+
+/// One foot of a run. It strikes at 0, pushes off, kicks up behind and swings through.
+fn struck(phase: f32, half: f32, hard: f32, i: u64) -> Foot {
+    let (ahead, behind) = (half * 0.85, half * 1.15)
+    let (knee, yaw) = (side(i) * 0.03, side(i) * 0.03)
+    if phase < STRUCK {
+        let t = phase / STRUCK
+        let pitch = 0.75 * ramp(t, 0.4, 1.0) - 0.1 * (1.0 - ramp(t, 0.0, 0.2))
+        let (height, roll) = rolled(pitch)
+        return Foot { at: v3(side(i) * -0.02, height, ahead - 2.0 * half * t + roll), pitch, yaw, knee }
+    }
+    let u = (phase - STRUCK) / (1.0 - STRUCK)
+    let (lift, pushed) = rolled(0.75)
+    let (down, landed) = rolled(-0.1)
+    Foot {
+        at: v3(side(i) * -0.02, through([lift, 0.27 + 0.1 * hard, 0.27 + 0.08 * hard, 0.12 + 0.05 * hard, down], u), through([pushed - behind, -0.05 - behind, -0.03, ahead + 0.07, ahead + landed], u))
+        pitch: through([0.75, 1.15, 0.6, 0.0, -0.1], u), yaw, knee
+    }
+}
+
+fn run(stride: f32, speed: f32) -> Look {
+    let l = Look.new()
+    let half = std.f32.max(speed, 1.5) * STRUCK / pace(speed) * 0.5
+    let hard = std.f32.clamp((speed - RUN) / (SPRINT - RUN), 0.0, 1.0)
+    // The left leg is farthest ahead just before it strikes.
+    let (sway, swing) = std.f32.sin_cos((stride + 0.07) * std.f32.TAU)
+    // Lowest over the foot that carries her, highest in the air.
+    let (_, dip) = std.f32.sin_cos((stride - 0.5 * STRUCK) * 2.0 * std.f32.TAU)
+    l.hips = v3(0.012 * sway, -0.055 - 0.028 * dip, 0.0)
+    l.turns[0] = turn_xyz(v3(0.06 + 0.06 * hard, -0.16 * swing, 0.03 * sway))
+    l.lean(0.12 + 0.14 * hard + 0.02 * dip, 0.32 * swing, -0.04 * sway)
+    for i in 0..2u64 {
+        let ahead = 0.0 - side(i) * swing
+        l.arm(i, 0.02 + (0.55 + 0.2 * hard) * ahead, 1.13, 1.35 + 0.25 * ahead)
+        l.feet[i] = struck(std.f32.fract(stride + 0.5 * i.to_f32()), half, hard, i)
     }
     l
 }
@@ -212,30 +268,34 @@ pub fn Actor.tick(mut a: Actor, r: Rig, b: Body, dt: f32) {
     let act = act_after(a.act, a.since, b)
     if act != a.act {
         // The first step starts with the feet side by side.
-        if act.look() == 1 && a.act.look() != 1 { a.stride = 0.28 }
+        if act.moves() && !a.act.moves() { a.stride = 0.28 }
         a.act = act
         a.since = 0.0
     } else { a.since += dt }
     a.time += dt
-    a.stride = std.f32.fract(a.stride + PACE * dt)
+    a.stride = std.f32.fract(a.stride + pace(b.speed) * dt)
     let soft = 1.0 - std.f32.exp(-10.0 * dt)
     a.speed += (b.speed - a.speed) * soft
     a.spin += (b.spin - a.spin) * soft
     let quick = 1.0 - std.f32.exp(0.0 - act.haste() * dt)
-    for i in 0..5u64 { a.shares[i] = a.shares[i] + ((if i == act.look() { 1.0 } else { 0.0 }) - a.shares[i]) * quick }
-    let l = blend([idle(a.time), walk(a.stride, a.speed), rise(), fall(a.time), land()], a.shares)
+    for i in 0..6u64 { a.shares[i] = a.shares[i] + ((if i == act.look() { 1.0 } else { 0.0 }) - a.shares[i]) * quick }
+    let l = blend([idle(a.time), walk(a.stride, a.speed), rise(), fall(a.time), land(), run(a.stride, a.speed)], a.shares)
     // She looks where she is turning and leans into it.
-    l.turns[0] = turn_after(turn_around(Z, a.spin * a.speed * -0.012), l.turns[0])
-    l.turns[4] = turn_after(l.turns[4], turn_around(UP, a.spin * 0.03))
-    l.turns[5] = turn_after(l.turns[5], turn_around(UP, a.spin * 0.035))
+    let look = std.f32.clamp(a.spin, -7.5, 7.5)
+    l.turns[0] = turn_after(turn_around(Z, std.f32.clamp(a.spin * a.speed * -0.012, -0.17, 0.17)), l.turns[0])
+    l.turns[4] = turn_after(l.turns[4], turn_around(UP, look * 0.03))
+    l.turns[5] = turn_after(l.turns[5], turn_around(UP, look * 0.035))
     let s = r.hold(l)
     let w = if a.sway.take() is .Some(own) { move own } else { r.sway(s) }
     // Springs lag behind the body's own movement, but only by part of it, so cloth never flies up in a fall.
     let went = turned(turn_around(UP, 0.0 - b.turn), a.body.at.sub(b.at))
     let back = turn_around(UP, nearest_angle(a.body.turn - b.turn) * 0.1)
     let steps = std.f32.ceil(dt / SPRING_STEP).to_u64()
-    let by = v3(went.x * 0.35, 0.0, went.z * 0.35)
-    if by.length() < 0.5 { for i in 0..w.now.len() {
+    // A run pulls on them hardly more than a quick walk.
+    let far = std.f32.hypot(went.x, went.z)
+    let pull = 0.35 * std.f32.min(1.0, 2.2 * dt / std.f32.max(far, 0.0001))
+    let by = v3(went.x * pull, 0.0, went.z * pull)
+    if far < 1.4 { for i in 0..w.now.len() {
         w.now[i] = turned(back, w.now[i]).add(by)
         w.was[i] = turned(back, w.was[i]).add(by)
     } }
