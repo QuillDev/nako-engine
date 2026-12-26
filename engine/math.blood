@@ -1,0 +1,49 @@
+/// Vectors and column-major matrices. Y is up, and one unit is a metre.
+namespace engine
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct V3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn V3.times(a: V3, k: f32) -> V3 { v3(a.x * k, a.y * k, a.z * k) }
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn V3.cross(a: V3, b: V3) -> V3 { v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+pub fn V3.length(a: V3) -> f32 { std.f32.sqrt(a.dot(a)) }
+/// Length one, or zero when there is no direction.
+pub fn V3.unit(a: V3) -> V3 { let n = a.length(); if n < 0.000001 { V3 {} } else { a.times(1.0 / n) } }
+pub fn V3.axis(a: V3, i: u64) -> f32 { match i { 0 => a.x, 1 => a.y, _ => a.z } }
+pub fn V3.set_axis(mut a: V3, i: u64, v: f32) { match i { 0 => { a.x = v }, 1 => { a.y = v }, _ => { a.z = v } } }
+
+pub const IDENTITY: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+
+/// Applies `b` first, then `a`.
+pub fn multiply(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
+    let out: [f32; 16] = [0.0; 16]
+    for c in 0..4u64 { for r in 0..4u64 {
+        out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]
+    } }
+    out
+}
+pub fn apply(m: [f32; 16], p: V3) -> V3 {
+    v3(m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12], m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13], m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14])
+}
+/// Turns without moving.
+pub fn apply_turn(m: [f32; 16], p: V3) -> V3 {
+    v3(m[0] * p.x + m[4] * p.y + m[8] * p.z, m[1] * p.x + m[5] * p.y + m[9] * p.z, m[2] * p.x + m[6] * p.y + m[10] * p.z)
+}
+
+/// Moves, turns by a unit quaternion (x, y, z, w) and scales.
+pub fn transform(at: V3, q: [f32; 4], size: V3) -> [f32; 16] {
+    let (x, y, z, w) = (q[0], q[1], q[2], q[3])
+    [
+        (1.0 - 2.0 * (y * y + z * z)) * size.x, 2.0 * (x * y + z * w) * size.x, 2.0 * (x * z - y * w) * size.x, 0.0,
+        2.0 * (x * y - z * w) * size.y, (1.0 - 2.0 * (x * x + z * z)) * size.y, 2.0 * (y * z + x * w) * size.y, 0.0,
+        2.0 * (x * z + y * w) * size.z, 2.0 * (y * z - x * w) * size.z, (1.0 - 2.0 * (x * x + y * y)) * size.z, 0.0,
+        at.x, at.y, at.z, 1.0,
+    ]
+}
+pub fn radians(degrees: f32) -> f32 { degrees * 0.017453293 }
+/// A turn around Y, in degrees.
+pub fn turn_y(degrees: f32) -> [f32; 4] { let (s, c) = std.f32.sin_cos(radians(degrees) * 0.5); [0.0, s, 0.0, c] }

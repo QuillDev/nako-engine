@@ -1,0 +1,14 @@
+# nako-engine
+
+A small 3D engine and scene editor in Blood, drawn with nako-renderer.
+
+```
+git submodule update --init renderer nako-ui
+blood pkg fetch
+blood build editor.main -o build/editor
+build/editor scene.json
+```
+
+Use Blood 0.0.23 and run it from the repository root. The 3D view needs Vulkan. Put `.vrm` or `.glb` models in `assets`.
+
+Drag to orbit, Shift-drag to pan and scroll to zoom. Click an object to pick it, then drag it or one of its handles. In play, walk with WASD or the arrows, jump with Space and stop with Escape.

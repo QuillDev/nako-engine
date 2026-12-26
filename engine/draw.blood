@@ -1,0 +1,62 @@
+/// Turns a world into what the renderer draws.
+namespace engine
+
+/// A model whose meshes and pictures are with the renderer, starting at these slots.
+pub struct Loaded { pub name: str, pub mesh: u64, pub picture: u64, pub materials: Vec<Material>, pub bounds: Aabb }
+
+/// The mesh slot of the cube. Models go after it.
+pub const CUBE: u64 = 0
+
+pub fn cube() -> vulkan.Mesh {
+    let m = vulkan.Mesh {}
+    for axis in 0..3u64 { for side in [-1.0f32, 1.0] {
+        let n = V3 {}
+        n.set_axis(axis, side)
+        let u = V3 {}
+        u.set_axis((axis + 1) % 3, 1.0)
+        let v = n.cross(u)
+        let first = m.points.len().to_u32()
+        for (a, b) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let p = n.add(u.times(a)).add(v.times(b)).times(0.5)
+            m.points.push(vulkan.MeshPoint { pos: [p.x, p.y + 0.5, p.z], normal: [n.x, n.y, n.z] })
+        }
+        for k in [0u32, 1, 2, 0, 2, 3] { m.indices.push(first + k) }
+    } }
+    m
+}
+
+pub fn find(models: [Loaded], name: str) -> Option<u64> {
+    for i in 0..models.len() { if models[i].name == name { return .Some(i) } }
+    .None
+}
+/// Every object's box, in order.
+pub fn World.boxes(w: World, models: [Loaded]) -> Vec<Aabb> {
+    [o.bounds(if find(models, o.model) is .Some(i) { .Some(models[i].bounds) } else { .None }) for o in w.objects]
+}
+
+priv fn linear(rgb: u32) -> [f32; 4] {
+    [paint.from_srgb(((rgb >> 16) & 255).to_f32() / 255.0), paint.from_srgb(((rgb >> 8) & 255).to_f32() / 255.0), paint.from_srgb((rgb & 255).to_f32() / 255.0), 1.0]
+}
+priv fn offset(p: Option<u64>, by: u64) -> Option<u64> { if p is .Some(i) { .Some(i + by) } else { .None } }
+
+pub fn World.scene(w: World, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32) -> vulkan.Scene {
+    let sun = v3(0.45, 0.8, 0.6).unit()
+    let out = vulkan.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(background), w: width, h: height }
+    for o in w.objects {
+        let place = transform(o.at, if o.model.is_empty() { [0.0, 0.0, 0.0, 1.0] } else { turn_y(o.turn) }, o.size)
+        if find(models, o.model) is .Some(i) {
+            let one = models[i]
+            for k in 0..one.materials.len() {
+                let m = one.materials[k]
+                out.draws.push(vulkan.MeshDraw {
+                    mesh: one.mesh + k, picture: offset(m.picture, one.picture), shade_picture: offset(m.shade_picture, one.picture), outlined: m.outline > 0.0
+                    inst: vulkan.MeshInst { model: place, color: m.color, shade: m.shade, edge: m.edge, toon: [m.shift, m.sharpness, 0.0, 0.0] }
+                })
+            }
+        } else {
+            let c = linear(o.color)
+            out.draws.push(vulkan.MeshDraw { mesh: CUBE, inst: vulkan.MeshInst { model: place, color: c, shade: [c[0] * 0.35, c[1] * 0.35, c[2] * 0.4, 1.0] } })
+        }
+    }
+    out
+}

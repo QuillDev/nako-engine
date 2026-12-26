@@ -1,0 +1,281 @@
+/// Reads a binary glTF or VRM file into meshes in their resting pose.
+namespace engine
+
+pub struct BadModel { pub why: str }
+
+pub struct Part { pub mesh: vulkan.Mesh, pub material: Material }
+
+/// Colours are linear, and pictures are places in `Model.pictures`.
+@derive(Copy)
+pub struct Material {
+    pub color: [f32; 4] = [1.0; 4]
+    pub shade: [f32; 4] = [0.6, 0.6, 0.6, 1.0]
+    pub edge: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+    pub picture: Option<u64> = .None
+    pub shade_picture: Option<u64> = .None
+    pub shift: f32 = 0.0
+    pub sharpness: f32 = 0.0
+    pub outline: f32 = 0.0
+}
+pub struct Model { pub parts: Vec<Part>, pub pictures: Vec<paint.Bitmap>, pub bounds: Aabb }
+
+@derive(std.Json)
+struct BufferView { @std.Json(rename: "byteOffset") offset: u64 = 0, @std.Json(rename: "byteLength") length: u64 = 0, @std.Json(rename: "byteStride") stride: u64 = 0 }
+@derive(std.Json)
+struct Accessor { @std.Json(rename: "bufferView") view: Option<u64> = .None, @std.Json(rename: "byteOffset") offset: u64 = 0, count: u64 = 0, @std.Json(rename: "componentType") component: u32 = 0, @std.Json(rename: "type") shape: str = "" }
+@derive(std.Json)
+struct Attributes {
+    @std.Json(rename: "POSITION") position: Option<u64> = .None
+    @std.Json(rename: "NORMAL") normal: Option<u64> = .None
+    @std.Json(rename: "TEXCOORD_0") uv: Option<u64> = .None
+    @std.Json(rename: "JOINTS_0") joints: Option<u64> = .None
+    @std.Json(rename: "WEIGHTS_0") weights: Option<u64> = .None
+}
+@derive(std.Json)
+struct Primitive { attributes: Attributes, indices: Option<u64> = .None, material: Option<u64> = .None, mode: u32 = 4 }
+@derive(std.Json)
+struct MeshEntry { primitives: Vec<Primitive> = [] }
+@derive(std.Json)
+struct Node { children: Vec<u64> = [], translation: Vec<f32> = [], rotation: Vec<f32> = [], scale: Vec<f32> = [], matrix: Vec<f32> = [], mesh: Option<u64> = .None, skin: Option<u64> = .None }
+@derive(std.Json)
+struct Skin { joints: Vec<u64> = [], @std.Json(rename: "inverseBindMatrices") inverse: Option<u64> = .None }
+@derive(std.Json)
+struct TextureRef { index: u64 = 0, scale: f32 = 1.0 }
+@derive(std.Json)
+struct Texture { source: Option<u64> = .None }
+@derive(std.Json)
+struct ImageEntry { @std.Json(rename: "bufferView") view: Option<u64> = .None }
+@derive(std.Json)
+struct Pbr { @std.Json(rename: "baseColorFactor") color: Vec<f32> = [], @std.Json(rename: "baseColorTexture") picture: Option<TextureRef> = .None }
+@derive(std.Json)
+struct Toon {
+    @std.Json(rename: "shadeColorFactor") shade: Vec<f32> = []
+    @std.Json(rename: "shadeMultiplyTexture") shade_picture: Option<TextureRef> = .None
+    @std.Json(rename: "shadingShiftFactor") shift: f32 = 0.0
+    @std.Json(rename: "shadingShiftTexture") shift_picture: Option<TextureRef> = .None
+    @std.Json(rename: "shadingToonyFactor") sharpness: f32 = 0.9
+    @std.Json(rename: "outlineWidthFactor") outline: f32 = 0.0
+    @std.Json(rename: "outlineWidthMode") outline_mode: str = "none"
+    @std.Json(rename: "outlineWidthMultiplyTexture") outline_picture: Option<TextureRef> = .None
+    @std.Json(rename: "outlineColorFactor") edge: Vec<f32> = []
+    @std.Json(rename: "outlineLightingMixFactor") edge_mix: f32 = 1.0
+}
+@derive(std.Json)
+struct MaterialExtras { @std.Json(rename: "VRMC_materials_mtoon") toon: Option<Toon> = .None }
+@derive(std.Json)
+struct MaterialEntry { @std.Json(rename: "pbrMetallicRoughness") pbr: Pbr = Pbr {}, extensions: MaterialExtras = MaterialExtras {} }
+@derive(std.Json)
+struct Bone { node: u64 = 0 }
+@derive(std.Json)
+struct Bones { @std.Json(rename: "leftUpperArm") left: Option<Bone> = .None, @std.Json(rename: "rightUpperArm") right: Option<Bone> = .None }
+@derive(std.Json)
+struct Humanoid { @std.Json(rename: "humanBones") bones: Bones = Bones {} }
+@derive(std.Json)
+struct Vrm { humanoid: Humanoid = Humanoid {} }
+@derive(std.Json)
+struct Extras { @std.Json(rename: "VRMC_vrm") vrm: Option<Vrm> = .None }
+@derive(std.Json)
+struct Gltf {
+    @std.Json(rename: "bufferViews") views: Vec<BufferView> = []
+    accessors: Vec<Accessor> = [], meshes: Vec<MeshEntry> = [], nodes: Vec<Node> = [], skins: Vec<Skin> = []
+    materials: Vec<MaterialEntry> = [], textures: Vec<Texture> = [], images: Vec<ImageEntry> = [], extensions: Extras = Extras {}
+}
+
+priv fn bad(why: str) -> BadModel { BadModel { why: why.clone() } }
+
+/// The file's JSON and its binary part.
+priv fn chunks(file: [u8]) -> ([u8], [u8]) fails { BadModel } {
+    if file.len() < 28 || std.bytes.load_u32_le(file, 0) != 0x46546c67 || std.bytes.load_u32_le(file, 4) != 2 { fail bad("This isn't a binary glTF 2 file") }
+    let n = std.bytes.load_u32_le(file, 12).to_u64()
+    if n > file.len() - 28 || std.bytes.load_u32_le(file, 16) != 0x4e4f534a { fail bad("The file is cut short") }
+    let size = std.bytes.load_u32_le(file, 20 + n).to_u64()
+    if size > file.len() - 28 - n { fail bad("The file is cut short") }
+    (file[20..20 + n], file[28 + n..28 + n + size])
+}
+
+/// A checked run of numbers in the binary part.
+@derive(Copy)
+struct Numbers { at: u64, step: u64, count: u64, wide: u64, component: u32 }
+
+priv fn numbers(g: Gltf, bin: [u8], index: u64) -> Numbers fails { BadModel } {
+    if index >= g.accessors.len() { fail bad("The file points at missing data") }
+    let a = g.accessors[index]
+    let wide: u64 = match a.shape { "SCALAR" => 1, "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, "MAT4" => 16, _ => 0 }
+    let each: u64 = match a.component { 5121 => 1, 5123 => 2, 5125 | 5126 => 4, _ => 0 }
+    let view = a.view ?? fail bad("Compressed models aren't supported")
+    if wide == 0 || each == 0 || view >= g.views.len() { fail bad("The file uses a number format that isn't supported") }
+    let v = g.views[view]
+    let step = if v.stride == 0 { wide * each } else { v.stride }
+    let limit: u64 = 1 << 32
+    if v.offset > limit || v.length > limit || a.offset > limit || a.count > limit || step > 4096 { fail bad("The file points outside itself") }
+    if a.count == 0 || a.offset + (a.count - 1) * step + wide * each > v.length || v.offset + v.length > bin.len() { fail bad("The file points outside itself") }
+    Numbers { at: v.offset + a.offset, step, count: a.count, wide, component: a.component }
+}
+priv fn whole(n: Numbers, bin: [u8], i: u64, k: u64) -> u32 {
+    let at = n.at + i * n.step
+    match n.component { 5121 => bin[at + k].to_u32(), 5123 => std.bytes.load_u16_le(bin, at + k * 2).to_u32(), _ => std.bytes.load_u32_le(bin, at + k * 4) }
+}
+/// Whole numbers stand for 0 to 1.
+priv fn part(n: Numbers, bin: [u8], i: u64, k: u64) -> f32 {
+    let v = whole(n, bin, i, k)
+    match n.component { 5121 => v.to_f32() / 255.0, 5123 => v.to_f32() / 65535.0, _ => std.f32.from_bits(v) }
+}
+
+priv fn local(n: Node) -> [f32; 16] {
+    if n.matrix.len() == 16 { let m: [f32; 16] = [0.0; 16]; for i in 0..16u64 { m[i] = n.matrix[i] }; return m }
+    let at = if n.translation.len() == 3 { v3(n.translation[0], n.translation[1], n.translation[2]) } else { V3 {} }
+    let size = if n.scale.len() == 3 { v3(n.scale[0], n.scale[1], n.scale[2]) } else { v3(1.0, 1.0, 1.0) }
+    let q: [f32; 4] = if n.rotation.len() == 4 { [n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]] } else { [0.0, 0.0, 0.0, 1.0] }
+    transform(at, q, size)
+}
+
+/// How far a person's arms drop from their sides-out pose.
+const ARM_DROP: f32 = 68.0
+
+/// Where every node ends up.
+priv fn poses(g: Gltf) -> Vec<[f32; 16]> fails { BadModel } {
+    let (left, right) = if g.extensions.vrm is .Some(v) {
+        (if v.humanoid.bones.left is .Some(b) { b.node } else { std.u64.MAX }, if v.humanoid.bones.right is .Some(b) { b.node } else { std.u64.MAX })
+    } else { (std.u64.MAX, std.u64.MAX) }
+    let out: Vec<[f32; 16]> = Vec.filled(g.nodes.len(), IDENTITY)
+    let is_child = Vec.filled(g.nodes.len(), false)
+    for n in g.nodes { for c in n.children { if c >= g.nodes.len() || is_child[c] { fail bad("The model's parts don't form a tree") }; is_child[c] = true } }
+    let todo: Vec<(u64, [f32; 16])> = []
+    for i in 0..g.nodes.len() { if !is_child[i] { todo.push((i, IDENTITY)) } }
+    let next: u64 = 0
+    while next < todo.len() {
+        let (i, above) = todo[next]
+        next += 1
+        let m = multiply(above, local(g.nodes[i]))
+        if i == left || i == right {
+            let (s, c) = std.f32.sin_cos(radians(if i == left { 0.0 - ARM_DROP } else { ARM_DROP }) * 0.5)
+            let at = v3(m[12], m[13], m[14])
+            m[12] = 0.0; m[13] = 0.0; m[14] = 0.0
+            m = multiply(transform(at, [0.0, 0.0, s, c], v3(1.0, 1.0, 1.0)), m)
+        }
+        out[i] = m
+        for c in g.nodes[i].children { todo.push((c, m)) }
+    }
+    out
+}
+
+priv fn color_of(v: Vec<f32>, other: [f32; 4]) -> [f32; 4] { if v.len() < 3 { other } else { [v[0], v[1], v[2], if v.len() > 3 { v[3] } else { 1.0 }] } }
+priv fn picture_of(g: Gltf, r: Option<TextureRef>) -> Option<u64> {
+    let .Some(t) = r else { return .None }
+    if t.index >= g.textures.len() { return .None }
+    let .Some(i) = g.textures[t.index].source else { return .None }
+    if i < g.images.len() { .Some(i) } else { .None }
+}
+/// One channel of the pixel at `uv`, from 0 to 1.
+priv fn sample(b: paint.Bitmap, u: f32, v: f32, channel: u64) -> f32 {
+    if b.w == 0 || b.h == 0 || !std.f32.is_finite(u) || !std.f32.is_finite(v) { return 0.0 }
+    let x = std.num.min((std.f32.rem_euclid(u, 1.0) * b.w.to_f32()).to_u64(), b.w - 1)
+    let y = std.num.min((std.f32.rem_euclid(v, 1.0) * b.h.to_f32()).to_u64(), b.h - 1)
+    b.px[(y * b.w + x) * 4 + channel].to_f32() / 255.0
+}
+
+pub fn Model.read(file: [u8]) -> Model fails { BadModel } {
+    let (text, bin) = chunks(file)?
+    let g = std.json.decode_bytes<Gltf>(text) ?? fail bad("The model's description can't be read")
+    let pictures: Vec<paint.Bitmap> = []
+    for one in g.images {
+        let index = one.view ?? fail bad("Pictures must be inside the model file")
+        if index >= g.views.len() { fail bad("The file points at missing data") }
+        let v = g.views[index]
+        if v.offset > bin.len() || v.length > bin.len() - v.offset { fail bad("The file points outside itself") }
+        let p = image.decode(bin[v.offset..v.offset + v.length], image.Caps {}) ?? fail bad("One of the model's pictures can't be read")
+        let image.Image { w, h, pixels } = p
+        pictures.push(paint.Bitmap { w: w.to_u64(), h: h.to_u64(), px: move pixels })
+    }
+    let poses = poses(g)?
+    let far = std.f32.MAX
+    let out = Model { parts: [], pictures: [], bounds: Aabb { min: v3(far, far, far), max: v3(0.0 - far, 0.0 - far, 0.0 - far) } }
+    for i in 0..g.nodes.len() {
+        let .Some(m) = g.nodes[i].mesh else { continue }
+        if m >= g.meshes.len() { fail bad("The file points at missing data") }
+        let joints: Vec<[f32; 16]> = []
+        if g.nodes[i].skin is .Some(s) {
+            if s >= g.skins.len() { fail bad("The file points at missing data") }
+            let inverse: Option<Numbers> = if g.skins[s].inverse is .Some(a) { .Some(numbers(g, bin, a)?) } else { .None }
+            if inverse is .Some(n) && (n.wide != 16 || n.count < g.skins[s].joints.len()) { fail bad("The model's bones can't be read") }
+            for j in 0..g.skins[s].joints.len() {
+                let bone = g.skins[s].joints[j]
+                if bone >= poses.len() { fail bad("The model's bones can't be read") }
+                let from = IDENTITY
+                if inverse is .Some(n) { for k in 0..16u64 { from[k] = part(n, bin, j, k) } }
+                joints.push(multiply(poses[bone], from))
+            }
+        }
+        for p in g.meshes[m].primitives {
+            if p.mode != 4 { continue }
+            out.parts.push(read_part(g, bin, p, poses[i], joints, pictures, mut out.bounds)?)
+        }
+    }
+    if out.parts.is_empty() { fail bad("There is nothing to draw in this model") }
+    out.pictures = move pictures
+    out
+}
+
+priv fn read_material(g: Gltf, index: Option<u64>) -> Material {
+    let .Some(i) = index else { return Material {} }
+    if i >= g.materials.len() { return Material {} }
+    let one = g.materials[i]
+    let color = color_of(one.pbr.color, [1.0; 4])
+    let picture = picture_of(g, one.pbr.picture)
+    let plain = Material { color, shade: [color[0] * 0.6, color[1] * 0.6, color[2] * 0.6, 1.0], picture, shade_picture: picture }
+    let .Some(t) = one.extensions.toon else { return plain }
+    Material {
+        shade: color_of(t.shade, [0.0, 0.0, 0.0, 1.0]), shade_picture: picture_of(g, t.shade_picture), edge: color_of(t.edge, [0.0, 0.0, 0.0, 1.0])
+        shift: t.shift, sharpness: t.sharpness, outline: if t.outline_mode == "worldCoordinates" { t.outline } else { 0.0 }, ..plain
+    }
+}
+
+priv fn read_part(g: Gltf, bin: [u8], p: Primitive, place: [f32; 16], joints: Vec<[f32; 16]>, pictures: Vec<paint.Bitmap>, mut bounds: Aabb) -> Part fails { BadModel } {
+    let at = numbers(g, bin, p.attributes.position ?? fail bad("The model has no shape"))?
+    let normal = numbers(g, bin, p.attributes.normal ?? fail bad("The model has no normals"))?
+    if at.wide != 3 || at.component != 5126 || normal.wide != 3 || normal.component != 5126 || normal.count < at.count { fail bad("The model's shape can't be read") }
+    let uv: Option<Numbers> = if p.attributes.uv is .Some(a) { .Some(numbers(g, bin, a)?) } else { .None }
+    let which: Option<Numbers> = if p.attributes.joints is .Some(a) { .Some(numbers(g, bin, a)?) } else { .None }
+    let weights: Option<Numbers> = if p.attributes.weights is .Some(a) { .Some(numbers(g, bin, a)?) } else { .None }
+    if uv is .Some(n) && (n.wide != 2 || n.count < at.count) { fail bad("The model's shape can't be read") }
+    if which is .Some(n) && (n.wide != 4 || n.count < at.count) { fail bad("The model's bones can't be read") }
+    if weights is .Some(n) && (n.wide != 4 || n.count < at.count) { fail bad("The model's bones can't be read") }
+    let material = read_material(g, p.material)
+    let toon: Option<Toon> = if p.material is .Some(i) && i < g.materials.len() { g.materials[i].extensions.toon.clone() } else { .None }
+    let (shift_picture, shift_scale, outline_picture): (Option<u64>, f32, Option<u64>) = if toon is .Some(t) {
+        (picture_of(g, t.shift_picture), if t.shift_picture is .Some(r) { r.scale } else { 1.0 }, picture_of(g, t.outline_picture))
+    } else { (.None, 1.0, .None) }
+    let points: Vec<vulkan.MeshPoint> = Vec.with_capacity(at.count)
+    for i in 0..at.count {
+        let m = place
+        if which is .Some(w) && weights is .Some(k) && !joints.is_empty() {
+            m = [0.0; 16]
+            for j in 0..4u64 {
+                let share = part(k, bin, i, j)
+                if share == 0.0 { continue }
+                let bone = whole(w, bin, i, j).to_u64()
+                if bone >= joints.len() { fail bad("The model's bones can't be read") }
+                for c in 0..16u64 { m[c] = m[c] + joints[bone][c] * share }
+            }
+        }
+        let pos = apply(m, v3(part(at, bin, i, 0), part(at, bin, i, 1), part(at, bin, i, 2)))
+        let n = apply_turn(m, v3(part(normal, bin, i, 0), part(normal, bin, i, 1), part(normal, bin, i, 2))).unit()
+        let (u, v) = if uv is .Some(t) { (part(t, bin, i, 0), part(t, bin, i, 1)) } else { (0.0f32, 0.0f32) }
+        for k in 0..3u64 {
+            bounds.min.set_axis(k, std.f32.min(bounds.min.axis(k), pos.axis(k)))
+            bounds.max.set_axis(k, std.f32.max(bounds.max.axis(k), pos.axis(k)))
+        }
+        points.push(vulkan.MeshPoint {
+            pos: [pos.x, pos.y, pos.z], normal: [n.x, n.y, n.z], uv: [u, v]
+            edge: material.outline * (if outline_picture is .Some(k) { sample(pictures[k], u, v, 1) } else { 1.0 })
+            shift: if shift_picture is .Some(k) { sample(pictures[k], u, v, 0) * shift_scale } else { 0.0 }
+        })
+    }
+    let indices: Vec<u32> = if p.indices is .Some(a) {
+        let n = numbers(g, bin, a)?
+        [whole(n, bin, i, 0) for i in 0..n.count]
+    } else { [i.to_u32() for i in 0..at.count] }
+    let mesh = vulkan.Mesh { points: move points, indices: move indices }
+    if !mesh.is_valid() { fail bad("The model's triangles can't be read") }
+    Part { mesh: move mesh, material }
+}

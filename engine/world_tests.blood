@@ -1,0 +1,55 @@
+namespace engine
+
+priv fn block(x: f32, y: f32, z: f32, w: f32, h: f32, d: f32) -> Aabb { Object { name: "", at: v3(x, y, z), size: v3(w, h, d) }.bounds(.None) }
+priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+test "a wall stops one axis and the other keeps going, even when moving fast" {
+    let s = slide(block(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), v3(100.0, 0.0, 0.25), [block(3.0, 0.0, 0.0, 0.1, 2.0, 4.0)])
+    assert near(s.moved.x, 2.45) && near(s.moved.z, 0.25)
+    assert s.blocked[0] && !s.blocked[2]
+}
+
+test "falling lands on the floor, a jump leaves it, and a ceiling stops the jump" {
+    let floor = [block(0.0, -1.0, 0.0, 10.0, 1.0, 10.0), block(0.0, 1.2, 0.0, 1.0, 1.0, 1.0)]
+    let b = Body { at: v3(0.0, 0.1, 0.0) }
+    for _ in 0..60 { b.step(block(b.at.x, b.at.y, b.at.z, 0.5, 1.0, 0.5), V3 {}, false, 0.016, floor) }
+    assert b.is_grounded && near(b.at.y, 0.0)
+    let top = 0.0f32
+    for i in 0..30 {
+        b.step(block(b.at.x, b.at.y, b.at.z, 0.5, 1.0, 0.5), V3 {}, i == 0, 0.016, floor)
+        top = std.f32.max(top, b.at.y)
+    }
+    assert near(top, 0.2)
+}
+
+test "something stuck in a box can walk out" {
+    let s = slide(block(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), v3(2.0, 0.0, 0.0), [block(0.2, 0.0, 0.0, 1.0, 1.0, 1.0)])
+    assert near(s.moved.x, 2.0)
+}
+
+test "a click picks the nearest object where it shows" {
+    let c = Camera { target: V3 {}, yaw: 0.4, pitch: 0.5, distance: 8.0 }
+    let boxes = [block(0.0, -0.5, 0.0, 1.0, 1.0, 1.0), block(2.0, -0.5, 0.0, 1.0, 1.0, 1.0), block(0.0, -5.0, 0.0, 30.0, 1.0, 30.0)]
+    let (x, y) = c.project(v3(2.0, 0.0, 0.0), 800.0, 600.0) ?? (0.0, 0.0)
+    assert pick(boxes, c.ray(x, y, 800.0, 600.0)) == .Some(1)
+    assert pick(boxes, c.ray(400.0, 300.0, 800.0, 600.0)) == .Some(0)
+    assert pick(boxes, c.ray(400.0, 599.0, 800.0, 600.0)) == .Some(2)
+}
+
+test "the drawn position and the clicked position agree" {
+    let c = Camera {}
+    let p = v3(1.0, 0.5, -1.0)
+    let m = c.view_proj(1.5)
+    let q = apply(m, p)
+    let w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15]
+    let (x, y) = c.project(p, 900.0, 600.0) ?? (0.0, 0.0)
+    assert std.f32.abs((q.x / w + 1.0) * 450.0 - x) < 0.05 && std.f32.abs((1.0 - q.y / w) * 300.0 - y) < 0.05
+    assert q.z / w > 0.0 && q.z / w < 1.0
+}
+
+test "a saved scene loads the same" {
+    let w = World { objects: [Object { name: "Wall", at: v3(1.5, 0.0, -2.0), size: v3(4.0, 2.0, 0.5), color: 0x336699, is_solid: false }, Object { name: "Nako", model: "nako", turn: 45.0 }] }
+    let back = World.load(w.save())?
+    assert back.objects.len() == 2 && back.objects[0].at == w.objects[0].at && back.objects[0].color == 0x336699
+    assert !back.objects[0].is_solid && back.objects[1].model == "nako" && back.objects[1].turn == 45.0
+}

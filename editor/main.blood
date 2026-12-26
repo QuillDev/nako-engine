@@ -1,0 +1,202 @@
+namespace editor
+
+impl ui.App<Msg> for Editor {
+    fn draw(e: Editor, mut v: ui.View<Msg>) { e.paper.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }) }
+    fn on(mut e: Editor, msg: Msg, mut _cmds: ui.Cmds<Msg>) { Editor.on(mut e, msg) }
+}
+
+fn named(key: input.Key) -> ui.KeyIn {
+    match key {
+        .Tab => .Tab, .Enter => .Enter, .Escape => .Escape, .Space => .Space, .Backspace => .Backspace, .Delete => .Delete
+        .Home => .Home, .End => .End, .PageUp => .PageUp, .PageDown => .PageDown
+        .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down
+        .Function(n) => .F { n: n.to_u8() }
+    }
+}
+
+/// The label of the field being typed in, or nothing.
+fn field(scene: ui.Scene<Msg>, id: ui.Id) -> str {
+    let .Some(sem) = scene.a11y.node(id) else { return "" }
+    if !(sem.role is .TextField) { return "" }
+    let start = sem.label_at.to_u64()
+    std.text.from_utf8_slice(scene.a11y.curr.bytes.view_of()[start..start + sem.label_len.to_u64()]) ?? ""
+}
+
+/// Keeps the open field in step with the kit's focus. True when it changed.
+fn Editor.focused(mut e: Editor, label: str) -> bool {
+    let now = if e.typed is .Some(d) { d.label.clone() } else { "" }
+    if now == label { return false }
+    e.typed = .None
+    for one in e.paper.fields { if one.label == label { e.typed = .Some(nako.ui.Draft { key: one.key.clone(), label: label.clone(), text: one.full.clone(), was: one.full.clone(), problem: "" }) } }
+    now.len() > 0 || e.typed.is_some()
+}
+
+fn dispatch(mut scene: ui.Scene<Msg>, mut e: Editor, win: desktop.Window, event: input.Event, m: input.Modifiers, scale: f32) needs { desktop.Host } {
+    match event {
+        .Pointer { x, y, phase, button, .. } => {
+            // Left and middle, as each system numbers them.
+            let (left, middle): (u32, u32) = if std.os.target() is .MacOs { (0, 2) } else if std.os.target() is .Windows { (1, 16) } else { (1, 2) }
+            let was = (e.pointer_x, e.pointer_y)
+            let (a, b) = (x.to_f32() / scale, y.to_f32() / scale)
+            e.pointer_x = a
+            e.pointer_y = b
+            match phase {
+                .Down => {
+                    if e.view().has(a, b) {
+                        scene.input(mut e, ui.Input.Focus { id: ui.NO_KEY })
+                        e.press(a, b, button == left, button == middle || button == left && m.shift)
+                    } else if button == left { scene.input(mut e, ui.Input.Down { x: a, y: b }) }
+                }
+                .Up => { e.drag = .None; if button == left { scene.input(mut e, ui.Input.Up { x: a, y: b }) } }
+                .Move | .Enter => { if e.drag is .None { scene.input(mut e, ui.Input.Move { x: a, y: b }) } else { e.drag_to(a, b, was) } }
+                .Leave => scene.input(mut e, ui.Input.Move { x: -1.0, y: -1.0 })
+                .Cancel => { e.drag = .None; scene.input(mut e, ui.Input.Cancel) }
+                .Other => ()
+            }
+        }
+        .Focus { active: false } => { e.let_go(); scene.input(mut e, ui.Input.Cancel) }
+        .Scroll { x, y, dx, dy, .. } => {
+            let (a, b) = (x.to_f32() / scale, y.to_f32() / scale)
+            if e.view().has(a, b) { e.camera.zoom(dy.to_f32()) } else { let _ = e.scroll.wheel(a, b, dx.to_f32() * 48.0, dy.to_f32() * 48.0) }
+        }
+        .Key { phase, .. } => {
+            if phase != .Down && phase != .Up { return }
+            let (key, letter) = (win.key(event), win.shortcut(event))
+            if e.hold(key, letter, phase == .Down) || phase == .Up { return }
+            // The kit's `cmd` is Control everywhere but macOS.
+            let is_mac = std.os.target() is .MacOs
+            let mods = ui.Mods { shift: m.shift, ctrl: is_mac && m.control, opt: m.alt, cmd: if is_mac { m.meta } else { m.control } }
+            let typing = !field(scene, scene.focused()).is_empty()
+            if mods.cmd {
+                if letter == .Some('s') { e.on(.Save); return }
+                if letter == .Some('d') && e.play.is_none() { e.on(.Copy); return }
+                if letter is .Some(ch) { scene.input(mut e, ui.Input.Key { key: .Char { ch }, mods }) }
+            }
+            if key is .Some(k) {
+                if k == .Escape && e.play.is_some() { e.on(.Play); return }
+                if !typing && e.play.is_none() && (k == .Delete || k == .Backspace) { e.on(.Remove); return }
+                scene.input(mut e, ui.Input.Key { key: named(k), mods })
+            }
+        }
+        // Space is already a named key.
+        .Text { scalar } => if scalar > 32 && scalar != 127 && e.play.is_none() { scene.input(mut e, ui.Input.Key { key: .Char { ch: scalar } }) }
+        _ => ()
+    }
+}
+
+fn cube(name: str, at: engine.V3, size: engine.V3, color: u32) -> engine.Object { engine.Object { name: name.clone(), at, size, color } }
+fn sample() -> engine.World {
+    engine.World { objects: [
+        cube("Floor", engine.v3(0.0, -0.2, 0.0), engine.v3(12.0, 0.2, 12.0), 0x3f3f46)
+        engine.Object { name: "nako", model: "nako" }
+        cube("Step", engine.v3(1.8, 0.0, -0.6), engine.v3(1.2, 0.4, 1.2), 0xec4899)
+        cube("Block", engine.v3(3.0, 0.0, -0.6), engine.v3(1.2, 0.8, 1.2), 0x3b82f6)
+        cube("Wall", engine.v3(-1.0, 0.0, -2.6), engine.v3(4.0, 1.6, 0.4), 0xa1a1aa),
+    ] }
+}
+
+/// Loads every model in `assets`. One that can't be read is skipped and named.
+fn load_models(mut e: Editor, mut win: desktop.Window) needs { std.sys.Fs, std.sys.Stdio } {
+    let _ = win.mesh(engine.CUBE, engine.cube())
+    let (mesh, picture): (u64, u64) = (engine.CUBE + 1, 0)
+    let files = std.sys.Fs.list("assets") ?? []
+    for file in files {
+        if !file.name.ends_with(".vrm") && !file.name.ends_with(".glb") { continue }
+        let bytes = std.sys.Fs.read("assets/${file.name}") ?? { std.sys.Stdio.eprintln("${file.name}: can't be opened"); continue }
+        let model = engine.Model.read(bytes) catch { engine.BadModel { why } => { std.sys.Stdio.eprintln("${file.name}: $why"); continue } }
+        let engine.Model { parts, pictures, bounds } = model
+        if mesh + parts.len() > vulkan.MESHES || picture + pictures.len() > vulkan.PICTURES { std.sys.Stdio.eprintln("${file.name}: no room left for more models"); continue }
+        let one = engine.Loaded { name: file.name[0..file.name.len() - 4].clone(), mesh, picture, materials: [], bounds }
+        for p in move parts {
+            let engine.Part { mesh: shape, material } = p
+            one.materials.push(material)
+            let _ = win.mesh(mesh, move shape)
+            mesh += 1
+        }
+        for p in move pictures { let _ = win.upload(picture, move p); picture += 1 }
+        e.models.push(move one)
+    }
+}
+
+fn update(mut scene: ui.Scene<Msg>, mut e: Editor, mut shell: ui.Window) {
+    scene.input(mut e, ui.Input.Tick { now_ns: std.perf.now_ns() })
+    e.compose()
+    scene.invalidate()
+    let _ = scene.step(e, mut shell, e.text)
+    if e.focused(field(scene, scene.focused())) {
+        e.compose()
+        scene.invalidate()
+        let _ = scene.step(e, mut shell, e.text)
+    }
+}
+
+fn Editor.frame(e: Editor, shell: ui.Window, scene: ui.Scene<Msg>, scale: f32) -> Option<vulkan.Frame> {
+    let f = vulkan.Frame.new(e.window.w.to_u32(), e.window.h.to_u32(), scale)
+    f.clear(0x18181b)
+    let v = e.view()
+    let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
+    if w > 0 && h > 0 && f.scene(e.world.scene(e.models, e.camera, w, h, 0x18181b)) {
+        let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([v.x, v.y, v.w, v.h]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, vulkan.SCENE, paint.Clip {})
+        e.draw_picked(mut f)
+    }
+    let fb = shell.core.fb
+    let bytes = if fb.text.is_empty() { scene.slab.v.decl.bytes.view_of() } else { fb.text.view_of() }
+    if render(mut f, fb, bytes, scale, e.text) { .Some(move f) } else { .None }
+}
+
+fn run(path: str) -> u8 needs { desktop.Host, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
+    let e = Editor {}
+    if std.sys.Fs.exists(path) ?? false {
+        let text = std.sys.Fs.read_text(path) ?? { std.sys.Stdio.eprintln("$path can't be opened"); return 1 }
+        e.world = engine.World.load(text) ?? { std.sys.Stdio.eprintln("$path isn't a scene"); return 1 }
+    } else { e.world = sample() }
+    let win = desktop.Window.open("Nako Engine", 1280, 800) ?? { std.sys.Stdio.eprintln("The window couldn't open"); return 1 }
+    defer desktop.Window.close(move win)
+    e.text = font(mut win) ?? { std.sys.Stdio.eprintln("Run this from the repository root"); return 2 }
+    load_models(mut e, mut win)
+    let scene = ui.Scene.open<Msg>(1024, e.window.w, e.window.h)
+    let shell = ui.Window.headless(.Dark)
+    let last = std.perf.now_ns()
+    let wait = false
+    loop {
+        while win.next_with_modifiers(wait) is .Some((event, mods)) {
+            wait = false
+            if event is .Close { return 0 }
+            dispatch(mut scene, mut e, win, event, mods, win.scale())
+            // A field reads its text from the last layout, so each key needs its own.
+            if event is .Key { .. } || event is .Text { .. } { update(mut scene, mut e, mut shell) }
+        }
+        let .Some((w, h)) = win.size() else { wait = true; continue }
+        let scale = win.scale()
+        let (width, height) = (std.f32.max(1.0, std.f32.round(w.to_f32() / scale)), std.f32.max(1.0, std.f32.round(h.to_f32() / scale)))
+        if width != e.window.w || height != e.window.h {
+            e.window = nako.ui.spot(0.0, 0.0, width, height)
+            scene.input(mut e, ui.Input.Resize { width, height })
+        }
+        let now = std.perf.now_ns()
+        // A long pause counts as a short one, so nothing jumps.
+        e.tick(std.f32.min((now - last).to_f32() / 1000000000.0, 0.05))
+        last = now
+        if e.wants_save {
+            e.wants_save = false
+            let saved = try std.sys.write_text(path, e.play_free_world().save())
+            e.note = if saved.is_ok() { "Saved" } else { "Couldn't save" }
+        }
+        update(mut scene, mut e, mut shell)
+        let frame = e.frame(shell, scene, scale) ?? return 3
+        let shown = win.present(frame)
+        let has_3d = shown is .Some(.Vulkan)
+        let changed = shown.is_some() && has_3d != e.has_3d
+        if changed { e.has_3d = has_3d }
+        wait = shown.is_some() && !changed && e.play.is_none() && !scene.wants_frame_now()
+    }
+}
+
+/// Saving while the scene plays keeps the scene as it was edited.
+fn Editor.play_free_world(e: Editor) -> engine.World { if e.play is .Some(p) { p.start.clone() } else { e.world.clone() } }
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { desktop.Host, std.sys.Host } { run(std.sys.Env.arg(0) ?? "scene.json") }
+    }
+}

@@ -1,0 +1,56 @@
+/// Boxes that line up with the axes: what a ray hits, and how far something can move.
+namespace engine
+
+@derive(Copy, Eq, Show)
+pub struct Aabb { pub min: V3, pub max: V3 }
+
+const SKIN: f32 = 0.0001
+
+/// How far along the ray it enters the box. A ray that starts inside hits nothing.
+pub fn Aabb.hit(b: Aabb, r: Ray) -> Option<f32> {
+    let (from, to) = (0.0f32, std.f32.MAX)
+    for i in 0..3u64 {
+        let (at, d) = (r.from.axis(i), r.dir.axis(i))
+        if std.f32.abs(d) < 0.0000001 {
+            if at < b.min.axis(i) || at > b.max.axis(i) { return .None }
+            continue
+        }
+        let (a, z) = ((b.min.axis(i) - at) / d, (b.max.axis(i) - at) / d)
+        from = std.f32.max(from, std.f32.min(a, z))
+        to = std.f32.min(to, std.f32.max(a, z))
+    }
+    if from > to || from == 0.0 { .None } else { .Some(from) }
+}
+
+priv fn beside(a: Aabb, b: Aabb, axis: u64) -> bool {
+    for i in 0..3u64 {
+        if i != axis && (a.max.axis(i) <= b.min.axis(i) + SKIN || a.min.axis(i) >= b.max.axis(i) - SKIN) { return false }
+    }
+    true
+}
+
+/// What a move came to. A blocked axis is one that stopped short.
+@derive(Copy)
+pub struct Slide { pub moved: V3, pub blocked: [bool; 3] }
+
+/// Moves one axis at a time and stops at the first box in the way, however fast it goes.
+/// Something that starts inside a box can still leave it.
+pub fn slide(box: Aabb, by: V3, solids: [Aabb]) -> Slide {
+    let now = box
+    let out = Slide { moved: V3 {}, blocked: [false; 3] }
+    for i in [1u64, 0, 2] {
+        let want = by.axis(i)
+        if want == 0.0 { continue }
+        let go = want
+        for s in solids {
+            if !beside(now, s, i) { continue }
+            if want > 0.0 && s.min.axis(i) >= now.max.axis(i) - SKIN { go = std.f32.min(go, std.f32.max(0.0, s.min.axis(i) - now.max.axis(i))) }
+            if want < 0.0 && s.max.axis(i) <= now.min.axis(i) + SKIN { go = std.f32.max(go, std.f32.min(0.0, s.max.axis(i) - now.min.axis(i))) }
+        }
+        out.blocked[i] = go != want
+        out.moved.set_axis(i, go)
+        now.min.set_axis(i, now.min.axis(i) + go)
+        now.max.set_axis(i, now.max.axis(i) + go)
+    }
+    out
+}

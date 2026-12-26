@@ -1,0 +1,60 @@
+/// What a scene holds, how it is saved, and the walking body.
+namespace engine
+
+/// `at` is the middle of its bottom. An empty `model` is a cube, and `size` is in metres.
+/// Otherwise `model` names a loaded one, and `size` stretches it.
+@derive(std.Json)
+pub struct Object {
+    pub name: str
+    pub model: str = ""
+    pub at: V3 = V3 {}
+    pub size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// Degrees around Y. Only models turn.
+    pub turn: f32 = 0.0
+    pub color: u32 = 0xa1a1aau32
+    pub is_solid: bool = true
+}
+
+@derive(std.Json)
+pub struct World { pub objects: Vec<Object> = [] }
+
+pub fn World.save(w: World) -> str { std.json.encode_pretty(w) }
+pub fn World.load(text: str) -> World fails { std.json.Bad } { std.json.decode<World>(text)? }
+
+/// `shape` is a model's own box, from its feet. A model that turns keeps a square base, so turning never pushes it into a wall.
+pub fn Object.bounds(o: Object, shape: Option<Aabb>) -> Aabb {
+    let (half_x, half_z, low, high) = if shape is .Some(s) {
+        let r = std.f32.min((s.max.x - s.min.x) * o.size.x, (s.max.z - s.min.z) * o.size.z) * 0.5
+        (r, r, s.min.y * o.size.y, s.max.y * o.size.y)
+    } else { (o.size.x * 0.5, o.size.z * 0.5, 0.0f32, o.size.y) }
+    Aabb { min: v3(o.at.x - half_x, o.at.y + low, o.at.z - half_z), max: v3(o.at.x + half_x, o.at.y + high, o.at.z + half_z) }
+}
+
+/// The closest box the ray enters.
+pub fn pick(boxes: [Aabb], r: Ray) -> Option<u64> {
+    let best: Option<(u64, f32)> = .None
+    for i in 0..boxes.len() {
+        let .Some(far) = boxes[i].hit(r) else { continue }
+        if best is .Some(b) && b.1 <= far { continue }
+        best = .Some((i, far))
+    }
+    best.map { move b => b.0 }
+}
+
+@derive(Copy)
+pub struct Body { pub at: V3, pub fall: f32 = 0.0, pub is_grounded: bool = false }
+
+const WALK: f32 = 3.0
+const JUMP: f32 = 5.6
+const GRAVITY: f32 = 16.0
+
+/// Walks towards `way` along the ground for `dt` seconds. `box` is where the body is now.
+pub fn Body.step(mut b: Body, box: Aabb, way: V3, jumps: bool, dt: f32, solids: [Aabb]) {
+    if jumps && b.is_grounded { b.fall = JUMP }
+    b.fall -= GRAVITY * dt
+    let step = way.unit().times(WALK * dt)
+    let s = slide(box, v3(step.x, b.fall * dt, step.z), solids)
+    b.is_grounded = s.blocked[1] && b.fall < 0.0
+    if s.blocked[1] { b.fall = 0.0 }
+    b.at = b.at.add(s.moved)
+}

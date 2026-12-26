@@ -1,0 +1,10 @@
+/// Scenes, models, cameras and collision. It opens no window and touches no files.
+Package {
+    name: "engine"
+    caps: []
+    deps: [
+        Dep { name: "vulkan", allow_ffi: true }
+        Dep { name: "paint" }
+        Dep { name: "image", source: .Blood }
+    ]
+}
