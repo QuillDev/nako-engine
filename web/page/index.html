@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en" data-theme="dark" style="color-scheme: dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <title>Nako Engine</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="page.css" />
+    <link rel="stylesheet" href="engine.css" />
+    <script type="module">
+      await Promise.all([400, 500, 600, 700].map(weight => document.fonts.load(`${weight} 13px "Inter Variable"`)))
+      await import('./host.js')
+    </script>
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+    <div id="surface"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>
+    <div id="stick"><div id="knob"></div></div>
+    <button id="jump">Jump</button>
+    <p id="error" role="alert" hidden></p>
+  </body>
+</html>

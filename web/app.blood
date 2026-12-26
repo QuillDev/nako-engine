@@ -1,0 +1,117 @@
+/// The editor in a browser.
+namespace editor.web
+
+/// Events `page/input.js` adds to the ones in `nako.web`.
+const RELEASE: u32 = 100
+const GRAB: u32 = 101
+const LEAN: u32 = 102
+const LOOK: u32 = 103
+const STOP: u32 = 104
+const STATUS: u32 = 105
+
+pub struct App {
+    e: editor.Editor
+    asks: Vec<nako.web.Ask> = []
+    label: str = ""
+    last: u64 = 0
+    next_mesh: u64 = 1
+    next_picture: u64 = 0
+    /// The model being handed to the browser. The cube comes first.
+    parts: Vec<engine.Part> = []
+    pictures: Vec<paint.Bitmap> = []
+}
+
+fn App.new(w: f32, h: f32) -> App {
+    App {
+        e: editor.Editor { world: editor.sample(), has_host_marks: true, window: nako.ui.spot(0.0, 0.0, w, h), status: "Loading" }
+        parts: [engine.Part { mesh: engine.cube(), material: engine.Material {} }]
+    }
+}
+
+fn App.tick(mut s: App, now: u64) {
+    // A long pause counts as a short one, so nothing jumps.
+    let dt = if s.last == 0 || now < s.last { 0.0 } else { std.f32.min((now - s.last).to_f32() / 1000000000.0, 0.05) }
+    s.last = now
+    s.e.tick(dt)
+}
+
+fn App.save(mut s: App) {
+    if !s.e.wants_save { return }
+    s.e.wants_save = false
+    s.e.note = "Saved"
+    s.asks.push(nako.web.Ask { kind: "remember", body: s.e.saved() })
+}
+
+fn App.load(mut s: App, name: str, file: [u8], mut out: [u32]) -> bool {
+    let model = engine.Model.read(file) catch { engine.BadModel { why } => { s.e.status = why; return false } }
+    let engine.Model { parts, pictures, bounds } = model
+    let numbers: [u64; 4] = [s.next_mesh, parts.len(), s.next_picture, pictures.len()]
+    for i in 0..4u64 { out[i] = numbers[i].to_u32() }
+    let materials: Vec<engine.Material> = [p.material for p in parts]
+    s.e.models.push(engine.Loaded { name: name.clone(), mesh: s.next_mesh, picture: s.next_picture, materials: move materials, bounds })
+    s.next_mesh += parts.len()
+    s.next_picture += pictures.len()
+    s.parts = move parts
+    s.pictures = move pictures
+    true
+}
+
+/// The view's spot, the camera, the light, the background and whether it plays, then 36 numbers for each thing to draw:
+/// its mesh, its two pictures from 1, whether it is outlined, and its `MeshInst`.
+fn App.wire(s: App) -> Vec<f32> {
+    let v = s.e.view()
+    let scene = s.e.world.scene(s.e.models, s.e.camera, v.w.to_u32(), v.h.to_u32(), 0x18181b)
+    let out: Vec<f32> = [v.x, v.y, v.w, v.h]
+    for n in scene.view_proj { out.push(n) }
+    for n in scene.sun { out.push(n) }
+    for n in scene.background { out.push(n) }
+    out.push(if s.e.play.is_some() { 1.0 } else { 0.0 })
+    for d in scene.draws {
+        out.push(d.mesh.to_f32())
+        out.push(if d.picture is .Some(i) { (i + 1).to_f32() } else { 0.0 })
+        out.push(if d.shade_picture is .Some(i) { (i + 1).to_f32() } else { 0.0 })
+        out.push(if d.outlined { 1.0 } else { 0.0 })
+        for n in d.inst.model { out.push(n) }
+        for n in d.inst.color { out.push(n) }
+        for n in d.inst.shade { out.push(n) }
+        for n in d.inst.edge { out.push(n) }
+        for n in d.inst.toon { out.push(n) }
+    }
+    out
+}
+
+/// Returns 0 when nothing came of an event, and 2 when the editor takes the drag itself.
+fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, text: str) -> u32 {
+    let was = (s.e.pointer_x, s.e.pointer_y)
+    match kind {
+        nako.web.SIZE => { s.e.window = nako.ui.spot(0.0, 0.0, a, b) }
+        nako.web.WHEEL => { if s.e.view().has(a, b) { s.e.camera.zoom(d / 100.0) } else { return if s.e.scroll.wheel(a, b, c, d) { 1 } else { 0 } } }
+        nako.web.DOWN | GRAB => {
+            s.e.pointer_x = a
+            s.e.pointer_y = b
+            if !s.e.view().has(a, b) { return 0 }
+            s.e.press(a, b, kind == nako.web.DOWN, if kind == GRAB { c == 1.0 } else { mods & 2 != 0 })
+            s.asks.push(nako.web.Ask { kind: "blur" })
+            return 2
+        }
+        nako.web.MOVE => {
+            s.e.pointer_x = a
+            s.e.pointer_y = b
+            s.e.drag_to(a, b, was)
+        }
+        nako.web.UP => { s.e.drag = .None }
+        nako.web.LEAVE => { s.e.pointer_x = -1.0; s.e.pointer_y = -1.0 }
+        nako.web.KEY => { let cut = text.find("\n") ?? text.len(); return if s.e.key(key_word(text[0..cut].clone()), mods & 8 != 0, a > 0.0) { 1 } else { 0 } }
+        RELEASE => return if s.e.hold(key_word(text), false) { 1 } else { 0 }
+        LEAN => s.e.lean(a, b)
+        LOOK => s.e.camera.orbit(a, b)
+        STOP => s.e.let_go()
+        STATUS => { s.e.status = text.clone() }
+        nako.web.REMEMBERED => { let saved: Option<engine.World> = try engine.World.load(text); if move saved is .Some(w) { s.e.world = move w } }
+        _ => return 0
+    }
+    1
+}
+
+/// Caps Lock and Shift don't change what a letter does.
+fn key_word(key: str) -> str { if key.len() == 1 { nako.ui.lower_case(key) } else { key.clone() } }

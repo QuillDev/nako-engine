@@ -1,0 +1,20 @@
+/// The editor in a native window.
+Package {
+    name: "editor.native"
+    entry: "editor.native.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "engine", allow_ffi: true }
+        Dep { name: "editor", allow_ffi: true }
+        Dep { name: "linux_host", allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "nako.ui", allow_ffi: true }
+        // Windows also links the kit's live resize callback.
+        Dep { name: "host", allow_ffi: true }
+        Dep { name: "desktop", allow_ffi: true }
+        Dep { name: "input" }
+        Dep { name: "vulkan", allow_ffi: true }
+        Dep { name: "paint" }
+        Dep { name: "image", source: .Blood }
+    ]
+}

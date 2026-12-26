@@ -1,5 +1,5 @@
 /// Replay the kit's point-space marks in the renderer's shared frame format.
-namespace editor
+namespace editor.native
 
 fn band(flags: u32) -> u32 { ((flags >> 8) & 255) | (if flags & 4 != 0 { 256 } else { 0 }) }
 

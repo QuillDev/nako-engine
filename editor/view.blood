@@ -5,7 +5,7 @@ namespace editor
 enum Drag { None, Orbit, Pan, Axis { axis: u64, x: f32, y: f32, from: engine.V3 }, Ground { grab: engine.V3, from: engine.V3 } }
 
 /// `start` is the scene to go back to. `held` is forward, back, left and right.
-struct Play { start: engine.World, view: engine.Camera, who: u64, body: engine.Body, held: [bool; 4] = [false; 4], jumps: bool = false }
+struct Play { start: engine.World, view: engine.Camera, who: u64, body: engine.Body, held: [bool; 4] = [false; 4], jumps: bool = false, right: f32 = 0.0, ahead: f32 = 0.0 }
 
 const AXES: [u32; 3] = [0xef4444, 0x22c55e, 0x3b82f6]
 const GRAB: f32 = 9.0
@@ -44,7 +44,7 @@ fn Editor.tick(mut e: Editor, dt: f32) {
     let .Some(p) = e.play else { return }
     let next = p.clone()
     let solids = [boxes[i] for i in 0..boxes.len() if i != p.who && e.world.objects[i].is_solid]
-    let way = camera.ahead().times(push(p.held[0], p.held[1])).add(camera.right().times(push(p.held[3], p.held[2])))
+    let way = camera.ahead().times(push(p.held[0], p.held[1]) + p.ahead).add(camera.right().times(push(p.held[3], p.held[2]) + p.right))
     next.body.step(boxes[p.who], way, p.jumps, dt, solids)
     next.jumps = false
     if next.body.at.y < -20.0 { next.body = engine.Body { at: p.start.objects[p.who].at } }
@@ -55,20 +55,34 @@ fn Editor.tick(mut e: Editor, dt: f32) {
     e.follow()
 }
 
-/// Held keys walk while the scene plays. False for keys it has no use for.
-fn Editor.hold(mut e: Editor, key: Option<input.Key>, letter: Option<u32>, is_down: bool) -> bool {
+/// Held keys walk while the scene plays. Keys go by the browser's names. False for ones it has no use for.
+fn Editor.hold(mut e: Editor, key: str, is_down: bool) -> bool {
     let .Some(p) = e.play else { return false }
     let next = p.clone()
-    if key == .Some(.Space) { if is_down { next.jumps = true }; e.play = .Some(move next); return true }
-    let way: u64 = if key == .Some(.Up) || letter == .Some('w') { 0 } else if key == .Some(.Down) || letter == .Some('s') { 1 }
-        else if key == .Some(.Left) || letter == .Some('a') { 2 } else if key == .Some(.Right) || letter == .Some('d') { 3 } else { return false }
-    next.held[way] = is_down
+    let way: u64 = match key { "w" | "ArrowUp" => 0, "s" | "ArrowDown" => 1, "a" | "ArrowLeft" => 2, "d" | "ArrowRight" => 3, " " => 4, _ => return false }
+    if way < 4 { next.held[way] = is_down } else if is_down { next.jumps = true }
     e.play = .Some(move next)
     true
 }
+/// Walks right and ahead by how far a thumb leans.
+fn Editor.lean(mut e: Editor, right: f32, ahead: f32) {
+    if e.play is .Some(p) { let next = p.clone(); next.right = right; next.ahead = ahead; e.play = .Some(move next) }
+}
+/// Does what a key is for. False leaves it to a field or a button.
+fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
+    if cmd {
+        if key == "s" { e.on(.Save); return true }
+        if key == "d" && e.play.is_none() && !typing { e.on(.Copy); return true }
+        return false
+    }
+    if e.hold(key, true) { return true }
+    if key == "Escape" && e.play.is_some() { e.on(.Play); return true }
+    if !typing && e.play.is_none() && (key == "Delete" || key == "Backspace") { e.on(.Remove); return true }
+    false
+}
 fn Editor.let_go(mut e: Editor) {
     e.drag = .None
-    if e.play is .Some(p) { let next = p.clone(); next.held = [false; 4]; e.play = .Some(move next) }
+    if e.play is .Some(p) { let next = p.clone(); next.held = [false; 4]; next.right = 0.0; next.ahead = 0.0; e.play = .Some(move next) }
 }
 
 fn Editor.middle(e: Editor, i: u64) -> engine.V3 { let b = e.boxes()[i]; b.min.add(b.max).times(0.5) }
@@ -158,32 +172,27 @@ fn Editor.drag_to(mut e: Editor, x: f32, y: f32, was: (f32, f32)) {
     }
 }
 
-fn line(mut f: vulkan.Frame, a: (f32, f32), b: (f32, f32), wide: f32, rgb: u32, view: nako.ui.Spot) -> bool {
-    let ink = std.simd.f32x4.from_array([ui.srgb_u8_to_linear(((rgb >> 16) & 255).to_u8()), ui.srgb_u8_to_linear(((rgb >> 8) & 255).to_u8()), ui.srgb_u8_to_linear((rgb & 255).to_u8()), 1.0]).to_f16()
-    let long = std.f32.hypot(b.0 - a.0, b.1 - a.1)
-    f.stroke(paint.Stroke {
-        ctrl: std.simd.f32x4.from_array([a.0, a.1, (a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5])
-        end_w: std.simd.f32x4.from_array([b.0, b.1, wide * 0.5, long])
-        arc: std.simd.f32x4.from_array([0.0, 1.0, 0.0, 0.0]).to_f16(), ink
-    }, paint.Clip { rect: std.simd.f32x4.from_array([view.x, view.y, view.w, view.h]) })
+fn point(v: f32) -> str { nako.ui.signed(v.to_f64(), 1, false) }
+fn Editor.line(mut e: Editor, a: engine.V3, b: engine.V3, wide: f32, rgb: u32) {
+    let view = e.view()
+    let .Some(p) = e.camera.project(a, view.w, view.h) else { return }
+    let .Some(q) = e.camera.project(b, view.w, view.h) else { return }
+    e.paper.path(view, wide, "", "M${point(p.0)} ${point(p.1)}L${point(q.0)} ${point(q.1)}", rgb)
 }
 
 /// The picked object's box and its three handles.
-fn Editor.draw_picked(e: Editor, mut f: vulkan.Frame) {
-    if e.play.is_some() { return }
+fn Editor.draw_picked(mut e: Editor) {
     let .Some(i) = e.picked else { return }
     let b = e.boxes()[i]
-    let view = e.view()
+    e.paper.open(e.view())
     for axis in 0..3u64 { for corner in 0..4u64 {
         let from = b.min
         if corner & 1 != 0 { from.set_axis((axis + 1) % 3, b.max.axis((axis + 1) % 3)) }
         if corner & 2 != 0 { from.set_axis((axis + 2) % 3, b.max.axis((axis + 2) % 3)) }
         let to = from
         to.set_axis(axis, b.max.axis(axis))
-        if e.on_screen(from) is .Some(p) { if e.on_screen(to) is .Some(q) { let _ = line(mut f, p, q, 1.5, 0xffffff, view) } }
+        e.line(from, to, 1.5, 0xffffff)
     } }
     let from = e.middle(i)
-    for axis in 0..3u64 {
-        if e.on_screen(from) is .Some(p) { if e.on_screen(e.tip(from, axis)) is .Some(q) { let _ = line(mut f, p, q, 4.0, AXES[axis], view) } }
-    }
+    for axis in 0..3u64 { e.line(from, e.tip(from, axis), 4.0, AXES[axis]) }
 }

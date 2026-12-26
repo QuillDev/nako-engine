@@ -1,0 +1,9 @@
+html, body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#scene { position: fixed; }
+#surface { position: fixed; }
+:is(#access, #access-overlay) input[aria-label^="Name"] { text-align: left; }
+#stick, #jump { display: none; position: fixed; bottom: calc(28px + env(safe-area-inset-bottom)); touch-action: none; border: 1px solid #fff3; border-radius: 50%; background: #0008; color: #fff; }
+#stick { left: 28px; width: 120px; height: 120px; }
+#knob { position: absolute; inset: 34px; border-radius: 50%; background: #fffc; pointer-events: none; }
+#jump { right: 28px; width: 84px; height: 84px; padding: 0; font: 600 15px "Inter Variable", sans-serif; }
+@media (pointer: coarse) { :root[data-plays="true"] :is(#stick, #jump) { display: block; } }

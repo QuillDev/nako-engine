@@ -11,13 +11,16 @@ struct Editor {
     pointer_y: f32 = -1.0
     scroll: nako.ui.Scrolls = nako.ui.Scrolls {}
     typed: Option<nako.ui.Draft> = .None
+    /// Whether the host draws paths and pictures itself.
+    has_host_marks: bool = false
     world: engine.World = engine.World {}
     models: Vec<engine.Loaded> = []
     camera: engine.Camera = engine.Camera {}
     picked: Option<u64> = .None
     drag: Drag = .None
     play: Option<Play> = .None
-    has_3d: bool = true
+    /// What to say instead of showing the scene.
+    status: str = ""
     wants_save: bool = false
     note: str = ""
 }
@@ -28,9 +31,12 @@ const RIGHT: f32 = 248.0
 const COLORS: [u32; 8] = [0xa1a1aa, 0x3f3f46, 0xef4444, 0xf97316, 0xeab308, 0x22c55e, 0x3b82f6, 0xec4899]
 const FIELDS: [(str, str); 7] = [("at 0", "Position X"), ("at 1", "Position Y"), ("at 2", "Position Z"), ("size 0", "Size X"), ("size 1", "Size Y"), ("size 2", "Size Z"), ("turn 0", "Turn")]
 
+/// No room for the side panels.
+fn Editor.is_narrow(e: Editor) -> bool { e.window.w < 760.0 }
+
 /// The part of the window that shows the scene.
 fn Editor.view(e: Editor) -> nako.ui.Spot {
-    if e.play.is_some() { return nako.ui.spot(0.0, BAR, e.window.w, std.f32.max(1.0, e.window.h - BAR)) }
+    if e.play.is_some() || e.is_narrow() { return nako.ui.spot(0.0, BAR, e.window.w, std.f32.max(1.0, e.window.h - BAR)) }
     nako.ui.spot(LEFT, BAR, std.f32.max(1.0, e.window.w - LEFT - RIGHT), std.f32.max(1.0, e.window.h - BAR))
 }
 
@@ -99,14 +105,17 @@ fn Editor.on(mut e: Editor, msg: Msg) {
 fn Editor.boxes(e: Editor) -> Vec<engine.Aabb> { e.world.boxes(e.models) }
 
 fn Editor.compose(mut e: Editor) {
-    e.paper = nako.ui.Paper<Msg> { text: e.text.clone(), theme: nako.ui.Theme.dark(), pointer_x: e.pointer_x, pointer_y: e.pointer_y, draft: e.typed.clone() }
+    e.paper = nako.ui.Paper<Msg> { text: e.text.clone(), theme: nako.ui.Theme.dark(), pointer_x: e.pointer_x, pointer_y: e.pointer_y, draft: e.typed.clone(), has_host_marks: e.has_host_marks }
     e.scroll.areas = []
     e.paper.open(e.window)
     e.draw_bar()
-    if !e.has_3d {
-        e.paper.write(e.view(), "The 3D view needs Vulkan", nako.ui.Type { size: 14.0, ink: nako.ui.GREY, align: .Center })
+    if !e.status.is_empty() {
+        let view = e.view()
+        e.paper.write(view, e.status, nako.ui.Type { size: 14.0, ink: nako.ui.GREY, align: .Center })
     }
     if e.play.is_some() { return }
+    e.draw_picked()
+    if e.is_narrow() { return }
     e.draw_objects()
     e.draw_details()
     e.paper.problem_tip(e.window)
@@ -182,3 +191,31 @@ fn Editor.draw_details(mut e: Editor) {
     e.paper.button(row.next(half), nako.ui.Button { label: "Duplicate" }, .Copy)
     e.paper.button(row.next(half), nako.ui.Button { label: "Delete" }, .Remove)
 }
+
+impl ui.App<Msg> for Editor {
+    fn draw(e: Editor, mut v: ui.View<Msg>) { e.paper.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }) }
+    fn on(mut e: Editor, msg: Msg, mut _cmds: ui.Cmds<Msg>) { Editor.on(mut e, msg) }
+}
+
+/// Keeps the open field in step with the kit's focus. True when it changed.
+fn Editor.focused(mut e: Editor, label: str) -> bool {
+    let now = if e.typed is .Some(d) { d.label.clone() } else { "" }
+    if now == label { return false }
+    e.typed = .None
+    for one in e.paper.fields { if one.label == label { e.typed = .Some(nako.ui.Draft { key: one.key.clone(), label: label.clone(), text: one.full.clone(), was: one.full.clone(), problem: "" }) } }
+    now.len() > 0 || e.typed.is_some()
+}
+
+fn cube(name: str, at: engine.V3, size: engine.V3, color: u32) -> engine.Object { engine.Object { name: name.clone(), at, size, color } }
+fn sample() -> engine.World {
+    engine.World { objects: [
+        cube("Floor", engine.v3(0.0, -0.2, 0.0), engine.v3(12.0, 0.2, 12.0), 0x3f3f46)
+        engine.Object { name: "nako", model: "nako" }
+        cube("Step", engine.v3(1.8, 0.0, -0.6), engine.v3(1.2, 0.4, 1.2), 0xec4899)
+        cube("Block", engine.v3(3.0, 0.0, -0.6), engine.v3(1.2, 0.8, 1.2), 0x3b82f6)
+        cube("Wall", engine.v3(-1.0, 0.0, -2.6), engine.v3(4.0, 1.6, 0.4), 0xa1a1aa),
+    ] }
+}
+
+/// Saving while the scene plays keeps the scene as it was edited.
+fn Editor.saved(e: Editor) -> str { if e.play is .Some(p) { p.start.save() } else { e.world.save() } }

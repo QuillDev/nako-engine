@@ -1,7 +1,6 @@
 [submodule "renderer"]
 	path = renderer
 	url = https://github.com/QuillDev/nako-renderer.git
-	branch = nako-mesh-pass
 [submodule "nako-ui"]
 	path = nako-ui
 	url = https://github.com/QuillDev/nako-ui.git

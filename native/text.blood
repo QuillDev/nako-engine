@@ -1,7 +1,7 @@
 /// Inter masks for single-line labels, from Nako UI.
 /// Each size has four faces, each face ASCII 32..126 followed by × and … .
 /// Row zero holds advances in 1/192 em. The layout and the pen use the same widths.
-namespace editor
+namespace editor.native
 
 const COUNT: u64 = 97
 const SIZES: [u64; 17] = [9, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 28, 32]
