@@ -8,6 +8,7 @@ const LEAN: u32 = 102
 const LOOK: u32 = 103
 const STOP: u32 = 104
 const STATUS: u32 = 105
+const CITY: u32 = 106
 
 const NO_3D: str = "This browser can't show 3D"
 
@@ -25,7 +26,9 @@ pub linear struct App {
 fn App.new(w: f32, h: f32) -> App {
     let resources = gfx.Resources.new()
     let _ = resources.mesh(engine.CUBE, engine.cube())
-    App { e: editor.Editor { world: editor.sample(), has_host_marks: true, window: nako.ui.spot(0.0, 0.0, w, h), status: "Loading" }, resources: move resources }
+    let app = App { e: editor.Editor { world: editor.sample(), has_host_marks: true, window: nako.ui.spot(0.0, 0.0, w, h), status: "Loading" }, resources: move resources }
+    app.e.sort_out()
+    app
 }
 
 fn App.tick(mut s: App, now: u64) {
@@ -48,6 +51,7 @@ fn App.load(mut s: App, name: str, file: [u8]) {
     for m in move meshes { let _ = s.resources.mesh(s.next_mesh, move m); s.next_mesh += 1 }
     for p in move pictures { let _ = s.resources.upload(s.next_picture, move p); s.next_picture += 1 }
     s.e.models.push(move one)
+    s.e.sort_out()
     s.e.status = ""
 }
 
@@ -55,6 +59,12 @@ fn App.load(mut s: App, name: str, file: [u8]) {
 fn App.draw(mut s: App, scale: f32) -> bool needs { gfx.Driver } {
     let (w, h) = (std.f32.round(s.e.window.w * scale).to_u32(), std.f32.round(s.e.window.h * scale).to_u32())
     let was = s.e.status.clone()
+    for c in s.e.index.changes(s.e.world) {
+        match c {
+            .All(spots) => { let _ = s.resources.crowd(engine.CUBES, spots.clone()) }
+            .One { slot, spot } => { let _ = s.resources.respot(engine.CUBES, slot, [spot]) }
+        }
+    }
     if gfx.show(mut s.renderer, .Canvas, s.e.frame(scale), mut s.resources, w, h).is_none() { if s.e.status.is_empty() { s.e.status = NO_3D } }
     else if s.e.status == NO_3D { s.e.status = "" }
     s.e.status != was
@@ -87,7 +97,8 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
         LOOK => s.e.camera.orbit(a, b)
         STOP => s.e.let_go()
         STATUS => { s.e.status = text.clone() }
-        nako.web.REMEMBERED => { let saved: Option<engine.World> = try engine.World.load(text); if move saved is .Some(w) { s.e.world = move w } }
+        nako.web.REMEMBERED => { let saved: Option<engine.World> = try engine.World.load(text); if move saved is .Some(w) { s.e.world = move w; s.e.pick(.None); s.e.sort_out() } }
+        CITY => { s.e.world = engine.city(a.to_u64(), "nako"); s.e.pick(.None); s.e.sort_out() }
         _ => return 0
     }
     1

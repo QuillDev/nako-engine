@@ -43,10 +43,6 @@ pub fn find(models: [Loaded], name: str) -> Option<u64> {
     for i in 0..models.len() { if models[i].name == name { return .Some(i) } }
     .None
 }
-/// Every object's box, in order.
-pub fn World.boxes(w: World, models: [Loaded]) -> Vec<Aabb> {
-    [o.bounds(if find(models, o.model) is .Some(i) { .Some(models[i].bounds) } else { .None }) for o in w.objects]
-}
 
 priv fn linear(rgb: u32) -> [f32; 4] {
     [paint.from_srgb(((rgb >> 16) & 255).to_f32() / 255.0), paint.from_srgb(((rgb >> 8) & 255).to_f32() / 255.0), paint.from_srgb((rgb & 255).to_f32() / 255.0), 1.0]
@@ -54,33 +50,38 @@ priv fn linear(rgb: u32) -> [f32; 4] {
 priv fn offset(p: Option<u64>, by: u64) -> Option<u64> { if p is .Some(i) { .Some(i + by) } else { .None } }
 
 /// `acting` is the one object that moves by itself, and how it stands. Every other person stands still.
-pub fn World.scene(w: World, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>) -> gfx.Scene {
+/// The cubes are the crowd at `CUBES`, which `Index.changes` keeps up to date.
+pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>) -> gfx.Scene {
     let sun = v3(0.45, 0.8, 0.6).unit()
     let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(background), w: width, h: height }
+    // Half a pixel is the smallest thing worth drawing.
+    out.crowds.push(gfx.CrowdDraw { crowd: CUBES, details: [gfx.Detail { mesh: CUBE, least: 0.5 / height.to_f32() }], inst: gfx.MeshInst { model: IDENTITY, shade: [0.35, 0.35, 0.4, 1.0] } })
+    let sight = out.sight()
     let still: Vec<Option<u64>> = Vec.filled(models.len(), .None)
-    for at in 0..w.objects.len() {
+    for at in index.models {
         let o = w.objects[at]
-        let place = transform(o.at, if o.model.is_empty() { [0.0, 0.0, 0.0, 1.0] } else { turn_y(o.turn) }, o.size)
-        if find(models, o.model) is .Some(i) {
-            let one = models[i]
-            let pose: Option<u64> = .None
-            if one.rig.is_some() {
-                if acting is .Some(a) && a.0 == at { out.poses.push(a.1.clone()); pose = .Some(out.poses.len() - 1) }
-                else {
-                    if still[i].is_none() { out.poses.push(one.still.clone()); still[i] = .Some(out.poses.len() - 1) }
-                    pose = still[i]
-                }
+        let .Some(i) = find(models, o.model) else { continue }
+        let b = index.boxes[at]
+        let mid = b.min.add(b.max).times(0.5)
+        // Hair, skirts and arms reach past the box, so it counts as twice the size.
+        if !sight.has(gfx.Ball { at: [mid.x, mid.y, mid.z], r: b.max.sub(b.min).length() }) { continue }
+        let one = models[i]
+        if out.draws.len() + one.materials.len() > gfx.MOST_DRAWS { break }
+        let place = transform(o.at, turn_y(o.turn), o.size)
+        let pose: Option<u64> = .None
+        if one.rig.is_some() {
+            if acting is .Some(a) && a.0 == at { out.poses.push(a.1.clone()); pose = .Some(out.poses.len() - 1) }
+            else {
+                if still[i].is_none() { out.poses.push(one.still.clone()); still[i] = .Some(out.poses.len() - 1) }
+                pose = still[i]
             }
-            for k in 0..one.materials.len() {
-                let m = one.materials[k]
-                out.draws.push(gfx.MeshDraw {
-                    mesh: one.mesh + k, picture: offset(m.picture, one.picture), shade_picture: offset(m.shade_picture, one.picture), outlined: m.outline > 0.0, pose
-                    inst: gfx.MeshInst { model: place, color: m.color, shade: m.shade, edge: m.edge, toon: [m.shift, m.sharpness, 0.0, 0.0] }
-                })
-            }
-        } else {
-            let c = linear(o.color)
-            out.draws.push(gfx.MeshDraw { mesh: CUBE, inst: gfx.MeshInst { model: place, color: c, shade: [c[0] * 0.35, c[1] * 0.35, c[2] * 0.4, 1.0] } })
+        }
+        for k in 0..one.materials.len() {
+            let m = one.materials[k]
+            out.draws.push(gfx.MeshDraw {
+                mesh: one.mesh + k, picture: offset(m.picture, one.picture), shade_picture: offset(m.shade_picture, one.picture), outlined: m.outline > 0.0, pose
+                inst: gfx.MeshInst { model: place, color: m.color, shade: m.shade, edge: m.edge, toon: [m.shift, m.sharpness, 0.0, 0.0] }
+            })
         }
     }
     out

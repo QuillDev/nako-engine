@@ -14,6 +14,7 @@ struct Editor {
     /// Whether the host draws paths and pictures itself.
     has_host_marks: bool = false
     world: engine.World = engine.World {}
+    index: engine.Index = engine.Index {}
     models: Vec<engine.Loaded> = []
     camera: engine.Camera = engine.Camera {}
     picked: Option<u64> = .None
@@ -68,15 +69,20 @@ fn Editor.type_in(mut e: Editor, key: str, text: str) {
     else {
         let number = nako.ui.parse_typed(text, false)
         problem = nako.ui.problem_with(number, limits(field))
-        if number is .Number(v) && problem.is_empty() { set_value(mut e.world.objects[i], field, v.to_f32()) }
+        if number is .Number(v) && problem.is_empty() { set_value(mut e.world.objects[i], field, v.to_f32()); e.touch(i) }
     }
     e.typed = .Some(nako.ui.Draft { key: key.clone(), label, text: text.clone(), was: "", problem })
 }
+
+/// Call one of these after changing the world: `touch` for a single object, `sort_out` for anything else.
+fn Editor.touch(mut e: Editor, i: u64) { e.index.touch(e.world, e.models, i) }
+fn Editor.sort_out(mut e: Editor) { e.index = engine.Index.new(e.world, e.models) }
 
 fn Editor.pick(mut e: Editor, i: Option<u64>) { e.picked = i; e.typed = .None }
 
 fn Editor.add(mut e: Editor, move o: engine.Object) {
     e.world.objects.push(move o)
+    e.sort_out()
     e.pick(.Some(e.world.objects.len() - 1))
 }
 
@@ -85,24 +91,22 @@ fn Editor.on(mut e: Editor, msg: Msg) {
     match msg {
         .Typed { key, text } => e.type_in(key, text)
         .Pick { index } => e.pick(.Some(index))
-        .Color { rgb } => if e.picked is .Some(i) { e.world.objects[i].color = rgb }
+        .Color { rgb } => if e.picked is .Some(i) { e.world.objects[i].color = rgb; e.touch(i) }
         .Add { model } => {
             let name = if model.is_empty() { "Cube" } else { model.clone() }
             e.add(engine.Object { name, model: model.clone(), at: engine.v3(e.camera.target.x, 0.0, e.camera.target.z) })
         }
         .Copy => if e.picked is .Some(i) {
             let o = e.world.objects[i].clone()
-            o.at.x += e.boxes()[i].max.x - e.boxes()[i].min.x + 0.25
+            o.at.x += e.index.boxes[i].max.x - e.index.boxes[i].min.x + 0.25
             e.add(move o)
         }
-        .Remove => if e.picked is .Some(i) { let _ = try e.world.objects.remove(i); e.pick(.None) }
+        .Remove => if e.picked is .Some(i) { let _ = try e.world.objects.remove(i); e.sort_out(); e.pick(.None) }
         .Solid => if e.picked is .Some(i) { e.world.objects[i].is_solid = !e.world.objects[i].is_solid }
         .Save => { e.wants_save = true }
         .Play => e.toggle_play()
     }
 }
-
-fn Editor.boxes(e: Editor) -> Vec<engine.Aabb> { e.world.boxes(e.models) }
 
 fn Editor.compose(mut e: Editor) {
     e.paper = nako.ui.Paper<Msg> { text: e.text.clone(), theme: nako.ui.Theme.dark(), pointer_x: e.pointer_x, pointer_y: e.pointer_y, draft: e.typed.clone(), has_host_marks: e.has_host_marks }
@@ -148,7 +152,10 @@ fn Editor.draw_objects(mut e: Editor) {
     e.paper.block(at, nako.ui.PAPER, 0.0)
     let moved = e.scroll.area("objects", at, 0.0, e.world.objects.len().to_f32() * 34.0 + 16.0)
     let col = nako.ui.Column { at: nako.ui.spot(8.0, at.y + 8.0 - moved.y, LEFT - 16.0, at.h), gap: 2.0 }
-    for i in 0..e.world.objects.len() {
+    // Only the rows that show.
+    let first = std.num.min((std.f32.max(0.0, moved.y - 8.0) / 34.0).to_u64(), e.world.objects.len())
+    col.skip(first.to_f32() * 34.0)
+    for i in first..std.num.min(first + (at.h / 34.0).to_u64() + 2, e.world.objects.len()) {
         let own = col.next(32.0)
         let is_on = e.picked == .Some(i)
         let name = e.world.objects[i].name.clone()
@@ -218,4 +225,10 @@ fn sample() -> engine.World {
 }
 
 /// Saving while the scene plays keeps the scene as it was edited.
-fn Editor.saved(e: Editor) -> str { if e.play is .Some(p) { p.start.save() } else { e.world.save() } }
+fn Editor.saved(e: Editor) -> str {
+    let .Some(p) = e.play else { return e.world.save() }
+    let w = e.world.clone()
+    w.objects[p.who].at = p.at
+    w.objects[p.who].turn = p.turn
+    w.save()
+}

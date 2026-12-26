@@ -1,0 +1,41 @@
+/// Makes a city: streets of towers with lit windows.
+namespace engine
+
+const PER: u64 = 100
+
+/// The same every time for the same number.
+priv fn noise(n: u64) -> f32 { let h = (n * 2654435761 + 1013904223) % 4294967296; ((h / 65536) ^ (h % 65536)).to_f32() / 65536.0 }
+priv fn grey(v: f32) -> u32 { let c = (v * 255.0).to_u32(); (c << 16) | ((c * 97 / 100) << 8) | (c * 94 / 100) }
+
+/// About `count` cubes, with a model of this name in the street if there is one.
+pub fn city(count: u64, model: str) -> World {
+    let out: Vec<Object> = Vec.with_capacity(count + 2)
+    let side = std.num.max(std.f32.ceil(std.f32.sqrt((count / PER).to_f32())).to_u64(), 1)
+    let wide = side.to_f32() * 20.0
+    out.push(Object { name: "Ground", at: v3(0.0, -0.2, 0.0), size: v3(wide, 0.2, wide), color: 0x3f3f46 })
+    if !model.is_empty() { out.push(Object { name: model.clone(), model: model.clone(), at: v3(if side % 2 == 0 { 0.0 } else { 10.0 }, 0.0, 0.0) }) }
+    for i in 0..count / PER {
+        let x = ((i % side).to_f32() - side.to_f32() * 0.5) * 20.0 + 10.0
+        let z = ((i / side).to_f32() - side.to_f32() * 0.5) * 20.0 + 10.0
+        let tall = 10.0 + noise(i) * noise(i + 7) * 70.0
+        let (w, d) = (8.0 + noise(i + 3) * 5.0, 8.0 + noise(i + 5) * 5.0)
+        let k = 0.42 + noise(i + 11) * 0.3
+        out.push(Object { name: "Tower ${i + 1}", at: v3(x, 0.0, z), size: v3(w, tall, d), color: grey(k) })
+        out.push(Object { name: "Roof ${i + 1}", at: v3(x, tall, z), size: v3(w * 0.4, 2.0, d * 0.4), color: grey(k * 0.75) })
+        let tier = (tall - 3.0) / 6.5
+        for j in 0..PER - 2 {
+            let y = 1.5 + (j / 16).to_f32() * tier
+            let s = ((j / 4 % 4).to_f32() - 1.5) / 4.0
+            let color: u32 = if noise(i * 131 + j) > 0.6 { 0xf2d894 } else { 0x4f617a }
+            let high = std.f32.min(1.2, tier * 0.7)
+            let (at, size) = match j % 4 {
+                0 => (v3(x + s * w, y, z + d * 0.5), v3(w * 0.16, high, 0.1))
+                1 => (v3(x + s * w, y, z - d * 0.5), v3(w * 0.16, high, 0.1))
+                2 => (v3(x + w * 0.5, y, z + s * d), v3(0.1, high, d * 0.16))
+                _ => (v3(x - w * 0.5, y, z + s * d), v3(0.1, high, d * 0.16))
+            }
+            out.push(Object { name: "Window", at, size, color })
+        }
+    }
+    World { objects: move out }
+}

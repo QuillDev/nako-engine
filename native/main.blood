@@ -110,6 +110,7 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
     defer desktop.Window.close(move win)
     e.text = font(mut win) ?? { std.sys.Stdio.eprintln("Run this from the repository root"); return 2 }
     load_models(mut e, mut win)
+    e.sort_out()
     let scene = ui.Scene.open<editor.Msg>(1024, e.window.w, e.window.h)
     let shell = ui.Window.headless(.Dark)
     let last = std.perf.now_ns()
@@ -139,6 +140,12 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
             e.note = if saved.is_ok() { "Saved" } else { "Couldn't save" }
         }
         update(mut scene, mut e, mut shell)
+        for c in e.index.changes(e.world) {
+            match c {
+                .All(spots) => { let _ = win.crowd(engine.CUBES, spots.clone()) }
+                .One { slot, spot } => { let _ = win.respot(engine.CUBES, slot, [spot]) }
+            }
+        }
         let frame = frame(e, shell, scene, scale) ?? return 3
         let shown = win.present(frame)
         wait = shown.is_some() && e.play.is_none() && !scene.wants_frame_now()

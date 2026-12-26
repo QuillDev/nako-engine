@@ -7,7 +7,9 @@ pub struct Aabb { pub min: V3, pub max: V3 }
 const SKIN: f32 = 0.0001
 
 /// How far along the ray it enters the box. A ray that starts inside hits nothing.
-pub fn Aabb.hit(b: Aabb, r: Ray) -> Option<f32> {
+pub fn Aabb.hit(b: Aabb, r: Ray) -> Option<f32> { let far = b.reach(r); if far == .Some(0.0) { .None } else { far } }
+/// The same, but 0 from inside.
+fn Aabb.reach(b: Aabb, r: Ray) -> Option<f32> {
     let (from, to) = (0.0f32, std.f32.MAX)
     for i in 0..3u64 {
         let (at, d) = (r.from.axis(i), r.dir.axis(i))
@@ -19,7 +21,7 @@ pub fn Aabb.hit(b: Aabb, r: Ray) -> Option<f32> {
         from = std.f32.max(from, std.f32.min(a, z))
         to = std.f32.min(to, std.f32.max(a, z))
     }
-    if from > to || from == 0.0 { .None } else { .Some(from) }
+    if from > to { .None } else { .Some(from) }
 }
 
 priv fn beside(a: Aabb, b: Aabb, axis: u64) -> bool {

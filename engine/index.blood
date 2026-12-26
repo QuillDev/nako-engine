@@ -1,0 +1,148 @@
+/// Finds objects by where they are, so nothing has to look at the whole world.
+namespace engine
+
+const NONE: u32 = 0xffff_ffff
+const FAN: u64 = 8
+/// The crowd of cubes.
+pub const CUBES: u64 = 0
+
+/// `order` puts neighbours together. Each box in the first of `levels` holds `FAN` objects in that order, and each one after holds `FAN` boxes of the level before.
+pub struct Index {
+    pub boxes: Vec<Aabb> = []
+    order: Vec<u32> = []
+    place: Vec<u32> = []
+    levels: Vec<Vec<Aabb>> = []
+    /// Which spot of the crowd each object has, and the objects by spot.
+    spot: Vec<u32> = []
+    cubes: Vec<u32> = []
+    pub models: Vec<u64> = []
+    is_new: bool = true
+    moved: Vec<u64> = []
+}
+
+/// Cubes the renderer still has to get.
+pub enum Change { All(Vec<gfx.Spot>), One { slot: u64, spot: gfx.Spot } }
+
+priv fn both(a: Aabb, b: Aabb) -> Aabb {
+    Aabb {
+        min: v3(std.f32.min(a.min.x, b.min.x), std.f32.min(a.min.y, b.min.y), std.f32.min(a.min.z, b.min.z))
+        max: v3(std.f32.max(a.max.x, b.max.x), std.f32.max(a.max.y, b.max.y), std.f32.max(a.max.z, b.max.z))
+    }
+}
+priv fn touches(a: Aabb, b: Aabb) -> bool {
+    a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y && a.min.z <= b.max.z && b.min.z <= a.max.z
+}
+/// Spreads 16 bits out to every third.
+priv fn spread(v: u64) -> u64 {
+    let out = v & 0xffff
+    out = (out | (out << 16)) & 0x0000_ff00_00ff
+    out = (out | (out << 8)) & 0x00f0_0f00_f00f
+    out = (out | (out << 4)) & 0x0c30_c30c_30c3
+    (out | (out << 2)) & 0x2492_4924_9249
+}
+priv fn shape(models: [Loaded], o: Object) -> Option<Aabb> {
+    if o.model.is_empty() { return .None }
+    if find(models, o.model) is .Some(i) { .Some(models[i].bounds) } else { .None }
+}
+
+pub fn Index.new(w: World, models: [Loaded]) -> Index {
+    let n = w.objects.len()
+    let out = Index { boxes: [o.bounds(shape(models, o)) for o in w.objects], spot: Vec.filled(n, NONE), place: Vec.filled(n, 0) }
+    if n == 0 { return out }
+    let all = out.boxes[0]
+    for b in out.boxes { all = both(all, b) }
+    let size = all.max.sub(all.min)
+    let step = std.f32.max(0.001, std.f32.max(size.x, std.f32.max(size.y, size.z))) / 65535.0
+    let keys: Vec<(u64, u32)> = Vec.with_capacity(n)
+    for i in 0..n {
+        let mid = out.boxes[i].min.add(out.boxes[i].max).times(0.5).sub(all.min).times(1.0 / step)
+        keys.push((spread(mid.x.to_u64()) | (spread(mid.y.to_u64()) << 1) | (spread(mid.z.to_u64()) << 2), i.to_u32()))
+    }
+    keys.sort()
+    for (_, i) in keys {
+        let at = i.to_u64()
+        out.place[at] = out.order.len().to_u32()
+        out.order.push(i)
+        if w.objects[at].model.is_empty() || find(models, w.objects[at].model).is_none() { out.spot[at] = out.cubes.len().to_u32(); out.cubes.push(i) }
+    }
+    for i in 0..n { if out.spot[i] == NONE { out.models.push(i) } }
+    let below = n
+    while below > 1 || out.levels.is_empty() {
+        let count = (below + FAN - 1) / FAN
+        let level = out.levels.len()
+        let row: Vec<Aabb> = Vec.with_capacity(count)
+        for i in 0..count { row.push(out.around(level, i, below)) }
+        out.levels.push(move row)
+        below = count
+    }
+    out
+}
+
+/// The box around one group. `below` is how many things the level before has.
+fn Index.around(x: Index, level: u64, i: u64, below: u64) -> Aabb {
+    let out = x.part(level, i * FAN)
+    for k in i * FAN + 1..std.num.min((i + 1) * FAN, below) { out = both(out, x.part(level, k)) }
+    out
+}
+fn Index.part(x: Index, level: u64, k: u64) -> Aabb { if level == 0 { x.boxes[x.order[k].to_u64()] } else { x.levels[level - 1][k] } }
+
+/// Call this after changing one object without adding, removing or giving it another model.
+pub fn Index.touch(mut x: Index, w: World, models: [Loaded], i: u64) {
+    x.boxes[i] = w.objects[i].bounds(shape(models, w.objects[i]))
+    let (k, below) = (x.place[i].to_u64() / FAN, x.order.len())
+    for level in 0..x.levels.len() {
+        let next = x.around(level, k, below)
+        x.levels[level][k] = next
+        below = x.levels[level].len()
+        k = k / FAN
+    }
+    if x.spot[i] != NONE && !x.is_new && !x.moved.contains(i) { x.moved.push(i) }
+}
+
+/// Every object whose box touches this one.
+pub fn Index.near(x: Index, b: Aabb) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if x.boxes.is_empty() { return out }
+    let left: Vec<(u64, u64)> = [(x.levels.len(), 0)]
+    while !left.is_empty() {
+        let (level, i) = left.pop() ?? break
+        if !touches(x.part(level, i), b) { continue }
+        if level == 0 { out.push(x.order[i].to_u64()); continue }
+        let below = if level == 1 { x.order.len() } else { x.levels[level - 2].len() }
+        for k in i * FAN..std.num.min((i + 1) * FAN, below) { left.push((level - 1, k)) }
+    }
+    out
+}
+
+/// The closest object the ray enters.
+pub fn Index.pick(x: Index, r: Ray) -> Option<u64> {
+    let best: Option<(u64, f32)> = .None
+    if x.boxes.is_empty() { return .None }
+    let left: Vec<(u64, u64)> = [(x.levels.len(), 0)]
+    while !left.is_empty() {
+        let (level, i) = left.pop() ?? break
+        let .Some(far) = x.part(level, i).reach(r) else { continue }
+        if best is .Some(b) && b.1 <= far { continue }
+        // A ray that starts inside an object doesn't hit it.
+        if level == 0 { if far > 0.0 { best = .Some((x.order[i].to_u64(), far)) }; continue }
+        let below = if level == 1 { x.order.len() } else { x.levels[level - 2].len() }
+        for k in i * FAN..std.num.min((i + 1) * FAN, below) { left.push((level - 1, k)) }
+    }
+    best.map { move b => b.0 }
+}
+
+priv fn spot(o: Object) -> gfx.Spot {
+    let color = 0xff00_0000 | (o.color >> 16 & 255) | (o.color & 0xff00) | ((o.color & 255) << 16)
+    gfx.Spot { at: [o.at.x, o.at.y, o.at.z], color, shade: color, turn: if o.model.is_empty() { NO_TURN } else { turn_y(o.turn) }, size: [o.size.x, o.size.y, o.size.z] }
+}
+/// What changed since the last call.
+pub fn Index.changes(mut x: Index, w: World) -> Vec<Change> {
+    if x.is_new {
+        x.is_new = false
+        x.moved.clear()
+        return [Change.All([spot(w.objects[i.to_u64()]) for i in x.cubes])]
+    }
+    let out = [Change.One { slot: x.spot[i].to_u64(), spot: spot(w.objects[i]) } for i in x.moved]
+    x.moved.clear()
+    out
+}

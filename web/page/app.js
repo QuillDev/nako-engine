@@ -1,6 +1,7 @@
 // Starts the editor, loads its models, and adds held keys, other mouse buttons and touch.
-const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105 }
+const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105, city: 106 }
 const MODELS = ['nako']
+const city = Number(new URLSearchParams(location.search).get('city')) || 0
 const encoder = new TextEncoder()
 let tell = () => 0, plays = () => false
 const wake = () => dispatchEvent(new Event('nako-wake'))
@@ -13,7 +14,8 @@ async function load(url) {
 
 export const app = {
   wasm: load('./app.wasm'),
-  keep: 'nako-engine',
+  // A city opened with ?city=100000 is never kept over the saved scene.
+  keep: city ? 'nako-engine-city' : 'nako-engine',
   start(e, handle, put) {
     tell = (kind, a = 0, b = 0, c = 0, d = 0, text = '') => {
       const bytes = encoder.encode(text)
@@ -21,6 +23,7 @@ export const app = {
     }
     const say = text => { tell(KIND.status, 0, 0, 0, 0, text); wake() }
     plays = (x, y) => e.nako_plays_at(handle, x, y) > 0
+    if (city) tell(KIND.city, Math.min(city, 2_500_000))
     void (async () => {
       for (const name of MODELS) {
         const file = await load(`./${name}.vrm`)

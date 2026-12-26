@@ -4,8 +4,8 @@ namespace editor
 @derive(Copy)
 enum Drag { None, Orbit, Pan, Axis { axis: u64, x: f32, y: f32, from: engine.V3 }, Ground { grab: engine.V3, from: engine.V3 } }
 
-/// `start` is the scene to go back to. `held` is forward, back, left and right.
-struct Play { start: engine.World, view: engine.Camera, who: u64, body: engine.Body, actor: engine.Actor, held: [bool; 4] = [false; 4], jumps: bool = false, right: f32 = 0.0, ahead: f32 = 0.0 }
+/// `at` and `turn` are where the walker goes back to. `held` is forward, back, left and right.
+struct Play { at: engine.V3, turn: f32, view: engine.Camera, who: u64, body: engine.Body, actor: engine.Actor, held: [bool; 4] = [false; 4], jumps: bool = false, right: f32 = 0.0, ahead: f32 = 0.0 }
 
 const AXES: [u32; 3] = [0xef4444, 0x22c55e, 0x3b82f6]
 const GRAB: f32 = 9.0
@@ -13,21 +13,22 @@ const BACKGROUND: u32 = 0x18181b
 
 /// The first model walks when the scene plays.
 fn Editor.player(e: Editor) -> Option<u64> {
-    for i in 0..e.world.objects.len() { if engine.find(e.models, e.world.objects[i].model).is_some() { return .Some(i) } }
-    .None
+    if e.index.models.is_empty() { .None } else { .Some(e.index.models[0]) }
 }
 
 fn Editor.toggle_play(mut e: Editor) {
     e.drag = .None
     e.typed = .None
     if e.play.take() is .Some(p) {
-        e.world = p.start.clone()
+        e.world.objects[p.who].at = p.at
+        e.world.objects[p.who].turn = p.turn
+        e.touch(p.who)
         e.camera = p.view
         return
     }
     let .Some(who) = e.player() else { return }
     let body = engine.Body { at: e.world.objects[who].at, turn: engine.radians(e.world.objects[who].turn), is_grounded: true }
-    e.play = .Some(Play { start: e.world.clone(), view: e.camera, who, body, actor: engine.Actor.new(body) })
+    e.play = .Some(Play { at: e.world.objects[who].at, turn: e.world.objects[who].turn, view: e.camera, who, body, actor: engine.Actor.new(body) })
     e.camera.distance = 4.5
     e.camera.pitch = 0.25
     e.follow()
@@ -42,18 +43,22 @@ fn push(yes: bool, no: bool) -> f32 { (if yes { 1.0 } else { 0.0 }) - (if no { 1
 
 fn Editor.tick(mut e: Editor, dt: f32) {
     if dt <= 0.0 { return }
-    let boxes = e.boxes()
     let camera = e.camera
     let .Some(p) = e.play else { return }
     let next = p.clone()
-    let solids = [boxes[i] for i in 0..boxes.len() if i != p.who && e.world.objects[i].is_solid]
+    let own = e.index.boxes[p.who]
+    // Farther than it can get in one step.
+    let reach = 1.0 + std.f32.abs(p.body.fall) * dt
+    let room = engine.Aabb { min: own.min.sub(engine.v3(reach, reach, reach)), max: own.max.add(engine.v3(reach, reach, reach)) }
+    let solids = [e.index.boxes[i] for i in e.index.near(room) if i != p.who && e.world.objects[i].is_solid]
     let way = camera.ahead().times(push(p.held[0], p.held[1]) + p.ahead).add(camera.right().times(push(p.held[3], p.held[2]) + p.right))
-    next.body.step(boxes[p.who], way, p.jumps, dt, solids)
+    next.body.step(own, way, p.jumps, dt, solids)
     next.jumps = false
-    if next.body.at.y < -20.0 { next.body = engine.Body { at: p.start.objects[p.who].at, turn: next.body.turn, is_grounded: true }; next.actor = engine.Actor.new(next.body) }
+    if next.body.at.y < -20.0 { next.body = engine.Body { at: p.at, turn: next.body.turn, is_grounded: true }; next.actor = engine.Actor.new(next.body) }
     let who = p.who
     e.world.objects[who].at = next.body.at
     e.world.objects[who].turn = next.body.turn * 57.29578
+    e.touch(who)
     if engine.find(e.models, e.world.objects[who].model) is .Some(i) && e.models[i].rig is .Some(r) { next.actor.tick(r, next.body, dt) }
     e.play = .Some(move next)
     e.follow()
@@ -89,7 +94,7 @@ fn Editor.let_go(mut e: Editor) {
     if e.play is .Some(p) { let next = p.clone(); next.held = [false; 4]; next.right = 0.0; next.ahead = 0.0; e.play = .Some(move next) }
 }
 
-fn Editor.middle(e: Editor, i: u64) -> engine.V3 { let b = e.boxes()[i]; b.min.add(b.max).times(0.5) }
+fn Editor.middle(e: Editor, i: u64) -> engine.V3 { let b = e.index.boxes[i]; b.min.add(b.max).times(0.5) }
 /// Where a handle ends. It stays the same length on screen.
 fn Editor.tip(e: Editor, from: engine.V3, axis: u64) -> engine.V3 {
     let to = from
@@ -136,13 +141,12 @@ fn Editor.press(mut e: Editor, x: f32, y: f32, is_left: bool, pans: bool) {
         return
     }
     let ray = e.ray(x, y)
-    let boxes = e.boxes()
-    let hit = engine.pick(boxes, ray)
+    let hit = e.index.pick(ray)
     let was = e.picked
     e.pick(hit)
     e.drag = .Orbit
     if hit is .Some(i) && hit == was {
-        let far = boxes[i].hit(ray) ?? 0.0
+        let far = e.index.boxes[i].hit(ray) ?? 0.0
         e.drag = .Ground { grab: ray.from.add(ray.dir.times(far)), from: e.world.objects[i].at }
     }
 }
@@ -167,11 +171,13 @@ fn Editor.drag_to(mut e: Editor, x: f32, y: f32, was: (f32, f32)) {
             let to = from
             to.set_axis(axis, from.axis(axis) + ((x - x0) * ux + (y - y0) * uy) / long)
             e.world.objects[i].at = to
+            e.touch(i)
         }
         .Ground { grab, from } => {
             let .Some(i) = e.picked else { return }
             let .Some(now) = on_level(e.ray(x, y), grab.y) else { return }
             e.world.objects[i].at = from.add(now.sub(grab))
+            e.touch(i)
         }
     }
 }
@@ -187,7 +193,7 @@ fn Editor.line(mut e: Editor, a: engine.V3, b: engine.V3, wide: f32, rgb: u32) {
 /// The picked object's box and its three handles.
 fn Editor.draw_picked(mut e: Editor) {
     let .Some(i) = e.picked else { return }
-    let b = e.boxes()[i]
+    let b = e.index.boxes[i]
     e.paper.open(e.view())
     for axis in 0..3u64 { for corner in 0..4u64 {
         let from = b.min
@@ -208,7 +214,7 @@ fn Editor.frame(e: Editor, scale: f32) -> gfx.Frame {
     let v = e.view()
     let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) && !p.actor.pose.joints.is_empty() { .Some((p.who, p.actor.pose.clone())) } else { .None }
     let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
-    if w > 0 && h > 0 && f.scene(e.world.scene(e.models, e.camera, w, h, BACKGROUND, acting)) {
+    if w > 0 && h > 0 && f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting)) {
         let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([v.x, v.y, v.w, v.h]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})
     }
     f
