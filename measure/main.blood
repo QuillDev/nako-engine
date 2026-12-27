@@ -18,6 +18,9 @@ struct Job {
     city: u64 = 0
     world: engine.World = engine.World {}
     models: Vec<Piece> = []
+    /// What the player does. With any steps it plays the scene and films it, and `frames` and the camera above don't count.
+    steps: Vec<Step> = []
+    fps: u32 = 60
 }
 @derive(std.Json)
 struct Part { name: str, ms: f32 }
@@ -33,6 +36,10 @@ struct Result {
     frame_ms: Vec<f32> = []
     gpu_ms: Vec<f32> = []
     parts: Vec<Part> = []
+    /// Where she was at the end of each step: x, y, z and the way she faced in degrees.
+    ends: Vec<Vec<f32>> = []
+    /// Steps with a place to go that ran out of time first.
+    missed: Vec<u64> = []
 }
 
 /// Frames that warm the card up and aren't counted.
@@ -125,11 +132,11 @@ fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver } {
 }
 
 /// A scene that can't be drawn still writes a result, which says why.
-fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, gfx.Driver } {
+fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, gfx.Driver } {
     let (.Some(from), .Some(to)) = (std.sys.Env.arg(0), std.sys.Env.arg(1)) else { std.sys.Stdio.eprintln("measure INPUT OUTPUT"); return 2 }
     let all = std.sys.Fs.read(from) ?? { std.sys.Stdio.eprintln("$from can't be opened"); return 1 }
     let r = Result {}
-    let png = draw(all, mut r)
+    let png = if is_film(all) { film(all, "$to.mp4", mut r) } else { draw(all, mut r) }
     if (try std.sys.Fs.write(to, join(std.json.encode(r), png))).is_err() { std.sys.Stdio.eprintln("$to can't be written"); return 1 }
     0
 }
