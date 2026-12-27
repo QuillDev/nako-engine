@@ -53,3 +53,11 @@ test "a saved scene loads the same" {
     assert back.objects.len() == 2 && back.objects[0].at == w.objects[0].at && back.objects[0].color == 0x336699
     assert !back.objects[0].is_solid && back.objects[1].model == "nako" && back.objects[1].turn == 45.0
 }
+
+test "a place that starts at its corner is boxed where it lies, also when it is turned" {
+    let own = Aabb { min: v3(0.0, 0.0, 0.0), max: v3(80.0, 3.0, 44.0) }
+    let a = Object { name: "", model: "place", at: v3(1.0, 0.0, 0.0) }.around(own)
+    assert near(a.min.x, 1.0) && near(a.max.x, 81.0) && near(a.min.z, 0.0) && near(a.max.z, 44.0)
+    let b = Object { name: "", model: "place", turn: 90.0 }.around(own)
+    assert near(b.max.x - b.min.x, 44.0) && near(b.max.z - b.min.z, 80.0)
+}

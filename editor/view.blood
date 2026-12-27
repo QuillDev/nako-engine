@@ -16,6 +16,7 @@ fn Editor.toggle_play(mut e: Editor) {
     if e.play.take() is .Some(p) {
         p.leave(mut e.world, mut e.index, e.models, mut e.camera)
         e.orders.push(.Stop)
+        if e.has_sound { e.noises.push(.Around { heard: [] }) }
         return
     }
     let .Some(who) = e.player() else { return }
@@ -51,6 +52,11 @@ fn Editor.tick(mut e: Editor, dt: f32, now: u64) needs { gfx.Trace } {
         gfx.Trace.start("Camera")
         p.follow(mut e.camera, e.world, e.index, e.models, dt)
         gfx.Trace.stop()
+        if e.has_sound {
+            gfx.Trace.start("Listen")
+            e.noises.append_move(p.listen(e.camera, e.world, e.index, e.models))
+            gfx.Trace.stop()
+        }
         e.play = .Some(move p)
     }
 }

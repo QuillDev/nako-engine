@@ -25,10 +25,14 @@ pub fn Editor.errand(mut e: Editor) -> Errand {
         if !registry.is_id(e.world.objects[i].model) && e.library.registry.of_file(e.world.objects[i].model) is .Some(id) { e.world.objects[i].model = id }
         if !ids.contains(e.world.objects[i].model) { ids.push(e.world.objects[i].model.clone()) }
     }
+    if e.has_sound {
+        for s in e.world.sounds { ids.push(s.sound.clone()) }
+        for s in e.world.steps { ids.append_cloned(s.sounds) }
+    }
     let plan = e.library.want(ids)
     let out = Errand { load: plan.load.clone() }
     for id in plan.drop {
-        let .Some(i) = engine.find(e.models, id) else { continue }
+        let .Some(i) = engine.find(e.models, id) else { e.noises.push(.Forget { id: id.clone() }); continue }
         out.free.push(e.models[i].slots())
         let _ = try e.models.remove(i)
     }
@@ -56,6 +60,15 @@ pub fn Editor.arrive(mut e: Editor, id: str, file: [u8]) -> Option<Arrived> {
     e.is_checked = was
     e.stop_waiting()
     .Some(Arrived { at, meshes: move meshes, pictures: move pictures, fine })
+}
+/// The same for a sound. False when it can't be used.
+pub fn Editor.hear(mut e: Editor, id: str, file: [u8]) -> bool {
+    if e.library.state(id) != .Some(.Loading) { return false }
+    let .Some(clip) = engine.Clip.read(id, file) else { e.lose(id, "A sound can't be read. Use 16-bit WAV at 48 kHz"); return false }
+    let _ = e.library.settle(id, true)
+    e.noises.push(.Clip { clip: move clip })
+    e.stop_waiting()
+    true
 }
 /// Call this when a file can't be read.
 pub fn Editor.lose(mut e: Editor, id: str, why: str) {

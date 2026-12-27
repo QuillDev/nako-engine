@@ -24,8 +24,8 @@ fn Ticks.at(t: Ticks, left: u64) -> u64 { t.next - (left + 1) * t.step }
 /// How long until the next step.
 pub fn Ticks.wait(t: Ticks, now: u64) -> u64 { if t.next > now { t.next - now } else { 0 } }
 
-/// Someone as a step left them, when that step was due and how long it took. `run` is which play it belongs to.
-pub struct Moment { pub run: u64 = 0, pub at: u64 = 0, pub ms: f32 = 0.0, pub body: Body, pub pose: gfx.Pose = gfx.Pose {} }
+/// Someone as a step left them, when that step was due and how long it took. `run` is which play it belongs to, and `steps` how often a foot came down.
+pub struct Moment { pub run: u64 = 0, pub at: u64 = 0, pub ms: f32 = 0.0, pub steps: u64 = 0, pub body: Body, pub pose: gfx.Pose = gfx.Pose {} }
 
 /// Between two steps, from 0 to 1. A jump to another place, such as going back to the start, isn't smoothed.
 pub fn Moment.towards(a: Moment, b: Moment, share: f32) -> Moment {

@@ -25,7 +25,7 @@ pub fn Game.advance(mut g: Game, now: u64) -> Vec<Moment> needs { gfx.Trace, gfx
     for i in 0..n {
         let began = gfx.Clock.now()
         g.step(g.ticks.seconds())
-        out.push(Moment { run: g.run, at: g.ticks.at(n - 1 - i), ms: (gfx.Clock.now() - began).to_f32(), body: g.body, pose: g.actor.pose.clone() })
+        out.push(Moment { run: g.run, at: g.ticks.at(n - 1 - i), ms: (gfx.Clock.now() - began).to_f32(), steps: g.actor.steps, body: g.body, pose: g.actor.pose.clone() })
     }
     out
 }

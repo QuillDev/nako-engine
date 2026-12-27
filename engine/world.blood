@@ -32,6 +32,8 @@ pub struct World {
     pub lamps: Vec<Lamp> = []
     /// Whether things that bring no light of their own cast shadows from the sun.
     pub shadows: bool = false
+    pub sounds: Vec<Sound> = []
+    pub steps: Vec<Steps> = []
     /// How many steps the game takes a second.
     pub ticks: u32 = TICKS
     pub sun: V3 = V3 { x: 0.41, y: 0.73, z: 0.547 }
@@ -47,6 +49,18 @@ pub fn Object.bounds(o: Object, shape: Option<Aabb>) -> Aabb {
         (r, r, s.min.y * o.size.y, s.max.y * o.size.y)
     } else { (o.size.x * 0.5, o.size.z * 0.5, 0.0f32, o.size.y) }
     Aabb { min: v3(o.at.x - half_x, o.at.y + low, o.at.z - half_z), max: v3(o.at.x + half_x, o.at.y + high, o.at.z + half_z) }
+}
+
+/// The box around a model's own box where the object stands and as it is turned.
+pub fn Object.around(o: Object, own: Aabb) -> Aabb {
+    let place = transform(o.at, turn_y(o.turn), o.size)
+    let first = apply(place, own.min)
+    let out = Aabb { min: first, max: first }
+    for k in 1..8u64 {
+        let p = apply(place, v3(if k & 1 == 0 { own.min.x } else { own.max.x }, if k & 2 == 0 { own.min.y } else { own.max.y }, if k & 4 == 0 { own.min.z } else { own.max.z }))
+        out = both(out, Aabb { min: p, max: p })
+    }
+    out
 }
 
 /// The closest box the ray enters.

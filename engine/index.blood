@@ -42,14 +42,16 @@ priv fn spread(v: u64) -> u64 {
 }
 /// Where a point from 0 to 65535 each way comes in an order that keeps neighbours together.
 fn place_key(p: V3) -> u64 { spread(p.x.to_u64()) | (spread(p.y.to_u64()) << 1) | (spread(p.z.to_u64()) << 2) }
-priv fn shape(models: [Loaded], o: Object) -> Option<Aabb> {
-    if o.model.is_empty() { return .None }
-    if find(models, o.model) is .Some(i) { .Some(models[i].bounds) } else { .None }
+/// A person keeps a square base. A place lies where its own corners are, wherever its middle is.
+priv fn box_of(models: [Loaded], o: Object) -> Aabb {
+    if o.model.is_empty() { return o.bounds(.None) }
+    let .Some(i) = find(models, o.model) else { return o.bounds(.None) }
+    if models[i].rig.is_some() { o.bounds(.Some(models[i].bounds)) } else { o.around(models[i].bounds) }
 }
 
 pub fn Index.new(w: World, models: [Loaded]) -> Index {
     let n = w.objects.len()
-    let out = Index { boxes: [o.bounds(shape(models, o)) for o in w.objects], spot: Vec.filled(n, NONE), place: Vec.filled(n, 0) }
+    let out = Index { boxes: [box_of(models, o) for o in w.objects], spot: Vec.filled(n, NONE), place: Vec.filled(n, 0) }
     if n == 0 { return out }
     let all = out.boxes[0]
     for b in out.boxes { all = both(all, b) }
@@ -90,7 +92,7 @@ fn Index.part(x: Index, level: u64, k: u64) -> Aabb { if level == 0 { x.boxes[x.
 
 /// Call this after changing one object without adding, removing or giving it another model.
 pub fn Index.touch(mut x: Index, w: World, models: [Loaded], i: u64) {
-    x.boxes[i] = w.objects[i].bounds(shape(models, w.objects[i]))
+    x.boxes[i] = box_of(models, w.objects[i])
     let (k, below) = (x.place[i].to_u64() / FAN, x.order.len())
     for level in 0..x.levels.len() {
         let next = x.around(level, k, below)

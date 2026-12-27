@@ -1,0 +1,160 @@
+/// What someone in the scene hears, and how that is mixed. It opens no speakers: a host plays what `Mixer.mix` gives it.
+namespace engine
+
+/// A sound that goes on and on at a place. `reach` is how many metres away it can no longer be heard, and 0 is for one heard everywhere.
+@derive(std.Json)
+pub struct Sound { pub sound: str, pub at: V3 = V3 {}, pub reach: f32 = 8.0, pub loud: f32 = 1.0 }
+/// How feet sound on the ground between two corners. The first that holds them counts.
+@derive(std.Json)
+pub struct Steps { pub sounds: Vec<str> = [], pub from: V3 = V3 {}, pub to: V3 = V3 {}, pub loud: f32 = 1.0 }
+
+/// Samples a second.
+pub const RATE: u64 = 48000
+/// How much of a sound gets through a wall, and how much of the voice is left when it is wholly muffled.
+const THROUGH: f32 = 0.4
+/// How long a change of level takes, in samples.
+const FADE: f32 = 2400.0
+
+pub struct Clip { pub id: str, pcm: Vec<i16> }
+/// `key` tells sounds of the same clip apart. `dull` goes from 0 to 1 behind walls.
+@derive(Copy)
+struct Level { left: f32 = 0.0, right: f32 = 0.0, dull: f32 = 0.0 }
+pub struct Heard { key: u64, clip: str, level: Level }
+/// What the thread that draws tells the one that mixes.
+pub enum Noise { Clip { clip: Clip }, Forget { id: str }, Around { heard: Vec<Heard> }, Once { heard: Heard } }
+
+/// Reads a WAV file of 16-bit samples at `RATE`. More channels become one.
+pub fn Clip.read(id: str, file: [u8]) -> Option<Clip> {
+    if file.len() < 12 || std.bytes.load_u32_le(file, 0) != 0x46464952 || std.bytes.load_u32_le(file, 8) != 0x45564157 { return .None }
+    let (at, channels): (u64, u64) = (12, 0)
+    while at + 8 <= file.len() {
+        let n = std.bytes.load_u32_le(file, at + 4).to_u64()
+        let from = at + 8
+        if n > file.len() - from { return .None }
+        if std.bytes.load_u32_le(file, at) == 0x20746d66 {
+            if n < 16 || std.bytes.load_u32_le(file, from) & 0xffff != 1 || std.bytes.load_u32_le(file, from + 4).to_u64() != RATE || std.bytes.load_u32_le(file, from + 12) >> 16 != 16 { return .None }
+            channels = (std.bytes.load_u32_le(file, from) >> 16).to_u64()
+        }
+        if std.bytes.load_u32_le(file, at) == 0x61746164 {
+            if channels == 0 || n / 2 < channels { return .None }
+            let pcm: Vec<i16> = Vec.with_capacity(n / 2 / channels)
+            for i in 0..n / 2 / channels {
+                let sum: i32 = 0
+                for c in 0..channels { sum += std.bytes.load_i16_le(file, from + (i * channels + c) * 2).to_i32() }
+                pcm.push((sum / channels.to_i32()).to_i16())
+            }
+            return .Some(Clip { id: id.clone(), pcm: move pcm })
+        }
+        at = from + n + n % 2
+    }
+    .None
+}
+
+/// How loud something at a place is in each ear. `right` is where the right ear points.
+fn loudness(ear: V3, right: V3, at: V3, reach: f32, loud: f32) -> Level {
+    if reach <= 0.0 { return Level { left: loud * 0.7071, right: loud * 0.7071 } }
+    let way = at.sub(ear)
+    let far = way.length()
+    if far >= reach { return Level {} }
+    // Twice as far is half as loud, and it is gone at the end of its reach.
+    let left = 1.0 - far / reach
+    let power = loud * left * left / std.f32.max(far * 0.5, 1.0)
+    // Close by it is in both ears.
+    let side = way.dot(right) / std.f32.max(far, 1.0) * 0.8
+    let (s, c) = std.f32.sin_cos((side + 1.0) * std.f32.PI * 0.25)
+    Level { left: power * c, right: power * s }
+}
+
+/// Every sound of the scene that reaches an ear.
+pub fn World.heard(w: World, index: Index, models: [Loaded], ear: V3, right: V3) -> Vec<Heard> {
+    let out: Vec<Heard> = []
+    for i in 0..w.sounds.len() {
+        let one = w.sounds[i]
+        let l = loudness(ear, right, one.at, one.reach, one.loud)
+        if l.left + l.right <= 0.0 { continue }
+        if one.reach > 0.0 && index.open(w, models, ear, one.at, 0.0) < one.at.sub(ear).length() - 0.1 {
+            l = Level { left: l.left * THROUGH, right: l.right * THROUGH, dull: 1.0 }
+        }
+        out.push(Heard { key: i, clip: one.sound.clone(), level: l })
+    }
+    out
+}
+/// The sound of the foot that lands as number `count`.
+pub fn World.footfall(w: World, at: V3, speed: f32, count: u64) -> Option<Heard> {
+    for s in w.steps {
+        if s.sounds.is_empty() || at.x < s.from.x || at.x > s.to.x || at.y < s.from.y || at.y > s.to.y || at.z < s.from.z || at.z > s.to.z { continue }
+        // Never the same one twice in a row, and each foot a little to its side.
+        let which = (count + count / s.sounds.len()) % s.sounds.len()
+        let loud = s.loud * (0.45 + 0.55 * std.f32.clamp(speed / RUN, 0.0, 1.2))
+        let side = if count % 2 == 0 { 0.92f32 } else { 1.08 }
+        return .Some(Heard { key: 0, clip: s.sounds[which].clone(), level: Level { left: loud * 0.7 * side, right: loud * 0.7 * (2.0 - side) } })
+    }
+    .None
+}
+
+struct Voice { key: u64, clip: str, at: u64 = 0, now: Level = Level {}, want: Level, once: bool, held: f32 = 0.0 }
+pub struct Mixer { clips: Vec<Clip> = [], voices: Vec<Voice> = [] }
+pub fn Mixer.new() -> Mixer { Mixer {} }
+
+pub fn Mixer.obey(mut m: Mixer, move n: Noise) {
+    match move n {
+        .Clip { clip } => { m.clips = [c.clone() for c in m.clips if c.id != clip.id]; m.clips.push(move clip) }
+        .Forget { id } => { m.clips = [c.clone() for c in m.clips if c.id != id] }
+        .Around { heard } => {
+            for i in 0..m.voices.len() { if !m.voices[i].once { m.voices[i].want = Level { dull: m.voices[i].want.dull } } }
+            for h in heard {
+                let found = false
+                for i in 0..m.voices.len() {
+                    if m.voices[i].once || m.voices[i].key != h.key || m.voices[i].clip != h.clip { continue }
+                    m.voices[i].want = h.level
+                    found = true
+                }
+                // Two of one kind side by side shouldn't sound as one.
+                if !found { m.voices.push(Voice { key: h.key, clip: h.clip.clone(), at: h.key * 7919 * 11, want: h.level, now: Level { dull: h.level.dull }, once: false }) }
+            }
+        }
+        .Once { heard } => { m.voices.push(Voice { key: heard.key, clip: heard.clip.clone(), want: heard.level, now: heard.level, once: true }) }
+    }
+}
+/// Whether nothing can be heard until the next order.
+pub fn Mixer.is_silent(m: Mixer) -> bool { m.voices.is_empty() }
+
+/// The next `n` samples for both ears, left first.
+pub fn Mixer.mix(mut m: Mixer, n: u64) -> Vec<u8> {
+    let sum: Vec<f32> = Vec.filled(n * 2, 0.0)
+    let left: Vec<Voice> = []
+    for own in std.mem.take(mut m.voices) {
+        let v = own.clone()
+        let k = 0u64
+        while k < m.clips.len() && m.clips[k].id != v.clip { k += 1 }
+        // One whose file isn't here yet waits, and a footstep that is too early is dropped.
+        if k == m.clips.len() { if !v.once { left.push(move v) }; continue }
+        let clip = m.clips[k].pcm.view_of()
+        let step = 1.0 / FADE
+        let is_over = false
+        for i in 0..n {
+            if v.once && v.at >= clip.len() { is_over = true; break }
+            v.now.left += std.f32.clamp(v.want.left - v.now.left, 0.0 - step, step)
+            v.now.right += std.f32.clamp(v.want.right - v.now.right, 0.0 - step, step)
+            v.now.dull += std.f32.clamp(v.want.dull - v.now.dull, 0.0 - step, step)
+            let raw = clip[v.at % clip.len()].to_f32() / 32768.0
+            v.at += 1
+            // Walls keep the high notes.
+            v.held += (raw - v.held) * (1.0 - 0.94 * v.now.dull)
+            sum[i * 2] = sum[i * 2] + v.held * v.now.left
+            sum[i * 2 + 1] = sum[i * 2 + 1] + v.held * v.now.right
+        }
+        if !v.once { v.at = v.at % clip.len() }
+        let is_gone = !v.once && v.now.left + v.now.right + v.want.left + v.want.right <= 0.0
+        if !is_over && !is_gone { left.push(move v) }
+    }
+    m.voices = move left
+    let out = std.bytes.Bytes.with_capacity(n * 4)
+    for v in sum {
+        // Loud peaks bend instead of breaking.
+        let a = std.f32.abs(v)
+        let soft = if a < 0.7 { v } else { (if v < 0.0 { -1.0 } else { 1.0 }) * (0.7 + 0.3 * (1.0 - std.f32.exp((0.7 - a) / 0.3))) }
+        out.push_u16_le(((soft * 32767.0).to_i32() & 0xffff).to_u16())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
