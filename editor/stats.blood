@@ -55,7 +55,7 @@ fn Editor.stats_rows(e: Editor) -> Vec<(str, str)> {
     if !e.stats.is_ready { return [("FPS", "Measuring")] }
     let r = e.stats.report.clone()
     let v = e.view()
-    [
+    let rows = [
         ("FPS", nako.ui.digits(1000.0 / e.stats.frame_ms, 0, false))
         ("Slowest frame", ms(e.stats.slowest))
         ("CPU", ms(e.stats.cpu_ms))
@@ -63,7 +63,9 @@ fn Editor.stats_rows(e: Editor) -> Vec<(str, str)> {
         ("Triangles", count(r.triangles))
         ("Cubes drawn", "${count(r.spots)} of ${count(.Some(e.world.objects.len() - e.index.models.len()))}")
         ("Size", "${(v.w * e.scale).to_u64()} × ${(v.h * e.scale).to_u64()}"),
-    ]
+    ].to_vec()
+    if r.is_slowed { rows.push(("Timing parts", "Slows the frame")) }
+    rows
 }
 /// What is known about the part the pie shows.
 fn Editor.part_facts(e: Editor) -> Vec<(str, str)> {

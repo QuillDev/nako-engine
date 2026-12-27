@@ -97,7 +97,7 @@ fn App.draw(mut s: App, scale: f32, now: f64) -> bool needs { gfx.Driver, gfx.Tr
         let parts = gfx.Log.take(s.log)
         // This goes with the next frame.
         gfx.Trace.start("Profiler")
-        s.e.measure(now, parts, r.report(true))
+        s.e.measure(now, parts, r.report(s.e.wants_parts()))
         gfx.Trace.stop()
     }
     s.e.status != was

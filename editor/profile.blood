@@ -21,6 +21,8 @@ pub struct Recording {
     pub card: str = ""
     /// Whether the graphics card's time is only worked out from when frames came back.
     pub is_rough: bool = false
+    /// Whether timing the parts apart made frames slower. It can change while recording, so this is true if any frame was.
+    pub is_slowed: bool = false
     pub scale: f32 = 1.0
     pub window: Vec<f32> = []
     pub objects: u64 = 0
@@ -123,6 +125,8 @@ fn Profile.slices(p: Profile) -> Vec<Slice> {
 }
 
 pub fn Editor.is_measuring(e: Editor) -> bool { e.stats.is_on }
+/// Whether to time the graphics card's parts apart, which can slow the frame. Only its own pie shows them.
+pub fn Editor.wants_parts(e: Editor) -> bool { e.stats.is_on && e.profile.inside == GPU }
 
 fn Editor.record(mut e: Editor) {
     if e.profile.phase is .Recording { e.profile.phase = .Done; return }
@@ -143,6 +147,7 @@ pub fn Editor.measure(mut e: Editor, now: f64, log: gfx.Log, move report: gfx.Re
     let cpu = e.profile.add(gap, log.spans, log.facts, report)
     if e.profile.phase is .Recording {
         if e.profile.own.columns.is_empty() { e.describe(report) }
+        if report.is_slowed { e.profile.own.is_slowed = true }
         let v = e.view()
         e.profile.own.frames.push([
             (now - e.profile.from).to_f32(), gap, cpu, report.gpu_ms ?? -1.0
