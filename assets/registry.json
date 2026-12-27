@@ -1,5 +1,6 @@
 {
   "assets": [
-    { "id": "character.nako.body", "kind": "Model", "name": "Nako", "file": "nako.vrm" }
+    { "id": "character.nako.body", "kind": "Model", "name": "Nako", "file": "nako.vrm" },
+    { "id": "city.neo-tokyo.whole", "kind": "Model", "name": "Neo Tokyo", "file": "neo-tokyo.glb" }
   ]
 }

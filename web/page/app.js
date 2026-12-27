@@ -1,6 +1,9 @@
 // Starts the editor, loads its models, and adds held keys, other mouse buttons and touch.
-const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105, city: 106, aim: 107, about: 108, assets: 110, lost: 111 }
-const city = Number(new URLSearchParams(location.search).get('city')) || 0
+const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105, city: 106, aim: 107, about: 108, town: 109, assets: 110, lost: 111 }
+// The cities that are models: the asset, where she starts and which way she faces in degrees.
+const TOWNS = { 'neo-tokyo': ['city.neo-tokyo.whole', -7, 0.3, 35, 226] }
+const asked = new URLSearchParams(location.search).get('city'), city = Number(asked) || 0
+const town = Object.hasOwn(TOWNS, asked ?? '') ? asked : null
 const encoder = new TextEncoder()
 let tell = () => 0, plays = () => false
 // A scene that plays steps once a frame by itself. A step for each move of a finger would only draw frames nobody sees.
@@ -14,8 +17,8 @@ async function load(url) {
 
 export const app = {
   wasm: load('./app.wasm'),
-  // A city opened with ?city=100000 is never kept over the saved scene.
-  keep: city ? 'nako-engine-city' : 'nako-engine',
+  // A city opened with ?city=100000 or ?city=neo-tokyo is never kept over the saved scene.
+  keep: town ? `nako-engine-${town}` : city ? 'nako-engine-city' : 'nako-engine',
   start(e, handle, put) {
     tell = (kind, a = 0, b = 0, c = 0, d = 0, text = '') => {
       const bytes = encoder.encode(text)
@@ -23,8 +26,9 @@ export const app = {
     }
     const say = text => { tell(KIND.status, 0, 0, 0, 0, text); wake() }
     plays = (x, y) => e.nako_plays_at(handle, x, y) > 0
-    tell(KIND.about, 0, 0, 0, 0, JSON.stringify({ agent: navigator.userAgent, ratio: devicePixelRatio, screen: [screen.width, screen.height], cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory, webgpu: !!navigator.gpu, city }))
+    tell(KIND.about, 0, 0, 0, 0, JSON.stringify({ agent: navigator.userAgent, ratio: devicePixelRatio, screen: [screen.width, screen.height], cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory, webgpu: !!navigator.gpu, city: town ?? city }))
     if (city) tell(KIND.city, Math.min(city, 2_500_000))
+    if (town) { const [id, ...place] = TOWNS[town]; tell(KIND.town, ...place, id) }
     this.fetch = list => list.forEach(async ({ id, file }) => {
       try {
         const bytes = await load(`./${file}`), name = encoder.encode(id)

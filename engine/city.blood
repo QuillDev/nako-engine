@@ -3,6 +3,11 @@ namespace engine
 
 const PER: u64 = 100
 
+/// A loaded model of a city, with someone standing at `at` in it.
+pub fn town(place: str, model: str, at: V3, turn: f32) -> World {
+    World { objects: [Object { name: "City", model: place.clone() }, Object { name: "nako", model: model.clone(), at, turn }] }
+}
+
 /// The same every time for the same number.
 priv fn noise(n: u64) -> f32 { let h = (n * 2654435761 + 1013904223) % 4294967296; ((h / 65536) ^ (h % 65536)).to_f32() / 65536.0 }
 priv fn grey(v: f32) -> u32 { let c = (v * 255.0).to_u32(); (c << 16) | ((c * 97 / 100) << 8) | (c * 94 / 100) }

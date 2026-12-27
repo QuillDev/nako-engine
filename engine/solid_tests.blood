@@ -1,0 +1,37 @@
+namespace engine
+
+/// A flat piece between four corners.
+priv fn sheet(a: V3, b: V3, c: V3, d: V3) -> [Tri; 2] { [Tri { a, b, c }, Tri { a, b: c, c: d }] }
+priv fn street(kerb: f32) -> Vec<Tri> {
+    let out: Vec<Tri> = []
+    for t in sheet(v3(-9.0, 0.0, -9.0), v3(-9.0, 0.0, 9.0), v3(2.0, 0.0, 9.0), v3(2.0, 0.0, -9.0)) { out.push(t) }
+    for t in sheet(v3(2.0, 0.0, -9.0), v3(2.0, 0.0, 9.0), v3(2.0, kerb, 9.0), v3(2.0, kerb, -9.0)) { out.push(t) }
+    for t in sheet(v3(2.0, kerb, -9.0), v3(2.0, kerb, 9.0), v3(9.0, kerb, 9.0), v3(9.0, kerb, -9.0)) { out.push(t) }
+    out
+}
+/// Runs along X for two seconds.
+priv fn go(tris: [Tri], from: V3, way: V3) -> Body {
+    let b = Body { at: from, turn: std.f32.atan2(way.x, way.z), is_grounded: true }
+    for _ in 0..120 { b.step(Aabb { min: b.at.sub(v3(0.4, 0.0, 0.4)), max: b.at.add(v3(0.4, 1.6, 0.4)) }, way, false, 1.0 / 60.0, [], tris) }
+    b
+}
+
+test "she steps up a kerb, but a wall made of triangles stops her" {
+    let up = go(street(0.2), V3 {}, v3(RUN, 0.0, 0.0))
+    assert up.at.x > 5.0 && std.f32.abs(up.at.y - 0.2) < 0.01 && up.is_grounded
+    let stopped = go(street(3.0), V3 {}, v3(RUN, 0.0, 0.0))
+    assert stopped.at.x < 1.8 && stopped.at.x > 1.6 && std.f32.abs(stopped.at.y) < 0.01
+}
+
+test "she falls onto the ground, and off an edge" {
+    let landed = go(street(0.2), v3(0.0, 1.5, 0.0), V3 {})
+    assert std.f32.abs(landed.at.y) < 0.01 && landed.is_grounded
+    assert go(street(0.2), v3(-7.0, 0.0, 0.0), v3(0.0 - RUN, 0.0, 0.0)).at.y < -1.0
+}
+
+test "triangles are found once each, however many cells they cover" {
+    let tris = street(3.0)
+    let s = Solid.new(tris.clone(), Aabb { min: v3(-9.0, 0.0, -9.0), max: v3(9.0, 3.0, 9.0) })
+    assert s.near(Aabb { min: v3(-9.0, -1.0, -9.0), max: v3(9.0, 4.0, 9.0) }).len() == tris.len()
+    assert s.near(Aabb { min: v3(-8.0, -1.0, -1.0), max: v3(-7.0, 1.0, 1.0) }).len() == 2
+}

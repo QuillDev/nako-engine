@@ -11,10 +11,14 @@ const AXES: [u32; 3] = [0xef4444, 0x22c55e, 0x3b82f6]
 const GRAB: f32 = 9.0
 const BACKGROUND: u32 = 0x18181b
 
-/// The first model walks when the scene plays.
+/// The first person walks when the scene plays, or the first model when there is none.
 fn Editor.player(e: Editor) -> Option<u64> {
+    for i in e.index.models { if engine.find(e.models, e.world.objects[i].model) is .Some(m) && e.models[m].rig.is_some() { return .Some(i) } }
     if e.index.models.is_empty() { .None } else { .Some(e.index.models[0]) }
 }
+
+/// Whether its own triangles stop her, not its box.
+fn Editor.is_shaped(e: Editor, i: u64) -> bool { if engine.find(e.models, e.world.objects[i].model) is .Some(m) { e.models[m].rig.is_none() } else { false } }
 
 fn Editor.toggle_play(mut e: Editor) {
     e.drag = .None
@@ -39,7 +43,7 @@ fn Editor.follow(mut e: Editor, dt: f32) {
     let .Some(p) = e.play else { return }
     let (next, b) = (p.clone(), e.index.boxes[p.who])
     let head = p.body.at.add(engine.v3(0.0, (b.max.y - b.min.y) * 0.82, 0.0))
-    next.camera.tick(mut e.camera, head, e.world, e.index, dt)
+    next.camera.tick(mut e.camera, head, e.world, e.models, e.index, dt)
     e.play = .Some(move next)
 }
 /// The mouse moved this far while the scene plays, in points.
@@ -63,13 +67,15 @@ fn Editor.tick(mut e: Editor, dt: f32) needs { gfx.Trace } {
     // Farther than it can get in one step.
     let reach = 1.0 + std.f32.abs(p.body.fall) * dt
     let room = engine.Aabb { min: own.min.sub(engine.v3(reach, reach, reach)), max: own.max.add(engine.v3(reach, reach, reach)) }
-    let solids = [e.index.boxes[i] for i in e.index.near(room) if i != p.who && e.world.objects[i].is_solid]
+    let solids = [e.index.boxes[i] for i in e.index.near(room) if i != p.who && e.world.objects[i].is_solid && !e.is_shaped(i)]
+    let tris = e.index.tris(e.world, e.models, room)
     let push_by = camera.ahead().times(push(p.held[0], p.held[1]) + p.ahead).add(camera.right().times(push(p.held[3], p.held[2]) + p.right))
     let fast = if p.sprints { engine.SPRINT } else if p.walks { engine.WALK } else { engine.RUN }
     // A diagonal is no faster, and a thumb that leans less goes slower.
     let way = push_by.times(fast / std.f32.max(push_by.length(), 1.0))
     gfx.Trace.fact("Cubes near her", solids.len().to_f32())
-    next.body.step(own, way, p.jumps, dt, solids)
+    gfx.Trace.fact("Triangles near her", tris.len().to_f32())
+    next.body.step(own, way, p.jumps, dt, solids, tris)
     gfx.Trace.stop()
     next.jumps = false
     if next.body.at.y < -20.0 { next.body = engine.Body { at: p.at, turn: next.body.turn, is_grounded: true }; next.actor = engine.Actor.new(next.body) }

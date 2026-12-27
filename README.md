@@ -8,6 +8,7 @@ A small 3D engine and interactive scene editor written in [Blood](https://github
 - **Edit and play in one window.** Orbit, pick, and move objects with handles, then jump straight into third-person play mode to walk, sprint, and jump around your scene.
 - **Built-in frame profiler.** Press `F3` to see live CPU and GPU frame breakdowns, or `F4` to record and inspect timings.
 - **Stress-test ready.** Open a generated 100,000-cube city in the browser build by adding `?city=100000` to the URL.
+- **A city to run around.** Add `?city=neo-tokyo` for a neon city model. Get it from the link under Credits and run `tools/city.py IN.glb assets/neo-tokyo.glb` before building.
 
 ## Assets
 
@@ -29,3 +30,7 @@ For the browser build (requires WebGL 2 and `assets/nako.vrm`):
 ```sh
 ./build-web.sh OUT
 ```
+
+## Credits
+
+The `neo-tokyo` city is made from [CyberCity_2099_V2](https://sketchfab.com/3d-models/cybercity-2099-v2-3b61335c2a004a9ea31c8dab59471222) by [Animateria](https://sketchfab.com/Animateria), under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). `tools/city.py` scales it, cuts it into pieces and darkens it. The model isn't in this repository.

@@ -64,7 +64,7 @@ struct Toon {
 @derive(std.Json)
 struct MaterialExtras { @std.Json(rename: "VRMC_materials_mtoon") toon: Option<Toon> = .None }
 @derive(std.Json)
-struct MaterialEntry { @std.Json(rename: "pbrMetallicRoughness") pbr: Pbr = Pbr {}, extensions: MaterialExtras = MaterialExtras {} }
+struct MaterialEntry { @std.Json(rename: "emissiveFactor") glow: Vec<f32> = [], @std.Json(rename: "emissiveTexture") glow_picture: Option<TextureRef> = .None, @std.Json(rename: "pbrMetallicRoughness") pbr: Pbr = Pbr {}, extensions: MaterialExtras = MaterialExtras {} }
 @derive(std.Json)
 struct Bone { node: u64 = 0 }
 @derive(std.Json)
@@ -314,7 +314,12 @@ priv fn read_material(g: Gltf, index: Option<u64>) -> Material {
     let color = color_of(one.pbr.color, [1.0; 4])
     let picture = picture_of(g, one.pbr.picture)
     let plain = Material { color, shade: [color[0] * 0.6, color[1] * 0.6, color[2] * 0.6, 1.0], picture, shade_picture: picture }
-    let .Some(t) = one.extensions.toon else { return plain }
+    let .Some(t) = one.extensions.toon else {
+        let glow = color_of(one.glow, [0.0; 4])
+        if glow[0] + glow[1] + glow[2] == 0.0 { return plain }
+        // What glows looks the same in the dark. A picture of what glows is taken to be the one it already has.
+        return if one.glow_picture.is_some() { Material { shade: color, ..plain } } else { Material { color: glow, shade: glow } }
+    }
     Material {
         shade: color_of(t.shade, [0.0, 0.0, 0.0, 1.0]), shade_picture: picture_of(g, t.shade_picture), edge: color_of(t.edge, [0.0, 0.0, 0.0, 1.0])
         shift: t.shift, sharpness: t.sharpness, outline: if t.outline_mode == "worldCoordinates" { t.outline } else { 0.0 }, ..plain

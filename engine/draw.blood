@@ -2,7 +2,7 @@
 namespace engine
 
 /// A model whose meshes and pictures are with the renderer, starting at these slots.
-pub struct Loaded { pub name: str, pub mesh: u64, pub picture: u64, pub pictures: u64, pub materials: Vec<Material>, pub bounds: Aabb, pub rig: Option<Rig> = .None, pub still: gfx.Pose = gfx.Pose {} }
+pub struct Loaded { pub name: str, pub mesh: u64, pub picture: u64, pub pictures: u64, pub materials: Vec<Material>, pub bounds: Aabb, pub balls: Vec<gfx.Ball> = [], pub solid: Solid = Solid {}, pub rig: Option<Rig> = .None, pub still: gfx.Pose = gfx.Pose {} }
 
 /// The mesh slot of the cube. Models go after it.
 pub const CUBE: u64 = 0
@@ -25,17 +25,25 @@ pub fn cube() -> gfx.Mesh {
     m
 }
 
+priv fn corner(m: gfx.Mesh, i: u64) -> V3 { let p = m.points[m.indices[i].to_u64()].pos; v3(p[0], p[1], p[2]) }
+
 /// Splits a model into what the editor keeps and what goes to the renderer, or nothing when the slots run out.
 pub fn Model.place(move m: Model, name: str, mesh: u64, picture: u64) -> Option<(Loaded, Vec<gfx.Mesh>, Vec<paint.Bitmap>)> {
     let Model { parts, pictures, bounds, rig } = m
     if mesh + parts.len() > gfx.MESHES || picture + pictures.len() > gfx.PICTURES { return .None }
     let one = Loaded { name: name.clone(), mesh, picture, pictures: pictures.len(), materials: [], bounds, still: if rig is .Some(r) { r.still() } else { gfx.Pose {} }, rig: move rig }
     let meshes: Vec<gfx.Mesh> = []
+    let tris: Vec<Tri> = []
     for p in move parts {
         let Part { mesh: shape, material } = p
         one.materials.push(material)
+        one.balls.push(shape.ball())
+        if one.rig.is_none() {
+            for i in 0..shape.indices.len() / 3 { tris.push(Tri { a: corner(shape, i * 3), b: corner(shape, i * 3 + 1), c: corner(shape, i * 3 + 2) }) }
+        }
         meshes.push(move shape)
     }
+    one.solid = Solid.new(move tris, bounds)
     .Some((move one, move meshes, move pictures))
 }
 
@@ -67,7 +75,6 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
         // Hair, skirts and arms reach past the box, so it counts as twice the size.
         if !sight.has(gfx.Ball { at: [mid.x, mid.y, mid.z], r: b.max.sub(b.min).length() }) { continue }
         let one = models[i]
-        if out.draws.len() + one.materials.len() > gfx.MOST_DRAWS { break }
         let place = transform(o.at, turn_y(o.turn), o.size)
         let pose: Option<u64> = .None
         if one.rig.is_some() {
@@ -78,6 +85,9 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
             }
         }
         for k in 0..one.materials.len() {
+            // A person's parts move with the joints, and the rest of it is in view already.
+            if one.rig.is_none() && !sight.has(gfx.Spot { at: [o.at.x, o.at.y, o.at.z], turn: turn_y(o.turn), size: [o.size.x, o.size.y, o.size.z] }.ball(one.balls[k])) { continue }
+            if out.draws.len() == gfx.MOST_DRAWS { break }
             let m = one.materials[k]
             out.draws.push(gfx.MeshDraw {
                 mesh: one.mesh + k, picture: offset(m.picture, one.picture), shade_picture: offset(m.shade_picture, one.picture), outlined: m.outline > 0.0, pose

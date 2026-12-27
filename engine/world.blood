@@ -55,7 +55,7 @@ const JUMP: f32 = 5.6
 const GRAVITY: f32 = 16.0
 
 /// Turns towards `way` and goes where it faces, for `dt` seconds. The length of `way` is how fast, in metres a second. `box` is where the body is now.
-pub fn Body.step(mut b: Body, box: Aabb, way: V3, jumps: bool, dt: f32, solids: [Aabb]) {
+pub fn Body.step(mut b: Body, box: Aabb, way: V3, jumps: bool, dt: f32, solids: [Aabb], tris: [Tri] = []) {
     if dt <= 0.0 { return }
     if jumps && b.is_grounded { b.fall = JUMP }
     b.fall -= GRAVITY * dt
@@ -73,6 +73,11 @@ pub fn Body.step(mut b: Body, box: Aabb, way: V3, jumps: bool, dt: f32, solids: 
     b.speed += std.f32.clamp(want - b.speed, 0.0 - hurry, hurry)
     let (s, c) = std.f32.sin_cos(b.turn)
     let went = slide(box, v3(s * b.speed * dt, b.fall * dt, c * b.speed * dt), solids)
+    if !tris.is_empty() {
+        // Arms and hair reach past the body, which is about a third as wide.
+        let own = move_over(b.at, went.moved, std.f32.min((box.max.x - box.min.x) * 0.5, 0.25), box.max.y - box.min.y, b.is_grounded && b.fall <= 0.0, tris)
+        went = Slide { moved: own.moved, blocked: [went.blocked[0], went.blocked[1] || own.blocked[1], went.blocked[2]] }
+    }
     b.is_grounded = went.blocked[1] && b.fall < 0.0
     if went.blocked[1] { b.fall = 0.0 }
     b.speed = std.f32.min(b.speed, std.f32.hypot(went.moved.x, went.moved.z) / dt)

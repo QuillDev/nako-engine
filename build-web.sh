@@ -13,4 +13,5 @@ cp $kit/render.js "$OUT/blood-render.js"
 cp $kit/window.js "$OUT/blood-window.js"
 cp $host/js/window.js "$OUT/nako-window.js"
 sh renderer/browser/copy.sh "$OUT/webgpu"
-cp assets/registry.json assets/*.vrm "$OUT/"
+cp assets/registry.json "$OUT/"
+for model in assets/*.vrm assets/*.glb; do [ ! -e "$model" ] || cp "$model" "$OUT/"; done
