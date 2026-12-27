@@ -16,6 +16,9 @@ struct Editor {
     world: engine.World = engine.World {}
     index: engine.Index = engine.Index {}
     models: Vec<engine.Loaded> = []
+    library: registry.Library = registry.Library {}
+    /// Whether the models that are loaded are the ones the scene uses.
+    is_checked: bool = false
     camera: engine.Camera = engine.Camera {}
     picked: Option<u64> = .None
     drag: Drag = .None
@@ -84,7 +87,7 @@ fn Editor.type_in(mut e: Editor, key: str, text: str) {
 
 /// Call one of these after changing the world: `touch` for a single object, `sort_out` for anything else.
 fn Editor.touch(mut e: Editor, i: u64) { e.index.touch(e.world, e.models, i) }
-fn Editor.sort_out(mut e: Editor) { e.index = engine.Index.new(e.world, e.models) }
+fn Editor.sort_out(mut e: Editor) { e.index = engine.Index.new(e.world, e.models); e.is_checked = false }
 
 fn Editor.pick(mut e: Editor, i: Option<u64>) { e.picked = i; e.typed = .None }
 
@@ -101,7 +104,7 @@ fn Editor.on(mut e: Editor, msg: Msg) {
         .Pick { index } => e.pick(.Some(index))
         .Color { rgb } => if e.picked is .Some(i) { e.world.objects[i].color = rgb; e.touch(i) }
         .Add { model } => {
-            let name = if model.is_empty() { "Cube" } else { model.clone() }
+            let name = if e.library.registry.find(model) is .Some(i) { e.library.registry.assets[i].name.clone() } else { "Cube" }
             e.add(engine.Object { name, model: model.clone(), at: engine.v3(e.camera.target.x, 0.0, e.camera.target.z) })
         }
         .Copy => if e.picked is .Some(i) {
@@ -163,9 +166,10 @@ fn Editor.draw_bar(mut e: Editor) {
     }
     let cube = nako.ui.Button { label: "Add cube" }
     e.paper.button(row.next(e.paper.button_width(cube, 16.0)), cube, .Add { model: "" })
-    for m in e.models {
-        let one = nako.ui.Button { label: "Add ${m.name}" }
-        e.paper.button(row.next(e.paper.button_width(one, 16.0)), one, .Add { model: m.name.clone() })
+    for i in e.library.registry.search("", .Some(.Model)) {
+        let (id, name) = (e.library.registry.assets[i].id.clone(), e.library.registry.assets[i].name.clone())
+        let one = nako.ui.Button { label: "Add $name" }
+        e.paper.button(row.next(e.paper.button_width(one, 16.0)), one, .Add { model: id })
     }
 }
 
@@ -240,7 +244,7 @@ fn cube(name: str, at: engine.V3, size: engine.V3, color: u32) -> engine.Object 
 fn sample() -> engine.World {
     engine.World { objects: [
         cube("Floor", engine.v3(0.0, -0.2, 0.0), engine.v3(12.0, 0.2, 12.0), 0x3f3f46)
-        engine.Object { name: "nako", model: "nako" }
+        engine.Object { name: "nako", model: "character.nako.body" }
         cube("Step", engine.v3(1.8, 0.0, -0.6), engine.v3(1.2, 0.4, 1.2), 0xec4899)
         cube("Block", engine.v3(3.0, 0.0, -0.6), engine.v3(1.2, 0.8, 1.2), 0x3b82f6)
         cube("Wall", engine.v3(-1.0, 0.0, -2.6), engine.v3(4.0, 1.6, 0.4), 0xa1a1aa),

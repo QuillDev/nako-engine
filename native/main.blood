@@ -67,19 +67,20 @@ fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.
     }
 }
 
-/// Loads every model in `assets`. One that can't be read is skipped and named.
-fn load_models(mut e: editor.Editor, mut win: desktop.Window) needs { std.sys.Fs, std.sys.Stdio } {
-    let _ = win.mesh(engine.CUBE, engine.cube())
-    let (mesh, picture): (u64, u64) = (engine.CUBE + 1, 0)
-    let files = std.sys.Fs.list("assets") ?? []
-    for file in files {
-        if !file.name.ends_with(".vrm") && !file.name.ends_with(".glb") { continue }
-        let bytes = std.sys.Fs.read("assets/${file.name}") ?? { std.sys.Stdio.eprintln("${file.name}: can't be opened"); continue }
-        let model = engine.Model.read(bytes) catch { engine.BadModel { why } => { std.sys.Stdio.eprintln("${file.name}: $why"); continue } }
-        let .Some((one, meshes, pictures)) = engine.Model.place(move model, file.name[0..file.name.len() - 4].clone(), mesh, picture) else { std.sys.Stdio.eprintln("${file.name}: no room left for more models"); continue }
+/// Reads the files the scene needs and frees what it stopped using.
+fn run_errand(mut e: editor.Editor, mut win: desktop.Window) needs { std.sys.Fs, std.sys.Stdio } {
+    let todo = e.errand()
+    for f in todo.free {
+        for i in 0..f.meshes { let _ = win.mesh(f.mesh + i, gfx.Mesh {}) }
+        for i in 0..f.pictures { let _ = win.forget(f.picture + i) }
+    }
+    for a in todo.load {
+        let file = std.sys.Fs.read("assets/${a.file}") ?? { std.sys.Stdio.eprintln("assets/${a.file} can't be opened"); e.lose(a.id, "${a.name} couldn't load"); continue }
+        let .Some(got) = e.arrive(a.id, file) else { std.sys.Stdio.eprintln("${a.file}: ${e.status}"); continue }
+        let editor.Arrived { at, meshes, pictures } = got
+        let (mesh, picture) = (at.mesh, at.picture)
         for m in move meshes { let _ = win.mesh(mesh, move m); mesh += 1 }
         for p in move pictures { let _ = win.upload(picture, move p); picture += 1 }
-        e.models.push(move one)
     }
 }
 
@@ -132,7 +133,10 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
     let win = desktop.Window.open("Nako Engine", 1280, 800) ?? { std.sys.Stdio.eprintln("The window couldn't open"); return 1 }
     defer desktop.Window.close(move win)
     e.text = font(mut win) ?? { std.sys.Stdio.eprintln("Run this from the repository root"); return 2 }
-    load_models(mut e, mut win)
+    let _ = win.mesh(engine.CUBE, engine.cube())
+    let list = std.sys.Fs.read_text("assets/registry.json") ?? { std.sys.Stdio.eprintln("assets/registry.json can't be opened"); return 2 }
+    let bad = e.use_registry(list) ?? { std.sys.Stdio.eprintln("assets/registry.json isn't a list of assets"); return 2 }
+    for id in bad { std.sys.Stdio.eprintln("assets/registry.json: $id can't be used") }
     e.sort_out()
     let scene = ui.Scene.open<editor.Msg>(1024, e.window.w, e.window.h)
     let shell = ui.Window.headless(.Dark)
@@ -169,6 +173,7 @@ fn run(path: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs
             let saved = try std.sys.write_text("profile.json", e.recording("Desktop"))
             e.note = if saved.is_ok() { "Saved as profile.json" } else { "Couldn't save" }
         }
+        run_errand(mut e, mut win)
         let now = std.perf.now_ns()
         // A long pause counts as a short one, so nothing jumps.
         let dt = std.f32.min((now - last).to_f32() / 1000000000.0, 0.05)

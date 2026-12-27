@@ -1,6 +1,6 @@
 /// A small 3D engine and its editor.
 Workspace {
-    members: ["engine", "editor", "native", "web",
+    members: ["registry", "engine", "editor", "native", "web",
         "nako-ui/ui", "nako-ui/kit/abi", "nako-ui/kit/doc", "nako-ui/kit/handoff", "nako-ui/kit/render_plan", "nako-ui/kit/tokens", "nako-ui/kit/authority", "nako-ui/kit/ui", "nako-ui/kit/web", "nako-ui/web",
         "nako-ui/linux-host",
         "renderer/host", "renderer/desktop", "renderer/input", "renderer/gfx", "renderer/paint", "renderer/presenter", "renderer/recovery", "renderer/vulkan", "renderer/webgl", "renderer/browser",

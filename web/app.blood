@@ -12,6 +12,9 @@ const CITY: u32 = 106
 const AIM: u32 = 107
 /// What the page runs on, for a recording.
 const ABOUT: u32 = 108
+/// The list of assets, and the id of one that couldn't be fetched.
+const ASSETS: u32 = 110
+const LOST: u32 = 111
 
 /// `page/window.js` provides it, since WebAssembly has no clock of its own.
 pub extern service Page {
@@ -29,8 +32,8 @@ pub linear struct App {
     asks: Vec<nako.web.Ask> = []
     label: str = ""
     last: u64 = 0
-    next_mesh: u64 = 1
-    next_picture: u64 = 0
+    /// Files the page still has to fetch.
+    fetches: Vec<registry.Asset> = []
     about: str = ""
     /// Where the parts of a frame are written while it is measured, and when the last step ended.
     log: u64
@@ -63,14 +66,21 @@ fn App.save(mut s: App) {
     s.asks.push(nako.web.Ask { kind: "remember", body: s.e.saved() })
 }
 
-fn App.load(mut s: App, name: str, file: [u8]) {
-    let model = engine.Model.read(file) catch { engine.BadModel { why } => { s.e.status = why; return } }
-    let .Some((one, meshes, pictures)) = engine.Model.place(move model, name, s.next_mesh, s.next_picture) else { s.e.status = "No room left for more models"; return }
-    for m in move meshes { let _ = s.resources.mesh(s.next_mesh, move m); s.next_mesh += 1 }
-    for p in move pictures { let _ = s.resources.upload(s.next_picture, move p); s.next_picture += 1 }
-    s.e.models.push(move one)
-    s.e.sort_out()
-    s.e.status = ""
+/// Frees what the scene stopped using, and leaves the files it needs for the page to fetch.
+fn App.run_errand(mut s: App) {
+    let todo = s.e.errand()
+    for f in todo.free {
+        for i in 0..f.meshes { let _ = s.resources.mesh(f.mesh + i, gfx.Mesh {}) }
+        for i in 0..f.pictures { let _ = s.resources.forget(f.picture + i) }
+    }
+    for a in todo.load { s.fetches.push(a.clone()) }
+}
+fn App.arrive(mut s: App, id: str, file: [u8]) {
+    let .Some(got) = s.e.arrive(id, file) else { return }
+    let editor.Arrived { at, meshes, pictures } = got
+    let (mesh, picture) = (at.mesh, at.picture)
+    for m in move meshes { let _ = s.resources.mesh(mesh, move m); mesh += 1 }
+    for p in move pictures { let _ = s.resources.upload(picture, move p); picture += 1 }
 }
 
 /// `now` is the time of the browser's frame in milliseconds.
@@ -80,6 +90,7 @@ fn App.draw(mut s: App, scale: f32, now: f64) -> bool needs { gfx.Driver, gfx.Tr
     let (w, h) = (std.f32.round(s.e.window.w * scale).to_u32(), std.f32.round(s.e.window.h * scale).to_u32())
     s.e.scale = scale
     let was = s.e.status.clone()
+    s.run_errand()
     for c in s.e.index.changes(s.e.world) {
         match c {
             .All(spots) => { let _ = s.resources.crowd(engine.CUBES, spots.clone()) }
@@ -131,9 +142,11 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
         AIM => s.e.look(a, b)
         STOP => s.e.let_go()
         ABOUT => { s.about = text.clone() }
+        ASSETS => { let read: Option<Vec<str>> = try s.e.use_registry(text); if read.is_none() { s.e.status = "The list of assets can't be read" } }
+        LOST => s.e.lose(text, "A model couldn't load. Refresh to try again.")
         STATUS => { s.e.status = text.clone() }
         nako.web.REMEMBERED => { let saved: Option<engine.World> = try engine.World.load(text); if move saved is .Some(w) { s.e.world = move w; s.e.pick(.None); s.e.sort_out() } }
-        CITY => { s.e.world = engine.city(a.to_u64(), "nako"); s.e.pick(.None); s.e.sort_out() }
+        CITY => { s.e.world = engine.city(a.to_u64(), "character.nako.body"); s.e.pick(.None); s.e.sort_out() }
         _ => return 0
     }
     1

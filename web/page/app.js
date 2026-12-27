@@ -1,6 +1,5 @@
 // Starts the editor, loads its models, and adds held keys, other mouse buttons and touch.
-const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105, city: 106, aim: 107, about: 108 }
-const MODELS = ['nako']
+const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105, city: 106, aim: 107, about: 108, assets: 110, lost: 111 }
 const city = Number(new URLSearchParams(location.search).get('city')) || 0
 const encoder = new TextEncoder()
 let tell = () => 0, plays = () => false
@@ -26,13 +25,14 @@ export const app = {
     plays = (x, y) => e.nako_plays_at(handle, x, y) > 0
     tell(KIND.about, 0, 0, 0, 0, JSON.stringify({ agent: navigator.userAgent, ratio: devicePixelRatio, screen: [screen.width, screen.height], cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory, webgpu: !!navigator.gpu, city }))
     if (city) tell(KIND.city, Math.min(city, 2_500_000))
-    void (async () => {
-      for (const name of MODELS) {
-        const file = await load(`./${name}.vrm`)
-        put(encoder.encode(name), at => put(file, from => e.nako_model(handle, at, name.length, from, file.length)))
-      }
+    this.fetch = list => list.forEach(async ({ id, file }) => {
+      try {
+        const bytes = await load(`./${file}`), name = encoder.encode(id)
+        put(name, at => put(bytes, from => e.nako_asset(handle, at, name.length, from, bytes.length)))
+      } catch { tell(KIND.lost, 0, 0, 0, 0, id) }
       wake()
-    })().catch(() => say("Nako couldn't load. Refresh to try again."))
+    })
+    load('./registry.json').then(list => { tell(KIND.assets, 0, 0, 0, 0, new TextDecoder().decode(list)); wake() }, () => say("The assets couldn't load. Refresh to try again."))
   },
 }
 

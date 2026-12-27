@@ -2,7 +2,7 @@
 namespace engine
 
 /// A model whose meshes and pictures are with the renderer, starting at these slots.
-pub struct Loaded { pub name: str, pub mesh: u64, pub picture: u64, pub materials: Vec<Material>, pub bounds: Aabb, pub rig: Option<Rig> = .None, pub still: gfx.Pose = gfx.Pose {} }
+pub struct Loaded { pub name: str, pub mesh: u64, pub picture: u64, pub pictures: u64, pub materials: Vec<Material>, pub bounds: Aabb, pub rig: Option<Rig> = .None, pub still: gfx.Pose = gfx.Pose {} }
 
 /// The mesh slot of the cube. Models go after it.
 pub const CUBE: u64 = 0
@@ -29,7 +29,7 @@ pub fn cube() -> gfx.Mesh {
 pub fn Model.place(move m: Model, name: str, mesh: u64, picture: u64) -> Option<(Loaded, Vec<gfx.Mesh>, Vec<paint.Bitmap>)> {
     let Model { parts, pictures, bounds, rig } = m
     if mesh + parts.len() > gfx.MESHES || picture + pictures.len() > gfx.PICTURES { return .None }
-    let one = Loaded { name: name.clone(), mesh, picture, materials: [], bounds, still: if rig is .Some(r) { r.still() } else { gfx.Pose {} }, rig: move rig }
+    let one = Loaded { name: name.clone(), mesh, picture, pictures: pictures.len(), materials: [], bounds, still: if rig is .Some(r) { r.still() } else { gfx.Pose {} }, rig: move rig }
     let meshes: Vec<gfx.Mesh> = []
     for p in move parts {
         let Part { mesh: shape, material } = p

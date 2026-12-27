@@ -1,0 +1,5 @@
+{
+  "assets": [
+    { "id": "character.nako.body", "kind": "Model", "name": "Nako", "file": "nako.vrm" }
+  ]
+}

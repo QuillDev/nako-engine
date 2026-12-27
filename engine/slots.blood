@@ -1,0 +1,27 @@
+/// Where a model's meshes and pictures lie with the renderer.
+namespace engine
+
+@derive(Copy, Eq, Show)
+pub struct Slots { pub mesh: u64, pub meshes: u64, pub picture: u64, pub pictures: u64 }
+
+pub fn Loaded.slots(m: Loaded) -> Slots { Slots { mesh: m.mesh, meshes: m.materials.len(), picture: m.picture, pictures: m.pictures } }
+
+/// The first place from `first` with room for `count` between the `taken` ones, each a start and a count.
+priv fn gap(taken: [(u64, u64)], first: u64, count: u64, most: u64) -> Option<u64> {
+    let starts: Vec<u64> = [first]
+    for t in taken { starts.push(t.0 + t.1) }
+    let best: Option<u64> = .None
+    for at in starts {
+        if at + count > most || best is .Some(b) && b <= at { continue }
+        let is_free = true
+        for t in taken { if at < t.0 + t.1 && t.0 < at + count { is_free = false } }
+        if is_free { best = .Some(at) }
+    }
+    best
+}
+/// Room for a model beside the ones that are loaded, or nothing when it doesn't fit.
+pub fn room(taken: [Slots], meshes: u64, pictures: u64) -> Option<Slots> {
+    let mesh = gap([(t.mesh, t.meshes) for t in taken], CUBE + 1, meshes, gfx.MESHES)?
+    let picture = gap([(t.picture, t.pictures) for t in taken], 0, pictures, gfx.PICTURES)?
+    .Some(Slots { mesh, meshes, picture, pictures })
+}

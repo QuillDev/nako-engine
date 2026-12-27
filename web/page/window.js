@@ -3,6 +3,7 @@ import { openWindow as open } from './nako-window.js'
 import { openBrowser } from './webgpu/browser.js'
 import { webgl } from './webgl.js'
 import { save } from './save.js'
+import { app } from './app.js'
 export * from './blood-window.js'
 
 // Blood names the calls of both renderers, and only one of them gets the canvas.
@@ -26,12 +27,20 @@ export async function openWindow(...args) {
     save('nako-profile', new Uint8Array(memory.buffer, at, length))
     e.blood_free(at, length)
   }
+  function fetches() {
+    const length = e.nako_fetches(handle, 0, 0) >>> 0, at = e.blood_alloc(length, 16) >>> 0
+    e.nako_fetches(handle, at, length)
+    const list = JSON.parse(new TextDecoder().decode(new Uint8Array(memory.buffer, at, length)))
+    e.blood_free(at, length)
+    return list
+  }
   const draw = () => {
     const state = e.nako_draw(handle, Math.min(devicePixelRatio || 1, 2), document.timeline.currentTime ?? performance.now())
     document.documentElement.dataset.plays = (state & 1) > 0
     if (state & 2) wake()
     if (state & 4) keep()
     if (state & 8) requestAnimationFrame(wake)
+    if (state & 16) app.fetch(fetches())
   }
   // The frame just returned points into Blood's memory, so the scene waits until it has been used.
   own.step = (...args) => { const result = run(...args); queueMicrotask(draw); return result }

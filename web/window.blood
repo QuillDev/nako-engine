@@ -205,11 +205,26 @@ pub fn read_surface_surfaces(at: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
     count
 }
 
-@export("nako_model")
-pub fn nako_model(at: u64, name: [u8], file: [u8]) {
+/// A file `nako_fetches` asked for.
+@export("nako_asset")
+pub fn nako_asset(at: u64, id: [u8], file: [u8]) {
     let o = std.hot.box_take<Open>(at)
-    o.app.load(std.text.from_utf8_slice(name) ?? "", file)
+    o.app.arrive(std.text.from_utf8_slice(id) ?? "", file)
     std.hot.box_put(at, move o)
+}
+
+/// Copies out the assets to fetch as JSON and returns its length. Asking without room for it keeps them.
+@export("nako_fetches")
+pub fn nako_fetches(at: u64, mut out: [u8]) -> u32 {
+    let o = std.hot.box_take<Open>(at)
+    let bytes = std.bytes.of_str(std.json.encode<Vec<registry.Asset>>(o.app.fetches))
+    let count = bytes.len()
+    if out.len() >= count {
+        for i in 0..count { out[i] = bytes[i] }
+        o.app.fetches.clear()
+    }
+    std.hot.box_put(at, move o)
+    count.to_u32()
 }
 
 fn Open.draw(mut o: Open, scale: f32, now: f64) -> bool needs { gfx.Driver, Page } {
@@ -223,7 +238,7 @@ fn Open.draw(mut o: Open, scale: f32, now: f64) -> bool needs { gfx.Driver, Page
     } } }
 }
 
-/// Draws the scene. Returns 1 while it plays, plus 2 when the panels need drawing again, 4 when there is a recording to save and 8 when nothing else will draw the frame it put off.
+/// Draws the scene. Returns 1 while it plays, plus 2 when the panels need drawing again, 4 when there is a recording to save, 8 when nothing else will draw the frame it put off and 16 when there are files to fetch.
 @export("nako_draw")
 pub fn nako_draw(at: u64, scale: f32, now: f64) -> u32 {
     let o = std.hot.box_take<Open>(at)
@@ -233,10 +248,11 @@ pub fn nako_draw(at: u64, scale: f32, now: f64) -> u32 {
     }
     let plays = o.app.e.play.is_some()
     let keeps = o.app.e.wants_recording
+    let fetches = !o.app.fetches.is_empty()
     // While it plays or measures, the next step is on its way already. A second one would draw twice in a frame.
     let is_late = o.app.is_late && !plays && !o.app.e.is_measuring()
     std.hot.box_put(at, move o)
-    (if plays { 1u32 } else { 0u32 }) | (if changed { 2u32 } else { 0u32 }) | (if keeps { 4u32 } else { 0u32 }) | (if is_late { 8u32 } else { 0u32 })
+    (if plays { 1u32 } else { 0u32 }) | (if changed { 2u32 } else { 0u32 }) | (if keeps { 4u32 } else { 0u32 }) | (if is_late { 8u32 } else { 0u32 }) | (if fetches { 16u32 } else { 0u32 })
 }
 
 /// Copies out the recording to save and returns its length. Asking without room for it keeps it.

@@ -1,0 +1,94 @@
+/// The list of assets. Scenes name an asset by its id and never by its file.
+namespace registry
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Kind { Model, Sound, Texture, Material, Animation }
+
+/// `id` has three or more parts, such as "character.nako.body". `file` is where it lies, from the assets folder.
+@derive(Eq, Show, std.Json)
+pub struct Asset { pub id: str, pub kind: Kind, pub name: str, pub file: str }
+
+@derive(std.Json)
+pub struct Registry { pub assets: Vec<Asset> = [] }
+
+@derive(Copy, Eq, Show)
+pub enum Problem { BadId, TakenId, NoName, BadFile }
+
+priv fn is_word(part: str) -> bool {
+    if part.is_empty() || part.starts_with("-") || part.ends_with("-") { return false }
+    for i in 0..part.len() {
+        let b = part.byte(i)
+        if !(b >= 97u8 && b <= 122u8 || b >= 48u8 && b <= 57u8 || b == 45u8) { return false }
+    }
+    true
+}
+pub fn is_id(id: str) -> bool {
+    let parts = id.split(".")
+    if id.len() > 80 || parts.len() < 3 { return false }
+    for part in parts { if !is_word(part) { return false } }
+    true
+}
+/// A file stays inside the assets folder.
+priv fn is_file(file: str) -> bool {
+    if file.is_empty() || file.contains("\\") || file.contains(":") { return false }
+    for part in file.split("/") { if part.is_empty() || part == "." || part == ".." { return false } }
+    true
+}
+
+pub fn Registry.find(r: Registry, id: str) -> Option<u64> {
+    for i in 0..r.assets.len() { if r.assets[i].id == id { return .Some(i) } }
+    .None
+}
+/// The asset whose file has this name, without its folder and ending.
+pub fn Registry.of_file(r: Registry, name: str) -> Option<str> {
+    for a in r.assets {
+        let parts = a.file.split("/")
+        if parts[parts.len() - 1].split(".")[0] == name { return .Some(a.id.clone()) }
+    }
+    .None
+}
+/// What keeps this asset from being added, if anything.
+pub fn Registry.problem(r: Registry, a: Asset) -> Option<Problem> {
+    if !is_id(a.id) { return .Some(.BadId) }
+    if r.find(a.id).is_some() { return .Some(.TakenId) }
+    if a.name.trim().is_empty() { return .Some(.NoName) }
+    if !is_file(a.file) { return .Some(.BadFile) }
+    .None
+}
+pub fn Registry.add(mut r: Registry, move a: Asset) -> Option<Problem> {
+    let wrong = r.problem(a)
+    if wrong.is_none() { r.assets.push(move a) }
+    wrong
+}
+/// Gives an asset another id. Whoever calls this also changes what names the old one.
+pub fn Registry.rename(mut r: Registry, from: str, to: str) -> Option<Problem> {
+    if !is_id(to) { return .Some(.BadId) }
+    if from == to { return .None }
+    if r.find(to).is_some() { return .Some(.TakenId) }
+    if r.find(from) is .Some(i) { r.assets[i].id = to.clone() }
+    .None
+}
+
+priv fn lower(text: str) -> str {
+    let out = std.bytes.of_str(text)
+    for i in 0..out.len() { if out[i] >= 65u8 && out[i] <= 90u8 { out[i] = out[i] + 32u8 } }
+    std.text.from_utf8(out) ?? text.clone()
+}
+/// The assets whose id or name contains `text`, in the order they were added.
+pub fn Registry.search(r: Registry, text: str, kind: Option<Kind>) -> Vec<u64> {
+    let want = lower(text.trim())
+    [i for i in 0..r.assets.len() if (kind.is_none() || kind == .Some(r.assets[i].kind)) && (r.assets[i].id.contains(want) || lower(r.assets[i].name).contains(want))]
+}
+
+pub fn Registry.save(r: Registry) -> str { std.json.encode_pretty(r) }
+/// Entries that can't be used are left out and returned by id.
+pub fn Registry.load(text: str) -> (Registry, Vec<str>) fails { std.json.Bad } {
+    let Registry { assets } = std.json.decode<Registry>(text)?
+    let out = Registry {}
+    let bad: Vec<str> = []
+    for a in move assets {
+        let id = a.id.clone()
+        if out.add(move a).is_some() { bad.push(move id) }
+    }
+    (move out, move bad)
+}

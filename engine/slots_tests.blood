@@ -1,0 +1,14 @@
+namespace engine
+
+test "a new model takes the room an old one left, and never another's" {
+    let a = room([], 10, 4) ?? Slots { mesh: 0, meshes: 0, picture: 0, pictures: 0 }
+    assert a == Slots { mesh: 1, meshes: 10, picture: 0, pictures: 4 }
+    let b = room([a], 5, 2) ?? a
+    assert b.mesh == 11 && b.picture == 4
+    // Only `b` is left, and what `a` had is free.
+    let c = room([b], 10, 4) ?? b
+    assert c.mesh == 1 && c.picture == 0
+    let d = room([b], 11, 5) ?? b
+    assert d.mesh == 16 && d.picture == 6
+    assert room([b], gfx.MESHES, 0).is_none()
+}

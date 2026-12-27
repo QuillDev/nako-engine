@@ -1,0 +1,51 @@
+/// Which assets are held. Say what the scene uses, and this says what to fetch and what to let go.
+namespace registry
+
+@derive(Copy, Eq, Show)
+pub enum State { Loading, Ready, Failed }
+
+struct Held { id: str, state: State }
+pub struct Library { pub registry: Registry = Registry {}, held: Vec<Held> = [] }
+
+/// `drop` only names assets that were ready.
+pub struct Plan { pub load: Vec<Asset> = [], pub drop: Vec<str> = [], pub missing: Vec<str> = [] }
+
+priv fn among(ids: [str], id: str) -> bool {
+    for one in ids { if one == id { return true } }
+    false
+}
+fn Library.place(l: Library, id: str) -> Option<u64> {
+    for i in 0..l.held.len() { if l.held[i].id == id { return .Some(i) } }
+    .None
+}
+pub fn Library.state(l: Library, id: str) -> Option<State> { if l.place(id) is .Some(i) { .Some(l.held[i].state) } else { .None } }
+
+pub fn Library.is_loading(l: Library) -> bool {
+    for h in l.held { if h.state == .Loading { return true } }
+    false
+}
+
+/// `ids` is everything in use now. One that failed isn't tried again until nothing has used it for a while.
+pub fn Library.want(mut l: Library, ids: [str]) -> Plan {
+    let out = Plan {}
+    let kept: Vec<Held> = []
+    for h in l.held {
+        if among(ids, h.id) { kept.push(Held { id: h.id.clone(), state: h.state }) }
+        else if h.state == .Ready { out.drop.push(h.id.clone()) }
+    }
+    l.held = move kept
+    for id in ids {
+        if id.is_empty() || l.place(id).is_some() || out.missing.contains(id) { continue }
+        let .Some(i) = l.registry.find(id) else { out.missing.push(id.clone()); continue }
+        out.load.push(l.registry.assets[i].clone())
+        l.held.push(Held { id: id.clone(), state: .Loading })
+    }
+    out
+}
+/// Call this when a file came or didn't. False when nobody waits for it any more, so what came can be thrown away.
+pub fn Library.settle(mut l: Library, id: str, came: bool) -> bool {
+    let .Some(i) = l.place(id) else { return false }
+    if l.held[i].state != .Loading { return false }
+    l.held[i].state = if came { .Ready } else { .Failed }
+    came
+}

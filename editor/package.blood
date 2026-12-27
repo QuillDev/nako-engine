@@ -4,6 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "gfx" }
+        Dep { name: "registry" }
         Dep { name: "paint" }
         Dep { name: "engine", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }

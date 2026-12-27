@@ -1,0 +1,5 @@
+/// What a game's files are called and which of them it needs now. It reads no files and knows nothing about drawing or sound.
+Package {
+    name: "registry"
+    caps: []
+}
