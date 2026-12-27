@@ -1,24 +1,5 @@
 namespace editor.native
 
-/// The browser's name for a key, and the kit's.
-fn named(key: input.Key) -> (str, ui.KeyIn) {
-    match key {
-        .Tab => ("Tab", .Tab), .Enter => ("Enter", .Enter), .Escape => ("Escape", .Escape), .Space => (" ", .Space)
-        .Backspace => ("Backspace", .Backspace), .Delete => ("Delete", .Delete)
-        .Home => ("Home", .Home), .End => ("End", .End), .PageUp => ("PageUp", .PageUp), .PageDown => ("PageDown", .PageDown)
-        .Left => ("ArrowLeft", .Left), .Right => ("ArrowRight", .Right), .Up => ("ArrowUp", .Up), .Down => ("ArrowDown", .Down)
-        .Function(n) => ("F$n", .F { n: n.to_u8() })
-    }
-}
-
-/// The label of the field being typed in, or nothing.
-fn field(scene: ui.Scene<editor.Msg>, id: ui.Id) -> str {
-    let .Some(sem) = scene.a11y.node(id) else { return "" }
-    if !(sem.role is .TextField) { return "" }
-    let start = sem.label_at.to_u64()
-    std.text.from_utf8_slice(scene.a11y.curr.bytes.view_of()[start..start + sem.label_len.to_u64()]) ?? ""
-}
-
 fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.Window, event: input.Event, m: input.Modifiers, scale: f32) needs { desktop.Host } {
     match event {
         .Pointer { x, y, phase, button, .. } => {
@@ -53,15 +34,15 @@ fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.
             if win.shift(event) is .Some(is_down) { let _ = e.hold("Shift", is_down); return }
             if phase != .Down && phase != .Up { return }
             let (key, letter) = (win.key(event), win.shortcut(event))
-            let word = if key is .Some(k) { named(k).0 } else if letter is .Some(ch) { std.text.from_scalar(ch) } else { "" }
+            let word = if key is .Some(k) { panels.named(k).0 } else if letter is .Some(ch) { std.text.from_scalar(ch) } else { "" }
             if phase == .Up { let _ = e.hold(word, false); return }
             // The kit's `cmd` is Control everywhere but macOS.
             let is_mac = std.os.target() is .MacOs
             let mods = ui.Mods { shift: m.shift, ctrl: is_mac && m.control, opt: m.alt, cmd: if is_mac { m.meta } else { m.control } }
             if e.is_busy { return }
             if !e.clash.is_empty() { if word == "Escape" { e.clash = [] }; return }
-            if e.key(word, mods.cmd, !field(scene, scene.focused()).is_empty()) { return }
-            if key is .Some(k) { scene.input(mut e, ui.Input.Key { key: named(k).1, mods }) }
+            if e.key(word, mods.cmd, !panels.field(scene, scene.focused()).is_empty()) { return }
+            if key is .Some(k) { scene.input(mut e, ui.Input.Key { key: panels.named(k).1, mods }) }
             else if mods.cmd && letter is .Some(ch) { scene.input(mut e, ui.Input.Key { key: .Char { ch }, mods }) }
         }
         // Space is already a named key.
@@ -92,7 +73,7 @@ fn update(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.W
     e.compose()
     scene.invalidate()
     let _ = scene.step(e, mut shell, e.text)
-    if e.focused(field(scene, scene.focused())) {
+    if e.focused(panels.field(scene, scene.focused())) {
         e.compose()
         scene.invalidate()
         let _ = scene.step(e, mut shell, e.text)
@@ -103,7 +84,7 @@ fn frame(e: editor.Editor, shell: ui.Window, scene: ui.Scene<editor.Msg>, scale:
     let f = e.frame(scale)
     let fb = shell.core.fb
     let bytes = if fb.text.is_empty() { scene.slab.v.decl.bytes.view_of() } else { fb.text.view_of() }
-    if render(mut f, fb, bytes, scale, e.text) { .Some(move f) } else { .None }
+    if panels.render(mut f, fb, bytes, scale, e.text) { .Some(move f) } else { .None }
 }
 
 /// One frame. None when it couldn't be made, and false when nothing was shown.
@@ -153,7 +134,10 @@ fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Erra
     } else { e.world = editor.sample() }
     let win = desktop.Window.open("Nako Engine", 1280, 800) ?? { std.sys.Stdio.eprintln("The window couldn't open"); return 1 }
     defer desktop.Window.close(move win)
-    e.text = font(mut win) ?? { std.sys.Stdio.eprintln("Run this from the repository root"); return 2 }
+    let picture = nako.platform.built_in("INTER.PNG") ?? std.sys.Fs.read("nako-native/window/panels/inter.png") ?? []
+    let .Some((mask, text)) = panels.font(picture) else { std.sys.Stdio.eprintln("Run this from the repository root"); return 2 }
+    if !win.atlas(move mask) { return 2 }
+    e.text = text
     let _ = win.mesh(engine.CUBE, engine.cube())
     let _ = win.mesh(engine.PATCH, engine.patch())
     let list = read_assets() ?? { std.sys.Stdio.eprintln("assets/registry.json can't be opened"); return 2 }
