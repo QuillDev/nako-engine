@@ -61,3 +61,20 @@ pub fn Editor.lose(mut e: Editor, id: str, why: str) {
     let _ = e.library.settle(id, false)
     e.status = why.clone()
 }
+
+/// Shows another scene and list of assets. Every model is let go and read again, since its file may have changed.
+/// The host frees what comes back.
+pub fn Editor.reopen(mut e: Editor, move world: engine.World, list: str) -> Vec<engine.Slots> fails { std.json.Bad } {
+    let (assets, _) = registry.Registry.load(list)?
+    let free = [m.slots() for m in e.models]
+    e.models = []
+    e.library = registry.Library { registry: move assets }
+    e.world = move world
+    e.pick(.None)
+    e.drag = .None
+    e.status = ""
+    e.sort_out()
+    free
+}
+/// Whether the scene is still the one a new project starts with.
+pub fn Editor.is_untouched(e: Editor) -> bool { e.saved() == sample().save() }
