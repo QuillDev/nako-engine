@@ -8,69 +8,64 @@ pub struct Tri { pub a: V3, pub b: V3, pub c: V3 }
 const STEP: f32 = 0.5
 /// Steeper than this is a wall. It is the height of a normal of length one.
 const FLOOR: f32 = 0.6
-const ACROSS: u64 = 128
-
-/// `cells` is a grid seen from above. The triangles over cell `i` are `list` from `starts[i]` to `starts[i + 1]`.
-pub struct Solid { tris: Vec<Tri> = [], low: V3 = V3 {}, cell: f32 = 1.0, wide: u64 = 0, deep: u64 = 0, starts: Vec<u32> = [], list: Vec<u32> = [] }
+/// Neighbours lie together in `tris`. Each box in the first of `levels` holds `FAN` of them, and each one after holds `FAN` boxes of the level before.
+pub struct Solid { tris: Vec<Tri> = [], levels: Vec<Vec<Aabb>> = [] }
 
 fn Tri.box(t: Tri) -> Aabb {
-    let out = Aabb { min: t.a, max: t.a }
-    for p in [t.b, t.c] { for i in 0..3u64 {
-        out.min.set_axis(i, std.f32.min(out.min.axis(i), p.axis(i)))
-        out.max.set_axis(i, std.f32.max(out.max.axis(i), p.axis(i)))
-    } }
+    Aabb {
+        min: v3(std.f32.min(t.a.x, std.f32.min(t.b.x, t.c.x)), std.f32.min(t.a.y, std.f32.min(t.b.y, t.c.y)), std.f32.min(t.a.z, std.f32.min(t.b.z, t.c.z)))
+        max: v3(std.f32.max(t.a.x, std.f32.max(t.b.x, t.c.x)), std.f32.max(t.a.y, std.f32.max(t.b.y, t.c.y)), std.f32.max(t.a.z, std.f32.max(t.b.z, t.c.z)))
+    }
+}
+
+pub fn Solid.new(tris: [Tri], bounds: Aabb) -> Solid {
+    let n = tris.len()
+    let out = Solid {}
+    if n == 0 { return out }
+    let size = bounds.max.sub(bounds.min)
+    let step = std.f32.max(0.001, std.f32.max(size.x, std.f32.max(size.y, size.z))) / 65535.0
+    let keys: Vec<(u64, u32)> = Vec.with_capacity(n)
+    for i in 0..n { let b = tris[i].box(); keys.push((place_key(b.min.add(b.max).times(0.5).sub(bounds.min).times(1.0 / step)), i.to_u32())) }
+    keys.sort()
+    out.tris = [tris[i.to_u64()] for (_, i) in keys]
+    let below = n
+    while below > 1 || out.levels.is_empty() {
+        let count = (below + FAN - 1) / FAN
+        let row: Vec<Aabb> = Vec.with_capacity(count)
+        for i in 0..count {
+            let b = out.part(out.levels.len(), i * FAN)
+            for k in i * FAN + 1..std.num.min((i + 1) * FAN, below) { b = both(b, out.part(out.levels.len(), k)) }
+            row.push(b)
+        }
+        out.levels.push(move row)
+        below = count
+    }
     out
 }
+fn Solid.part(s: Solid, level: u64, k: u64) -> Aabb { if level == 0 { s.tris[k].box() } else { s.levels[level - 1][k] } }
 
-fn Solid.column(s: Solid, v: f32, low: f32, count: u64) -> u64 { std.f32.clamp((v - low) / s.cell, 0.0, (count - 1).to_f32()).to_u64() }
-/// The first and last cell each way under a box.
-fn Solid.under(s: Solid, b: Aabb) -> (u64, u64, u64, u64) {
-    (s.column(b.min.x, s.low.x, s.wide), s.column(b.max.x, s.low.x, s.wide), s.column(b.min.z, s.low.z, s.deep), s.column(b.max.z, s.low.z, s.deep))
-}
-
-pub fn Solid.new(move tris: Vec<Tri>, bounds: Aabb) -> Solid {
-    let size = bounds.max.sub(bounds.min)
-    let cell = std.f32.max(std.f32.max(size.x, size.z) / ACROSS.to_f32(), 0.01)
-    let s = Solid { low: bounds.min, cell, wide: (size.x / cell).to_u64() + 1, deep: (size.z / cell).to_u64() + 1 }
-    let count: Vec<u32> = Vec.filled(s.wide * s.deep + 1, 0)
-    for t in tris {
-        let (x0, x1, z0, z1) = s.under(t.box())
-        for z in z0..z1 + 1 { for x in x0..x1 + 1 { count[z * s.wide + x + 1] = count[z * s.wide + x + 1] + 1 } }
+/// Goes through every triangle whose box, and every box around that, passes `wants`.
+fn Solid.each(s: Solid, wants: Aabb -> bool, take: Tri -> ()) {
+    if s.tris.is_empty() { return }
+    let left: Vec<(u64, u64)> = [(s.levels.len(), 0)]
+    while !left.is_empty() {
+        let (level, i) = left.pop() ?? break
+        if !wants(s.part(level, i)) { continue }
+        if level == 0 { take(s.tris[i]); continue }
+        let below = if level == 1 { s.tris.len() } else { s.levels[level - 2].len() }
+        for k in i * FAN..std.num.min((i + 1) * FAN, below) { left.push((level - 1, k)) }
     }
-    for i in 1..count.len() { count[i] = count[i] + count[i - 1] }
-    s.list = Vec.filled(count[count.len() - 1].to_u64(), 0)
-    s.starts = count.clone()
-    for i in 0..tris.len() {
-        let (x0, x1, z0, z1) = s.under(tris[i].box())
-        for z in z0..z1 + 1 { for x in x0..x1 + 1 {
-            let at = z * s.wide + x
-            s.list[count[at].to_u64()] = i.to_u32()
-            count[at] = count[at] + 1
-        } }
-    }
-    s.tris = move tris
-    s
 }
 
 /// The triangles whose boxes touch this one, each once.
 pub fn Solid.near(s: Solid, area: Aabb) -> Vec<Tri> {
     let out: Vec<Tri> = []
-    if s.tris.is_empty() { return out }
-    let (x0, x1, z0, z1) = s.under(area)
-    for z in z0..z1 + 1 { for x in x0..x1 + 1 {
-        for k in s.starts[z * s.wide + x]..s.starts[z * s.wide + x + 1] {
-            let t = s.tris[s.list[k.to_u64()].to_u64()]
-            let b = t.box()
-            let (tx, _, tz, _) = s.under(b)
-            // A triangle over many cells counts in the first of them.
-            if x == std.num.max(tx, x0) && z == std.num.max(tz, z0) && touches(b, area) { out.push(t) }
-        }
-    } }
+    s.each({ b => touches(b, area) }, { t => out.push(t) })
     out
 }
 
-/// The solid triangles of every loaded model near a box, where they stand in the world.
-pub fn Index.tris(x: Index, w: World, models: [Loaded], area: Aabb) -> Vec<Tri> {
+/// The solid triangles of every loaded model near a box, where they stand in the world. With `along`, only those that ray may meet.
+pub fn Index.tris(x: Index, w: World, models: [Loaded], area: Aabb, along: Option<Ray> = .None) -> Vec<Tri> {
     let out: Vec<Tri> = []
     for i in x.models {
         let o = w.objects[i]
@@ -89,7 +84,11 @@ pub fn Index.tris(x: Index, w: World, models: [Loaded], area: Aabb) -> Vec<Tri> 
             }
         }
         let place = transform(o.at, q, o.size)
-        for t in models[m].solid.near(own) { out.push(Tri { a: apply(place, t.a), b: apply(place, t.b), c: apply(place, t.c) }) }
+        let own_ray: Option<Ray> = if along is .Some(r) {
+            let (from, dir) = (turned(back, r.from.sub(o.at)), turned(back, r.dir))
+            .Some(Ray { from: v3(from.x / o.size.x, from.y / o.size.y, from.z / o.size.z), dir: v3(dir.x / o.size.x, dir.y / o.size.y, dir.z / o.size.z) })
+        } else { .None }
+        models[m].solid.each({ b => touches(b, own) && (if own_ray is .Some(r) { b.grown(0.001).reach(r).is_some() } else { true }) }) { t => out.push(Tri { a: apply(place, t.a), b: apply(place, t.b), c: apply(place, t.c) }) }
     }
     out
 }
@@ -129,7 +128,8 @@ fn Tri.closest(t: Tri, p: V3) -> V3 {
 fn level(tris: [Tri], from: V3, up: f32, far: f32) -> Option<f32> {
     let best: Option<f32> = .None
     for t in tris {
-        if std.f32.abs(t.normal().y) < FLOOR { continue }
+        let b = t.box().grown(0.001)
+        if from.x < b.min.x || from.x > b.max.x || from.z < b.min.z || from.z > b.max.z || std.f32.abs(t.normal().y) < FLOOR { continue }
         let .Some(at) = t.hit(Ray { from, dir: v3(0.0, up, 0.0) }) else { continue }
         if at <= (best ?? far) { best = .Some(at) }
     }
@@ -148,7 +148,10 @@ pub fn move_over(from: V3, by: V3, r: f32, tall: f32, holds: bool, tris: [Tri]) 
         // Balls from the knees to the head, a radius apart. Twice, for corners.
         let low = STEP + r
         let count = std.f32.ceil(std.f32.max(tall - r - low, 0.0) / r).to_u64() + 1
-        for _ in 0..2u64 { for t in tris { for k in 0..count {
+        // Being pushed out of one can bring it closer to another, so a little farther than it reaches.
+        let body = Aabb { min: v3(at.x, at.y, at.z), max: v3(at.x, at.y + std.f32.max(tall, low + r), at.z) }.grown(r * 3.0)
+        let close = [t for t in tris if touches(t.box(), body)]
+        for _ in 0..2u64 { for t in close { for k in 0..count {
             let p = v3(at.x, at.y + std.f32.min(low + k.to_f32() * r, std.f32.max(tall - r, low)), at.z)
             let away = p.sub(t.closest(p))
             let flat = std.f32.hypot(away.x, away.z)

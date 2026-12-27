@@ -49,7 +49,7 @@ pub fn Model.place(move m: Model, name: str, mesh: u64, picture: u64) -> Option<
         }
         meshes.push(move shape)
     }
-    one.solid = Solid.new(move tris, bounds)
+    one.solid = Solid.new(tris, bounds)
     .Some((move one, move meshes, move pictures))
 }
 

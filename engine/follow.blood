@@ -31,7 +31,7 @@ pub fn Index.open(x: Index, w: World, models: [Loaded], from: V3, to: V3, room: 
         if hit == .Some(0.0) { hit = b.hit(ray) }
         if hit is .Some(at) { far = std.f32.min(far, at) }
     }
-    for t in x.tris(w, models, area) {
+    for t in x.tris(w, models, area, .Some(ray)) {
         // A slanted wall comes closer than its distance along the ray.
         if t.hit(ray) is .Some(at) { far = std.f32.min(far, std.f32.max(at - room / std.f32.max(std.f32.abs(t.normal().dot(ray.dir)), 0.2), 0.0)) }
     }

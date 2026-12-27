@@ -23,13 +23,13 @@ pub struct Index {
 /// Cubes the renderer still has to get.
 pub enum Change { All(Vec<gfx.Spot>), One { slot: u64, spot: gfx.Spot } }
 
-priv fn both(a: Aabb, b: Aabb) -> Aabb {
+fn both(a: Aabb, b: Aabb) -> Aabb {
     Aabb {
         min: v3(std.f32.min(a.min.x, b.min.x), std.f32.min(a.min.y, b.min.y), std.f32.min(a.min.z, b.min.z))
         max: v3(std.f32.max(a.max.x, b.max.x), std.f32.max(a.max.y, b.max.y), std.f32.max(a.max.z, b.max.z))
     }
 }
-priv fn touches(a: Aabb, b: Aabb) -> bool {
+fn touches(a: Aabb, b: Aabb) -> bool {
     a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y && a.min.z <= b.max.z && b.min.z <= a.max.z
 }
 /// Spreads 16 bits out to every third.
@@ -40,6 +40,8 @@ priv fn spread(v: u64) -> u64 {
     out = (out | (out << 4)) & 0x0c30_c30c_30c3
     (out | (out << 2)) & 0x2492_4924_9249
 }
+/// Where a point from 0 to 65535 each way comes in an order that keeps neighbours together.
+fn place_key(p: V3) -> u64 { spread(p.x.to_u64()) | (spread(p.y.to_u64()) << 1) | (spread(p.z.to_u64()) << 2) }
 priv fn shape(models: [Loaded], o: Object) -> Option<Aabb> {
     if o.model.is_empty() { return .None }
     if find(models, o.model) is .Some(i) { .Some(models[i].bounds) } else { .None }
@@ -56,7 +58,7 @@ pub fn Index.new(w: World, models: [Loaded]) -> Index {
     let keys: Vec<(u64, u32)> = Vec.with_capacity(n)
     for i in 0..n {
         let mid = out.boxes[i].min.add(out.boxes[i].max).times(0.5).sub(all.min).times(1.0 / step)
-        keys.push((spread(mid.x.to_u64()) | (spread(mid.y.to_u64()) << 1) | (spread(mid.z.to_u64()) << 2), i.to_u32()))
+        keys.push((place_key(mid), i.to_u32()))
     }
     keys.sort()
     for (_, i) in keys {
