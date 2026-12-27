@@ -96,8 +96,6 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
     let sight = out.sight()
     // Where each see-through part is, and how far away.
     let glass: Vec<(f32, gfx.MeshDraw)> = []
-    // The same for the rest.
-    let firm: Vec<(f32, gfx.MeshDraw)> = []
     let still: Vec<Option<u64>> = Vec.filled(models.len(), .None)
     for at in index.models {
         let o = w.objects[at]
@@ -132,10 +130,18 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                 glass.push((o.at.sub(camera.eye()).length(), gfx.MeshDraw { mesh: PATCH, look: .Patch, inst: gfx.MeshInst { model: transform(v3(o.at.x, under + 0.012, o.at.z), NO_TURN, v3(wide, 1.0, wide)), color: [0.004, 0.006, 0.009, 0.75 / (1.0 + up * 2.5)] } }))
             }
         }
+        // The parts in view, the nearest first, so what they cover costs less. A person's parts move with the joints and keep their order.
+        let spot = gfx.Spot { at: [o.at.x, o.at.y, o.at.z], turn: turn_y(o.turn), size: [o.size.x, o.size.y, o.size.z] }
+        let eye = camera.eye()
+        let parts: Vec<(u32, u64)> = Vec.with_capacity(one.materials.len())
         for k in 0..one.materials.len() {
-            // A person's parts move with the joints, and the rest of it is in view already.
-            if one.rig.is_none() && !sight.has(gfx.Spot { at: [o.at.x, o.at.y, o.at.z], turn: turn_y(o.turn), size: [o.size.x, o.size.y, o.size.z] }.ball(one.balls[k])) { continue }
-            if firm.len() + glass.len() == gfx.MOST_DRAWS { break }
+            if one.rig.is_some() { parts.push((0, k)); continue }
+            let ball = spot.ball(one.balls[k])
+            if sight.has(ball) { parts.push((std.f32.max(v3(ball.at[0], ball.at[1], ball.at[2]).sub(eye).length() - ball.r, 0.0).to_bits(), k)) }
+        }
+        if one.rig.is_none() { parts.sort() }
+        for (_, k) in parts {
+            if out.draws.len() + glass.len() == gfx.MOST_DRAWS { break }
             let m = one.materials[k]
             let inst = gfx.MeshInst { model: place, color: m.color, shade: m.shade, edge: m.edge, toon: [m.shift, m.sharpness, 0.0, 0.0], glow: m.glow }
             if m.look == .Toon && light is .Some((own, _)) {
@@ -164,15 +170,12 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                 mesh: one.mesh + k, picture: offset(m.picture, one.picture), shade_picture: offset(m.shade_picture, one.picture), outlined: m.outline > 0.0, pose, look: m.look, glow_picture: offset(m.glow_picture, one.picture), light_picture: offset(m.light_picture, one.picture)
                 inst
             }
-            let ball = gfx.Spot { at: [o.at.x, o.at.y, o.at.z], turn: turn_y(o.turn), size: [o.size.x, o.size.y, o.size.z] }.ball(one.balls[k])
+            if m.look != .Glass { out.draws.push(draw); continue }
+            let ball = spot.ball(one.balls[k])
             let far = v3(ball.at[0], ball.at[1], ball.at[2]).sub(camera.eye()).length()
-            if m.look == .Glass { glass.push((far, draw)) } else { firm.push((std.f32.max(far - ball.r, 0.0), draw)) }
+            glass.push((far, draw))
         }
     }
-    // The nearest first, so what it covers costs less.
-    let order = [(firm[i].0.to_bits(), i) for i in 0..firm.len()]
-    order.sort()
-    for (_, i) in order { out.draws.push(firm[i].1) }
     // The farthest first, so nearer glass goes over it.
     let order = [(glass[i].0.to_bits(), i) for i in 0..glass.len()]
     order.sort()
