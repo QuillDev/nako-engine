@@ -1,7 +1,7 @@
 // Starts the editor, loads its models, and adds held keys, other mouse buttons and touch.
 const KIND = { wheel: 2, move: 4, up: 5, key: 1, release: 100, grab: 101, lean: 102, look: 103, stop: 104, status: 105, city: 106, aim: 107, about: 108, town: 109, assets: 110, lost: 111 }
 // The cities that are models: the asset, where she starts and which way she faces in degrees.
-const TOWNS = { 'neo-tokyo': ['city.neo-tokyo.whole', -7, 0.3, 35, 226], 'neo-tokyo-corner': ['city.neo-tokyo.corner', -0.3, 0.1, 3, 180] }
+const TOWNS = { 'neo-tokyo': ['city.neo-tokyo.whole', -7, 0.3, 35, 226], 'neo-tokyo-corner': ['city.neo-tokyo.corner', -0.3, 0.1, 3, 180], lights: ['room.lights.colours', -1.3, 0.05, 5, 180] }
 const asked = new URLSearchParams(location.search).get('city'), city = Number(asked) || 0
 const town = Object.hasOwn(TOWNS, asked ?? '') ? asked : null
 const encoder = new TextEncoder()

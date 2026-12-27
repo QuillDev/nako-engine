@@ -15,6 +15,13 @@ pub fn town(place: str, model: str, at: V3, turn: f32) -> World {
         w.light = 1.35
         return w
     }
+    if place == "room.lights.colours" {
+        // Dark, with the corner's glow and light.
+        w.sky = .Some(0x07080a)
+        w.bloom = 0.8
+        w.light = 1.35
+        return w
+    }
     w.sky = .Some(0x001a1a)
     w.bloom = 1.6
     w.light = 0.6
