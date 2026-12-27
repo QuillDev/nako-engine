@@ -4,52 +4,25 @@ namespace editor
 @derive(Copy)
 enum Drag { None, Orbit, Pan, Axis { axis: u64, x: f32, y: f32, from: engine.V3 }, Ground { grab: engine.V3, from: engine.V3 } }
 
-/// `at` and `turn` are where the walker goes back to. `held` is forward, back, left and right. `is_free` is whether the pointer was given back.
-/// `before` and `after` are the game's last two steps. `body` and `pose` are what shows, somewhere between them. `jumps` counts presses.
-struct Play {
-    at: engine.V3, turn: f32, view: engine.Camera, who: u64, run: u64, body: engine.Body, pose: gfx.Pose = gfx.Pose {}, before: engine.Moment, after: engine.Moment, camera: engine.Follow
-    held: [bool; 4] = [false; 4], sprints: bool = false, walks: bool = false, is_free: bool = false, right: f32 = 0.0, ahead: f32 = 0.0, jumps: u64 = 0, input: engine.Input = engine.Input {}
-}
-
 const AXES: [u32; 3] = [0xef4444, 0x22c55e, 0x3b82f6]
 const GRAB: f32 = 9.0
 const BACKGROUND: u32 = 0x18181b
 
-/// The first person walks when the scene plays, or the first model when there is none.
-fn Editor.player(e: Editor) -> Option<u64> {
-    for i in e.index.models { if engine.find(e.models, e.world.objects[i].model) is .Some(m) && e.models[m].rig.is_some() { return .Some(i) } }
-    if e.index.models.is_empty() { .None } else { .Some(e.index.models[0]) }
-}
+fn Editor.player(e: Editor) -> Option<u64> { e.world.player(e.index, e.models) }
 
 fn Editor.toggle_play(mut e: Editor) {
     e.drag = .None
     e.typed = .None
     if e.play.take() is .Some(p) {
-        e.world.objects[p.who].at = p.at
-        e.world.objects[p.who].turn = p.turn
-        e.touch(p.who)
-        e.camera = p.view
+        p.leave(mut e.world, mut e.index, e.models, mut e.camera)
         e.orders.push(.Stop)
         return
     }
     let .Some(who) = e.player() else { return }
-    let body = e.world.body(who)
     e.runs += 1
-    let start = engine.Moment { run: e.runs, body }
+    e.is_free = false
     e.orders.push(.Start { game: engine.Game.new(e.world, e.models, e.index, who, e.runs) })
-    e.play = .Some(Play { at: e.world.objects[who].at, turn: e.world.objects[who].turn, view: e.camera, who, run: e.runs, body, before: start.clone(), after: start, camera: engine.Follow.new() })
-    // From behind her.
-    e.camera.yaw = body.turn + std.f32.PI
-    e.camera.pitch = 0.25
-    e.follow(0.0)
-}
-
-fn Editor.follow(mut e: Editor, dt: f32) {
-    let .Some(p) = e.play else { return }
-    let (next, b) = (p.clone(), e.index.boxes[p.who])
-    let head = p.body.at.add(engine.v3(0.0, (b.max.y - b.min.y) * 0.82, 0.0))
-    next.camera.tick(mut e.camera, head, e.world, e.models, e.index, dt)
-    e.play = .Some(move next)
+    e.play = .Some(engine.Play.new(e.world, e.index, e.models, mut e.camera, who, e.runs))
 }
 /// The mouse moved this far while the scene plays, in points.
 fn Editor.look(mut e: Editor, dx: f32, dy: f32) { if e.play.is_some() { e.camera.orbit(dx * 0.32, dy * 0.32) } }
@@ -57,61 +30,42 @@ fn Editor.zoom(mut e: Editor, steps: f32) {
     if e.play is .Some(p) { let next = p.clone(); next.camera.zoom(steps); e.play = .Some(move next) } else { e.camera.zoom(steps) }
 }
 /// Whether the mouse should turn the camera without a button.
-fn Editor.wants_pointer(e: Editor) -> bool { if e.play is .Some(p) { !p.is_free } else { false } }
-fn Editor.free_pointer(mut e: Editor, on: bool) { if e.play is .Some(p) { let next = p.clone(); next.is_free = on; e.play = .Some(move next) } }
-
-fn push(yes: bool, no: bool) -> f32 { (if yes { 1.0 } else { 0.0 }) - (if no { 1.0 } else { 0.0 }) }
+fn Editor.wants_pointer(e: Editor) -> bool { e.play.is_some() && !e.is_free }
+fn Editor.free_pointer(mut e: Editor, on: bool) { e.is_free = on }
 
 /// Call this with each step the game took, oldest first.
 fn Editor.saw(mut e: Editor, move m: engine.Moment) {
-    if e.play.take() is .Some(own) {
-        let p = move own
-        if m.run == p.run { p.before = std.mem.replace(mut p.after, move m) }
-        e.play = .Some(move p)
-    }
+    if e.play.take() is .Some(own) { let p = move own; p.saw(move m); e.play = .Some(move p) }
 }
 
 /// Call this once a frame, `dt` seconds after the last one. `now` is on the clock the game steps by, in nanoseconds.
 fn Editor.tick(mut e: Editor, dt: f32, now: u64) needs { gfx.Trace } {
     if dt <= 0.0 { return }
-    let camera = e.camera
     if e.play.take() is .Some(own) {
         let p = move own
-        let push_by = camera.ahead().times(push(p.held[0], p.held[1]) + p.ahead).add(camera.right().times(push(p.held[3], p.held[2]) + p.right))
-        let fast = if p.sprints { engine.SPRINT } else if p.walks { engine.WALK } else { engine.RUN }
-        // A diagonal is no faster, and a thumb that leans less goes slower.
-        let input = engine.Input { way: push_by.times(fast / std.f32.max(push_by.length(), 1.0)), jumps: p.jumps }
-        if input != p.input { p.input = input; e.orders.push(.Input { input }) }
+        if p.steer(e.camera) is .Some(input) { e.orders.push(.Input { input }) }
         gfx.Trace.start("Smooth steps")
         gfx.Trace.fact("Last game step in ms", p.after.ms)
-        let gap = if p.after.at > p.before.at { p.after.at - p.before.at } else { 0 }
-        let past = if now > p.after.at { now - p.after.at } else { 0 }
-        let engine.Moment { body, pose, .. } = p.before.towards(p.after, if gap == 0 { 1.0 } else { past.to_f32() / gap.to_f32() })
-        p.body = body
-        p.pose = move pose
-        e.world.objects[p.who].at = body.at
-        e.world.objects[p.who].turn = body.turn * 57.29578
-        e.touch(p.who)
-        e.play = .Some(move p)
+        p.show(mut e.world, mut e.index, e.models, now)
         gfx.Trace.stop()
+        gfx.Trace.start("Camera")
+        p.follow(mut e.camera, e.world, e.index, e.models, dt)
+        gfx.Trace.stop()
+        e.play = .Some(move p)
     }
-    gfx.Trace.start("Camera")
-    e.follow(dt)
-    gfx.Trace.stop()
 }
 
-/// Held keys walk while the scene plays. Keys go by the browser's names. False for ones it has no use for.
+/// Held keys walk while the scene plays. False for ones it has no use for.
 fn Editor.hold(mut e: Editor, key: str, is_down: bool) -> bool {
-    let .Some(p) = e.play else { return false }
-    let next = p.clone()
-    let way: u64 = match key { "w" | "ArrowUp" => 0, "s" | "ArrowDown" => 1, "a" | "ArrowLeft" => 2, "d" | "ArrowRight" => 3, " " => 4, "Shift" => 5, "c" => 6, _ => return false }
-    if way < 4 { next.held[way] = is_down } else if way == 5 { next.sprints = is_down } else if is_down && way == 4 { next.jumps += 1 } else if is_down { next.walks = !next.walks }
-    e.play = .Some(move next)
-    true
+    let .Some(own) = e.play.take() else { return false }
+    let p = move own
+    let used = p.hold(key, is_down)
+    e.play = .Some(move p)
+    used
 }
 /// Walks right and ahead by how far a thumb leans.
 fn Editor.lean(mut e: Editor, right: f32, ahead: f32) {
-    if e.play is .Some(p) { let next = p.clone(); next.right = right; next.ahead = ahead; e.play = .Some(move next) }
+    if e.play.take() is .Some(own) { let p = move own; p.lean(right, ahead); e.play = .Some(move p) }
 }
 /// Does what a key is for. False leaves it to a field or a button.
 fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
@@ -130,7 +84,7 @@ fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
 }
 fn Editor.let_go(mut e: Editor) {
     e.drag = .None
-    if e.play is .Some(p) { let next = p.clone(); next.held = [false; 4]; next.sprints = false; next.right = 0.0; next.ahead = 0.0; e.play = .Some(move next) }
+    if e.play.take() is .Some(own) { let p = move own; p.let_go(); e.play = .Some(move p) }
 }
 
 fn Editor.middle(e: Editor, i: u64) -> engine.V3 { let b = e.index.boxes[i]; b.min.add(b.max).times(0.5) }
@@ -254,7 +208,7 @@ fn Editor.frame(e: Editor, scale: f32) -> gfx.Frame needs { gfx.Trace } {
     let f = gfx.Frame.new(e.window.w.to_u32(), e.window.h.to_u32(), scale)
     f.clear(BACKGROUND)
     let v = e.view()
-    let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) && !p.pose.joints.is_empty() { .Some((p.who, p.pose.clone())) } else { .None }
+    let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) { p.acting() } else { .None }
     let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
     if w > 0 && h > 0 && f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting)) {
         let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([v.x, v.y, v.w, v.h]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})

@@ -65,6 +65,9 @@ priv fn offset(p: Option<u64>, by: u64) -> Option<u64> { if p is .Some(i) { .Som
 
 /// Where the lamps are compared, from the feet up.
 const CHEST: f32 = 1.15
+/// How thick someone's body is, and how far from its middle their own arms and hair reach, in metres.
+const THICK: f32 = 0.26
+const CLEAR: f32 = 0.6
 
 /// The light someone stands in, where a loaded place brings its own.
 fn World.light_on(w: World, index: Index, models: [Loaded], at: V3) -> Option<(Daylight, Vec<Lamp>)> {
@@ -145,7 +148,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
         for (_, k) in parts {
             if out.draws.len() + glass.len() == gfx.MOST_DRAWS { break }
             let m = one.materials[k]
-            let inst = gfx.MeshInst { model: place, color: m.color, shade: m.shade, edge: m.edge, toon: [m.shift, m.sharpness, 0.0, 0.0], glow: m.glow }
+            let inst = gfx.MeshInst { model: place, color: m.color, shade: m.shade, edge: m.edge, toon: [m.shift, m.sharpness, 0.0, if one.rig.is_some() { THICK } else { 0.0 }], glow: m.glow, rim: [0.0, 0.0, 0.0, if one.rig.is_some() { CLEAR } else { 0.0 }] }
             if m.look == .Toon && light is .Some((own, _)) {
                 let is_lit = if acting is .Some(a) { a.0 == at } else { false }
                 let (lit, dark) = if is_lit { own.base() } else { own.tint() }
@@ -154,7 +157,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                 let (rim, haze) = (own.rim(), linear(w.haze))
                 for c in 0..3u64 { inst.color[c] = m.color[c] * lit.axis(c); inst.shade[c] = m.shade[c] * dark.axis(c); inst.edge[c] = m.edge[c] * dark.axis(c) }
                 inst.glow = [rim.x, rim.y, rim.z, 0.0]
-                inst.rim = [own.side.x, own.side.y, own.side.z, 0.0]
+                inst.rim = [own.side.x, own.side.y, own.side.z, inst.rim[3]]
                 inst.air = [haze[0], haze[1], haze[2], w.thick]
             }
             if m.look != .Toon {

@@ -197,7 +197,7 @@ fn timed(log: gfx.Log) -> Vec<Part> {
 
 /// What the player sees, without the bar.
 fn view(e: editor.Editor, w: u32, h: u32) -> Option<gfx.Frame> needs { gfx.Trace } {
-    let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) && !p.pose.joints.is_empty() { .Some((p.who, p.pose.clone())) } else { .None }
+    let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) { p.acting() } else { .None }
     let f = gfx.Frame.new(w, h, 1.0)
     if !f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting)) { return .None }
     let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([0.0, 0.0, w.to_f32(), h.to_f32()]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})

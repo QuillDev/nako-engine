@@ -24,7 +24,9 @@ struct Editor {
     drag: Drag = .None
     /// Whether the window holds the pointer, so Escape gives it back first.
     is_held: bool = false
-    play: Option<Play> = .None
+    play: Option<engine.Play> = .None
+    /// Whether the pointer was given back while the scene plays.
+    is_free: bool = false
     /// What the host passes on to the game, wherever it runs, and how many times the scene has played.
     orders: Vec<engine.Order> = []
     runs: u64 = 0
