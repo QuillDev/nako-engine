@@ -1,0 +1,8 @@
+namespace editor.native
+
+test "only files changed on both sides clash" {
+    let mine = lines("scene.json\r\nassets/a b.vrm\n\n")
+    assert mine == ["scene.json", "assets/a b.vrm"]
+    assert shared(mine, lines("scene.json\nother.json\n")) == ["scene.json"]
+    assert shared(mine, lines("other.json\n")).is_empty()
+}

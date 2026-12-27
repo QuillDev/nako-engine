@@ -37,3 +37,7 @@ For the browser build (requires WebGL 2 and `assets/nako.vrm`):
 ```powershell
 $from = Join-Path $env:TEMP ('nako-engine-' + [guid]::NewGuid()); git clone -q --depth 1 -b windows https://github.com/QuillDev/nako-engine.git $from; if ($?) { iex (Get-Content -Raw "$from\install.ps1") }
 ```
+
+## Projects
+
+The editor opens the project in the folder it starts in: `scene.json`, and `assets` with its `registry.json`. Pull and Push sync that folder with the private `nako-project` repository through the PC's own git login. When both sides changed the same file, Pull asks whose to keep before it merges anything.

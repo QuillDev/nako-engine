@@ -1,7 +1,7 @@
 /// The editor's state and its panels.
 namespace editor
 
-pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Solid, Save, Play, Figures, Record, Keep, Inside { part: u64 }, Update }
+pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Solid, Save, Play, Figures, Record, Keep, Inside { part: u64 }, Update, Pull, Push, KeepMine, KeepTheirs, Cancel }
 
 struct Editor {
     paper: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
@@ -38,7 +38,17 @@ struct Editor {
     /// The version that is ready to install, and whether to install it now.
     update: str = ""
     wants_update: bool = false
+    /// Whether the scene lies in a project folder that Pull and Push can reach.
+    has_project: bool = false
+    /// Pull or Push is running.
+    is_busy: bool = false
+    /// Files changed here and in the project. Pull waits for a choice while there are any.
+    clash: Vec<str> = []
+    wants_sync: Option<Sync> = .None
 }
+
+@derive(Copy, Eq, Show)
+pub enum Sync { Pull, Push, KeepMine, KeepTheirs }
 
 const BAR: f32 = 52.0
 const LEFT: f32 = 200.0
@@ -124,7 +134,19 @@ fn Editor.on(mut e: Editor, msg: Msg) {
         .Record => e.record()
         .Keep => { e.wants_recording = true }
         .Update => { e.wants_update = true }
+        .Pull => e.sync(.Pull)
+        .Push => e.sync(.Push)
+        .KeepMine => e.sync(.KeepMine)
+        .KeepTheirs => e.sync(.KeepTheirs)
+        .Cancel => { e.clash = [] }
     }
+}
+
+fn Editor.sync(mut e: Editor, what: Sync) {
+    if e.is_busy { return }
+    e.clash = []
+    e.is_busy = true
+    e.wants_sync = .Some(what)
 }
 
 fn Editor.compose(mut e: Editor) needs { gfx.Trace } {
@@ -139,7 +161,19 @@ fn Editor.compose(mut e: Editor) needs { gfx.Trace } {
     }
     if e.play.is_none() { e.draw_panels() }
     if e.stats.is_on { gfx.Trace.start("Profiler"); e.draw_stats(); gfx.Trace.stop() }
+    if !e.clash.is_empty() { e.draw_clash() }
     gfx.Trace.stop()
+}
+
+/// Asks whose version of the files both sides changed should stay.
+fn Editor.draw_clash(mut e: Editor) {
+    let rows = std.num.min(e.clash.len(), 6)
+    let body = e.paper.modal(e.window, nako.ui.Modal { title: "Changed on both sides", body_h: rows.to_f32() * 24.0 + 62.0 }, .Cancel)
+    for i in 0..rows {
+        let text = if i == 5 && e.clash.len() > 6 { "and ${e.clash.len() - 5} more" } else { e.clash[i].clone() }
+        e.paper.write(nako.ui.spot(body.x, body.y + i.to_f32() * 24.0, body.w, 24.0), e.paper.short(text, 14.0, nako.ui.REGULAR, body.w), nako.ui.Type { size: 14.0, ink: nako.ui.GREY })
+    }
+    e.paper.answers(body.x + body.w, body.y + body.h - 38.0, 38.0, [(nako.ui.Button { label: "Use the project's" }, .KeepTheirs), (nako.ui.Button { label: "Keep mine", kind: .Main }, .KeepMine)])
 }
 
 fn Editor.draw_panels(mut e: Editor) {
@@ -165,6 +199,12 @@ fn Editor.draw_bar(mut e: Editor) {
     if e.play.is_some() { return }
     let save = nako.ui.Button { label: "Save" }
     e.paper.button(row.last(e.paper.button_width(save, 16.0)), save, .Save)
+    if e.has_project {
+        let push = nako.ui.Button { label: "Push", is_off: e.is_busy }
+        e.paper.button(row.last(e.paper.button_width(push, 16.0)), push, .Push)
+        let pull = nako.ui.Button { label: "Pull", is_off: e.is_busy }
+        e.paper.button(row.last(e.paper.button_width(pull, 16.0)), pull, .Pull)
+    }
     if !e.update.is_empty() {
         let update = nako.ui.Button { label: "Update to ${e.update}" }
         e.paper.button(row.last(e.paper.button_width(update, 16.0)), update, .Update)

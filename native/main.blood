@@ -31,7 +31,8 @@ fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.
             e.pointer_y = b
             match phase {
                 .Down => {
-                    if e.view().has(a, b) && !e.is_on_stats(a, b) {
+                    if e.is_busy { return }
+                    if e.clash.is_empty() && e.view().has(a, b) && !e.is_on_stats(a, b) {
                         scene.input(mut e, ui.Input.Focus { id: ui.NO_KEY })
                         e.press(a, b, button == left, button == middle || button == left && m.shift)
                     } else if button == left { scene.input(mut e, ui.Input.Down { x: a, y: b }) }
@@ -57,6 +58,8 @@ fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.
             // The kit's `cmd` is Control everywhere but macOS.
             let is_mac = std.os.target() is .MacOs
             let mods = ui.Mods { shift: m.shift, ctrl: is_mac && m.control, opt: m.alt, cmd: if is_mac { m.meta } else { m.control } }
+            if e.is_busy { return }
+            if !e.clash.is_empty() { if word == "Escape" { e.clash = [] }; return }
             if e.key(word, mods.cmd, !field(scene, scene.focused()).is_empty()) { return }
             if key is .Some(k) { scene.input(mut e, ui.Input.Key { key: named(k).1, mods }) }
             else if mods.cmd && letter is .Some(ch) { scene.input(mut e, ui.Input.Key { key: .Char { ch }, mods }) }
@@ -124,7 +127,25 @@ fn step(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.Win
     .Some(shown.is_some())
 }
 
-fn run(path: str, found: std.sync.Channel<Ready>) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
+fn read_assets() -> Option<str> needs { std.sys.Fs } {
+    // A new project folder has no assets yet.
+    if std.sys.Fs.exists("assets/registry.json") ?? false { (try std.sys.Fs.read_text("assets/registry.json")).ok() } else { .Some("{\"assets\":[]}") }
+}
+
+/// Shows the scene and assets that are in the folder now. False when they can't be read.
+fn reopen(path: str, mut e: editor.Editor, mut win: desktop.Window) -> bool needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? return false
+    let world = engine.World.load(text) ?? return false
+    let list = read_assets() ?? return false
+    let free = e.reopen(move world, list) ?? return false
+    for f in free {
+        for i in 0..f.meshes { let _ = win.mesh(f.mesh + i, gfx.Mesh {}) }
+        for i in 0..f.pictures { let _ = win.forget(f.picture + i) }
+    }
+    true
+}
+
+fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
     let e = editor.Editor {}
     if std.sys.Fs.exists(path) ?? false {
         let text = std.sys.Fs.read_text(path) ?? { std.sys.Stdio.eprintln("$path can't be opened"); return 1 }
@@ -134,9 +155,8 @@ fn run(path: str, found: std.sync.Channel<Ready>) -> u8 needs { desktop.Host, gf
     defer desktop.Window.close(move win)
     e.text = font(mut win) ?? { std.sys.Stdio.eprintln("Run this from the repository root"); return 2 }
     let _ = win.mesh(engine.CUBE, engine.cube())
-    // A new project folder has no assets yet.
-    let has_assets = std.sys.Fs.exists("assets/registry.json") ?? false
-    let list = if has_assets { std.sys.Fs.read_text("assets/registry.json") ?? { std.sys.Stdio.eprintln("assets/registry.json can't be opened"); return 2 } } else { "{\"assets\":[]}" }
+    let list = read_assets() ?? { std.sys.Stdio.eprintln("assets/registry.json can't be opened"); return 2 }
+    e.has_project = path == "scene.json"
     let bad = e.use_registry(list) ?? { std.sys.Stdio.eprintln("assets/registry.json isn't a list of assets"); return 2 }
     for id in bad { std.sys.Stdio.eprintln("assets/registry.json: $id can't be used") }
     e.sort_out()
@@ -182,6 +202,25 @@ fn run(path: str, found: std.sync.Channel<Ready>) -> u8 needs { desktop.Host, gf
             if nako.platform.replace_program(staged) { return RESTART }
             e.note = "Couldn't update"
         }
+        if e.wants_sync is .Some(what) {
+            e.wants_sync = .None
+            // A scene nobody touched mustn't clash with the project's on the first Pull.
+            let is_new = !(std.sys.Fs.exists(path) ?? false) && what != .Push && e.is_untouched()
+            if !is_new && (try std.sys.write_text(path, e.saved())).is_err() { e.is_busy = false; e.note = "Couldn't save" }
+            else {
+                e.note = if what == .Push { "Pushing" } else { "Pulling" }
+                let _ = errands.send(match what { .Pull => .Pull { side: .None }, .KeepMine => .Pull { side: .Some(.Mine) }, .KeepTheirs => .Pull { side: .Some(.Theirs) }, .Push => .Push })
+            }
+        }
+        if done.try_recv() is .Ok(came) {
+            e.is_busy = false
+            match came {
+                .Pushed => { e.note = "Pushed" }
+                .Pulled => { e.note = if reopen(path, mut e, mut win) { "Pulled" } else { "The project can't be opened" } }
+                .Clash { files } => { e.note = ""; e.clash = files.clone() }
+                .Failed { why } => { e.note = why.clone() }
+            }
+        }
         run_errand(mut e, mut win)
         let now = std.perf.now_ns()
         // A long pause counts as a short one, so nothing jumps.
@@ -192,7 +231,7 @@ fn run(path: str, found: std.sync.Channel<Ready>) -> u8 needs { desktop.Host, gf
         } else { provide { gfx.Trace.Off } { step(mut scene, mut e, mut shell, mut win, dt, scale) } }
         let .Some(shown) = shown else { return 3 }
         if e.is_measuring() && shown { e.measure(now.to_f64() / 1000000.0, gfx.Log.take(log), win.report(true)) }
-        wait = shown && e.play.is_none() && !e.stats.is_on && !scene.wants_frame_now()
+        wait = shown && !e.is_busy && e.play.is_none() && !e.stats.is_on && !scene.wants_frame_now()
     }
 }
 
@@ -204,15 +243,22 @@ fn start(path: str) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, s
     let home = std.path.join(nako.platform.config_root(), "NakoEngine")
     let asks = std.sync.Channel.new<Ask>(4)
     let found = std.sync.Channel.new<Ready>(4)
+    let errands = std.sync.Channel.new<Errand>(4)
+    let done = std.sync.Channel.new<Outcome>(4)
     let code = scope {
+        let worker = fork { run_project(errands, done) }
         let watcher = fork { if !version.is_empty() { watch_updates(version, home, asks, found) } }
-        let code = run(path, found)
+        let code = run(path, found, errands, done)
         asks.close()
+        errands.close()
+        worker.join_ok()
         watcher.join_ok()
         code
     }
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move found)
+    std.sync.Channel.release(move errands)
+    std.sync.Channel.release(move done)
     if code != RESTART { return code }
     if nako.platform.restart() { 0 } else { 1 }
 }
