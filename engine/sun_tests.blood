@@ -16,3 +16,10 @@ test "a house behind the camera still casts its shadow, and one far to the side 
     assert shades(suns[0], gfx.Ball { at: [0.0, 20.0, 6.0], r: 3.0 })
     assert !shades(suns[0], gfx.Ball { at: [90.0, 0.0, 0.0], r: 3.0 })
 }
+
+test "only a thing wholly inside a view is left out of the wider ones" {
+    let c = Camera { target: V3 {}, yaw: 0.0, pitch: 0.1, distance: 4.0 }
+    let sun = c.suns(1.777, v3(0.0, 1.0, 0.2))[0]
+    assert holds(sun, gfx.Ball { at: [0.0, 0.0, 0.0], r: 0.5 })
+    assert !holds(sun, gfx.Ball { at: [0.0, 0.0, 0.0], r: 30.0 })
+}

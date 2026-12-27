@@ -3,7 +3,7 @@ namespace engine
 
 /// How far ahead each view reaches, in metres.
 const REACH: [f32; 4] = [8.0, 24.0, 70.0, 220.0]
-/// Things this far towards the sun still cast a shadow.
+/// Things this far towards the sun still cast a shadow, and it reaches as far the other way.
 const BEHIND: f32 = 300.0
 
 /// A view for each of `REACH`, looking against `way`. They move by whole pixels, so edges don't crawl as the camera does.
@@ -21,7 +21,7 @@ pub fn Camera.suns(c: Camera, aspect: f32, way: V3) -> Vec<[f32; 16]> {
         let mid = c.eye().sub(c.back().times(far))
         let step = 2.0 * r / gfx.SUN_SIDE.to_f32()
         let (a, b, d) = (std.f32.round(mid.dot(x) / step) * step, std.f32.round(mid.dot(y) / step) * step, mid.dot(z))
-        let (k, deep) = (1.0 / r, 1.0 / (BEHIND + r))
+        let (k, deep) = (1.0 / r, 0.5 / BEHIND)
         out.push([x.x * k, y.x * k, 0.0 - z.x * deep, 0.0, x.y * k, y.y * k, 0.0 - z.y * deep, 0.0, x.z * k, y.z * k, 0.0 - z.z * deep, 0.0, 0.0 - a * k, 0.0 - b * k, (d + BEHIND) * deep, 1.0])
         from = to * 0.9
     }
@@ -35,6 +35,13 @@ fn shades(m: [f32; 16], b: gfx.Ball) -> bool {
     let at = apply(m, v3(b.at[0], b.at[1], b.at[2]))
     let r = b.r * k
     r * gfx.SUN_SIDE.to_f32() > 1.5 && std.f32.abs(at.x) < 1.0 + r && std.f32.abs(at.y) < 1.0 + r && at.z < 1.0 + b.r * deep
+}
+
+/// Whether a sharper view already holds all of a ball. Its shadow falls straight along the view, so no wider one needs it.
+fn holds(m: [f32; 16], b: gfx.Ball) -> bool {
+    let r = b.r * std.f32.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8])
+    let at = apply(m, v3(b.at[0], b.at[1], b.at[2]))
+    std.f32.abs(at.x) + r < 0.97 && std.f32.abs(at.y) + r < 0.97
 }
 
 /// `people` are the ones who are bent by a pose, and which.
@@ -58,6 +65,7 @@ fn World.casters(w: World, index: Index, models: [Loaded], suns: [[f32; 16]], pe
             let ball = if pose.is_some() { body } else { spot.ball(one.balls[k]) }
             for sun in 0..suns.len() {
                 if shades(suns[sun], ball) { out.push(gfx.Caster { mesh: one.mesh + k, sun, model, picture: if m.is_cut && m.picture is .Some(p) { .Some(p + one.picture) } else { .None }, pose }) }
+                if holds(suns[sun], ball) { break }
             }
         }
     }
