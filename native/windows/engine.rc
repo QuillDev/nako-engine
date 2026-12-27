@@ -1,3 +1,3 @@
 1 ICON "engine.ico"
 VERSION RCDATA "VERSION"
-INTER.PNG RCDATA "../../nako-ui/gallery-native/inter.png"
+INTER.PNG RCDATA "../../nako-native/gallery-native/inter.png"

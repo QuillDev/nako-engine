@@ -18,7 +18,7 @@ A small 3D engine and interactive scene editor written in [Blood](https://github
 Requires Blood 0.0.24.
 
 ```sh
-git submodule update --init renderer nako-ui platform
+git submodule update --init --recursive nako-native
 blood pkg fetch
 blood build editor.native.main -o build/editor
 build/editor scene.json
