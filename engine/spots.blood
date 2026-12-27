@@ -4,14 +4,20 @@ namespace engine
 /// `values` holds `SPOT` numbers for each place, along x and then z: light from all around, light from one side and the way to it,
 /// then the most colourful light nearby and the way to that.
 @derive(std.Json)
-pub struct Grid { x: f32 = 0.0, z: f32 = 0.0, step_x: f32 = 1.0, step_z: f32 = 1.0, wide: u64 = 0, deep: u64 = 0, values: Vec<f32> = [] }
+pub struct Grid { x: f32 = 0.0, z: f32 = 0.0, step_x: f32 = 1.0, step_z: f32 = 1.0, wide: u64 = 0, deep: u64 = 0, values: Vec<f32> = [], near: Vec<f32> = [] }
 const SPOT: u64 = 15
+/// `near` holds this many pairs for each place: which of the place's lamps shines there, and how much of it gets past walls. Unused ones have no light.
+const CLOSEST: u64 = 8
+
+/// A light at a place. A white wall `d` metres away that faces it shows `color / (d * d + size * size)`.
+@derive(std.Json, Copy)
+pub struct Lamp { at: V3 = V3 {}, size: f32 = 0.1, color: V3 = V3 {} }
 
 /// What falls on someone. The ways have length one, or nothing where no light comes from.
 @derive(Copy)
 pub struct Daylight { pub flat: V3, pub key: V3, pub way: V3, pub edge: V3, pub side: V3 }
 
-pub fn Grid.is_valid(g: Grid) -> bool { g.wide > 1 && g.deep > 1 && g.wide < 4096 && g.deep < 4096 && g.step_x > 0.0 && g.step_z > 0.0 && g.values.len() == g.wide * g.deep * SPOT }
+pub fn Grid.is_valid(g: Grid) -> bool { g.wide > 1 && g.deep > 1 && g.wide < 4096 && g.deep < 4096 && g.step_x > 0.0 && g.step_z > 0.0 && g.values.len() == g.wide * g.deep * SPOT && (g.near.is_empty() || g.near.len() == g.wide * g.deep * CLOSEST * 2) }
 
 /// How far outside the grid a place is.
 fn Grid.past(g: Grid, at: V3) -> f32 {
@@ -30,16 +36,56 @@ fn Grid.read(g: Grid, at: V3) -> Daylight {
     }
     Daylight { flat: v3(n[0], n[1], n[2]), key: v3(n[3], n[4], n[5]), way: v3(n[6], n[7], n[8]).unit(), edge: v3(n[9], n[10], n[11]), side: v3(n[12], n[13], n[14]).unit() }
 }
-/// The light at a place, from the grid it lies in or the nearest one.
-pub fn light_at(grids: [Grid], at: V3) -> Option<Daylight> {
+fn grid_at(grids: [Grid], at: V3) -> Option<u64> {
     let best: Option<(f32, u64)> = .None
     for i in 0..grids.len() {
         let far = grids[i].past(at)
         if best is .Some(b) && b.0 <= far { continue }
         best = .Some((far, i))
     }
-    best.map { move b => grids[b.1].read(at) }
+    best.map { move b => b.1 }
 }
+/// What is left of each lamp at a place. Between two places it changes evenly, so a lamp never pops in from behind a wall.
+pub fn lamps_at(grids: [Grid], lamps: [Lamp], at: V3) -> Vec<Lamp> {
+    let share: Vec<f32> = Vec.filled(lamps.len(), 0.0)
+    if grid_at(grids, at) is .Some(which) && !grids[which].near.is_empty() {
+        let g = grids[which]
+        let x = std.f32.clamp((at.x - g.x) / g.step_x, 0.0, (g.wide - 1).to_f32() - 0.001)
+        let z = std.f32.clamp((at.z - g.z) / g.step_z, 0.0, (g.deep - 1).to_f32() - 0.001)
+        let (i, k) = (x.to_u64(), z.to_u64())
+        let (u, v) = (x - i.to_f32(), z - k.to_f32())
+        for (a, b, part) in [(i, k, (1.0 - u) * (1.0 - v)), (i + 1, k, u * (1.0 - v)), (i, k + 1, (1.0 - u) * v), (i + 1, k + 1, u * v)] {
+            for c in 0..CLOSEST {
+                let from = ((b * g.wide + a) * CLOSEST + c) * 2
+                let one = std.f32.max(g.near[from], 0.0).to_u64()
+                if one < lamps.len() { share[one] = share[one] + g.near[from + 1] * part }
+            }
+        }
+    }
+    [Lamp { at: lamps[i].at, size: lamps[i].size, color: lamps[i].color.times(share[i]) } for i in 0..lamps.len() if share[i] > 0.0]
+}
+/// The strongest few at a place. One that is about to lose its turn has faded by then.
+pub fn strongest(lamps: [Lamp], at: V3) -> Vec<Lamp> {
+    let order: Vec<(u32, u64)> = []
+    for i in 0..lamps.len() {
+        let way = lamps[i].at.sub(at)
+        order.push(((brightness(lamps[i].color) / (way.dot(way) + lamps[i].size * lamps[i].size)).to_bits(), i))
+    }
+    order.sort()
+    let n = order.len()
+    let out: Vec<Lamp> = []
+    let next = if n > gfx.MOST_LAMPS { std.f32.from_bits(order[n - 1 - gfx.MOST_LAMPS].0) } else { 0.0f32 }
+    for k in 0..std.num.min(n, gfx.MOST_LAMPS) {
+        let (strong, i) = (std.f32.from_bits(order[n - 1 - k].0), order[n - 1 - k].1)
+        if strong < 0.0001 { break }
+        let left = std.f32.clamp((strong - next) / (strong * 0.25), 0.0, 1.0)
+        out.push(Lamp { at: lamps[i].at, size: lamps[i].size, color: lamps[i].color.times(left) })
+    }
+    out
+}
+
+/// The light at a place, from the grid it lies in or the nearest one.
+pub fn light_at(grids: [Grid], at: V3) -> Option<Daylight> { grid_at(grids, at).map { move i => grids[i].read(at) } }
 
 fn brightness(c: V3) -> f32 { c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722 }
 /// Keeps a light's hue but lets it leave grey by no more than `most`, so skin never turns green.
@@ -59,10 +105,17 @@ pub fn Daylight.tint(d: Daylight) -> (V3, V3) {
     // Skin in the shade is red already, so warm light may push it less.
     (calm(all, 0.14).times(lit), calm(d.flat, 0.08).times(std.f32.min(dark, lit * 0.9)))
 }
+/// How the eye takes in lamps at this much light: strongly in the dark, less where it is bright.
+pub fn Daylight.gain(d: Daylight) -> f32 { let all = brightness(d.flat.add(d.key)); 1.15 * seen(all) / (all + 0.12) }
+/// The dim, even light under the lamps, lit and shaded.
+pub fn Daylight.base(d: Daylight) -> (V3, V3) {
+    let k = 0.4 + 0.3 * brightness(d.flat) / (brightness(d.flat) + 0.12)
+    (calm(d.flat, 0.2).times(k), calm(d.flat, 0.2).times(k * 0.82))
+}
 /// The light along the edges, bright enough to show and never brighter than a sign.
 pub fn Daylight.rim(d: Daylight) -> V3 {
     let most = std.f32.max(d.edge.x, std.f32.max(d.edge.y, d.edge.z))
     if most < 0.00001 { return V3 {} }
     // In bright light it stands out less, as it would to the eye.
-    d.edge.times(1.0 / (most + 0.03) / (1.0 + brightness(d.flat) * 1.5))
+    d.edge.times(0.45 / (most + 0.03) / (1.0 + brightness(d.flat) * 1.5))
 }

@@ -2,7 +2,7 @@
 namespace engine
 
 /// A model whose meshes and pictures are with the renderer, starting at these slots.
-pub struct Loaded { pub name: str, pub mesh: u64, pub picture: u64, pub pictures: u64, pub materials: Vec<Material>, pub bounds: Aabb, pub balls: Vec<gfx.Ball> = [], pub solid: Solid = Solid {}, pub rig: Option<Rig> = .None, pub still: gfx.Pose = gfx.Pose {}, pub light: Vec<Grid> = [] }
+pub struct Loaded { pub name: str, pub mesh: u64, pub picture: u64, pub pictures: u64, pub materials: Vec<Material>, pub bounds: Aabb, pub balls: Vec<gfx.Ball> = [], pub solid: Solid = Solid {}, pub rig: Option<Rig> = .None, pub still: gfx.Pose = gfx.Pose {}, pub light: Vec<Grid> = [], pub lamps: Vec<Lamp> = [] }
 
 /// The mesh slots of the cube and of the shadow under someone. Models go after them.
 pub const CUBE: u64 = 0
@@ -35,9 +35,9 @@ priv fn corner(m: gfx.Mesh, i: u64) -> V3 { let p = m.points[m.indices[i].to_u64
 
 /// Splits a model into what the editor keeps and what goes to the renderer, or nothing when the slots run out.
 pub fn Model.place(move m: Model, name: str, mesh: u64, picture: u64) -> Option<(Loaded, Vec<gfx.Mesh>, Vec<paint.Bitmap>)> {
-    let Model { parts, pictures, bounds, rig, light } = m
+    let Model { parts, pictures, bounds, rig, light, lamps } = m
     if mesh + parts.len() > gfx.MESHES || picture + pictures.len() > gfx.PICTURES { return .None }
-    let one = Loaded { name: name.clone(), mesh, picture, pictures: pictures.len(), materials: [], bounds, still: if rig is .Some(r) { r.still() } else { gfx.Pose {} }, rig: move rig, light: move light }
+    let one = Loaded { name: name.clone(), mesh, picture, pictures: pictures.len(), materials: [], bounds, still: if rig is .Some(r) { r.still() } else { gfx.Pose {} }, rig: move rig, light: move light, lamps: move lamps }
     let meshes: Vec<gfx.Mesh> = []
     let tris: Vec<Tri> = []
     for p in move parts {
@@ -63,10 +63,22 @@ priv fn linear(rgb: u32) -> [f32; 4] {
 }
 priv fn offset(p: Option<u64>, by: u64) -> Option<u64> { if p is .Some(i) { .Some(i + by) } else { .None } }
 
+/// Where the lamps are compared, from the feet up.
+const CHEST: f32 = 1.15
+
 /// The light someone stands in, where a loaded place brings its own.
-fn World.light_on(w: World, index: Index, models: [Loaded], at: V3) -> Option<Daylight> {
-    for i in index.models { if find(models, w.objects[i].model) is .Some(m) && !models[m].light.is_empty() { return light_at(models[m].light, at.sub(w.objects[i].at)) } }
-    .None
+fn World.light_on(w: World, index: Index, models: [Loaded], at: V3) -> Option<(Daylight, Vec<Lamp>)> {
+    for i in index.models {
+        let .Some(m) = find(models, w.objects[i].model) else { continue }
+        if models[m].light.is_empty() { continue }
+        let by = w.objects[i].at
+        let own = light_at(models[m].light, at.sub(by)) ?? return .None
+        let lamps = [Lamp { at: l.at.add(by), size: l.size, color: l.color } for l in lamps_at(models[m].light, models[m].lamps, at.sub(by))]
+        return .Some((own, strongest(lamps, at.add(v3(0.0, CHEST, 0.0)))))
+    }
+    if w.lamps.is_empty() { return .None }
+    let up = v3(0.0, 1.0, 0.0)
+    .Some((Daylight { flat: v3(0.04, 0.04, 0.045), key: V3 {}, way: up, edge: V3 {}, side: up }, strongest(w.lamps, at.add(v3(0.0, CHEST, 0.0)))))
 }
 /// How high the ground is under a place, if it is close.
 fn World.ground(w: World, index: Index, models: [Loaded], at: V3) -> Option<f32> {
@@ -103,10 +115,14 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                 pose = still[i]
             }
         }
-        let light: Option<Daylight> = if one.rig.is_some() { w.light_on(index, models, o.at) } else { .None }
-        if light is .Some(own) {
-            // The one who moves is lit from her own side.
-            if acting is .Some(a) && a.0 == at { out.sun = [own.way.x, own.way.y, own.way.z, 0.0] }
+        let light: Option<(Daylight, Vec<Lamp>)> = if one.rig.is_some() { w.light_on(index, models, o.at) } else { .None }
+        if light is .Some((own, lamps)) {
+            // The scene has one set of lamps, and it goes to the one who moves.
+            if acting is .Some(a) && a.0 == at {
+                out.sun = [own.way.x, own.way.y, own.way.z, 0.0]
+                let k = own.gain()
+                out.lamps = [gfx.Lamp { at: [l.at.x, l.at.y, l.at.z], size: std.f32.max(l.size, 0.3), color: [l.color.x * k, l.color.y * k, l.color.z * k] } for l in lamps]
+            }
             if w.ground(index, models, o.at) is .Some(under) {
                 // Softer and fainter the higher she jumps.
                 let up = std.f32.max(o.at.y - under, 0.0)
@@ -120,8 +136,11 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
             if out.draws.len() + glass.len() == gfx.MOST_DRAWS { break }
             let m = one.materials[k]
             let inst = gfx.MeshInst { model: place, color: m.color, shade: m.shade, edge: m.edge, toon: [m.shift, m.sharpness, 0.0, 0.0], glow: m.glow }
-            if m.look == .Toon && light is .Some(own) {
-                let (lit, dark) = own.tint()
+            if m.look == .Toon && light is .Some((own, _)) {
+                let is_lit = if acting is .Some(a) { a.0 == at } else { false }
+                let (lit, dark) = if is_lit { own.base() } else { own.tint() }
+                // The painted shade of skin is red, as if in daylight.
+                inst.toon[2] = 0.6
                 let (rim, haze) = (own.rim(), linear(w.haze))
                 for c in 0..3u64 { inst.color[c] = m.color[c] * lit.axis(c); inst.shade[c] = m.shade[c] * dark.axis(c); inst.edge[c] = m.edge[c] * dark.axis(c) }
                 inst.glow = [rim.x, rim.y, rim.z, 0.0]

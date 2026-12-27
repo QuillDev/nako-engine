@@ -28,6 +28,8 @@ pub struct World {
     /// The colour far things fade into, and how much of it each metre adds.
     pub haze: u32 = 0
     pub thick: f32 = 0.0
+    /// Lights for the people here, where no loaded place brings its own.
+    pub lamps: Vec<Lamp> = []
     pub sun: V3 = V3 { x: 0.41, y: 0.73, z: 0.547 }
 }
 

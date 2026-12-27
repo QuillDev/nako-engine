@@ -26,7 +26,7 @@ pub struct Material {
     pub wet: f32 = 0.0
 }
 /// `rig` is for a person. Anything else stays as the file has it.
-pub struct Model { pub parts: Vec<Part>, pub pictures: Vec<paint.Bitmap>, pub bounds: Aabb, pub rig: Option<Rig> = .None, pub light: Vec<Grid> = [] }
+pub struct Model { pub parts: Vec<Part>, pub pictures: Vec<paint.Bitmap>, pub bounds: Aabb, pub rig: Option<Rig> = .None, pub light: Vec<Grid> = [], pub lamps: Vec<Lamp> = [] }
 
 @derive(std.Json)
 struct BufferView { @std.Json(rename: "byteOffset") offset: u64 = 0, @std.Json(rename: "byteLength") length: u64 = 0, @std.Json(rename: "byteStride") stride: u64 = 0 }
@@ -104,7 +104,7 @@ struct SpringEntry { joints: Vec<SpringJoint> = [], @std.Json(rename: "colliderG
 struct Springs { colliders: Vec<ColliderEntry> = [], @std.Json(rename: "colliderGroups") groups: Vec<ColliderGroup> = [], springs: Vec<SpringEntry> = [] }
 /// Our own addition to glTF.
 @derive(std.Json)
-struct Spots { grids: Vec<Grid> = [] }
+struct Spots { grids: Vec<Grid> = [], lamps: Vec<Lamp> = [] }
 @derive(std.Json)
 struct Extras { @std.Json(rename: "NAKO_light_spots") spots: Option<Spots> = .None, @std.Json(rename: "VRMC_vrm") vrm: Option<Vrm> = .None, @std.Json(rename: "VRMC_springBone") springs: Option<Springs> = .None }
 @derive(std.Json)
@@ -295,6 +295,7 @@ pub fn Model.read(file: [u8]) -> Model fails { BadModel } {
     if g.extensions.spots is .Some(s) {
         for one in s.grids { if !one.is_valid() { fail bad("The model's light can't be read") } }
         out.light = s.grids.clone()
+        out.lamps = s.lamps.clone()
     }
     out
 }
