@@ -4,3 +4,6 @@
 [submodule "nako-ui"]
 	path = nako-ui
 	url = https://github.com/QuillDev/nako-ui.git
+[submodule "platform"]
+	path = platform
+	url = https://github.com/QuillDev/nako-platform.git
