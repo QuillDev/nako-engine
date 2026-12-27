@@ -18,7 +18,8 @@ pub struct RigNode { pub parent: Option<u64>, pub at: V3 }
 pub struct Joint { pub node: u64, pub bind: [f32; 16] }
 
 /// Hair, a tail or cloth. Each link swings around its node and drags the next one along.
-pub struct Spring { pub links: Vec<Link>, pub colliders: Vec<u64> }
+/// `sunk` is how deep each part of each link rests inside each collider, as `Rig.sink` finds it. Zero or less.
+pub struct Spring { pub links: Vec<Link>, pub colliders: Vec<u64>, pub sunk: Vec<f32> = [] }
 /// `arm` goes from the node to the next one at rest.
 @derive(Copy)
 pub struct Link { pub node: u64, pub arm: V3, pub stiffness: f32, pub drag: f32, pub pull: V3, pub radius: f32 }
@@ -100,13 +101,47 @@ fn Collider.middle(c: Collider, r: Rig, s: Stand, p: V3) -> V3 {
     a.add(along.times(std.f32.clamp(p.sub(a).dot(along) / long, 0.0, 1.0)))
 }
 
-/// Extra room around a limb. Cloth hangs between its links, where nothing holds it off the leg.
-const CLEAR: f32 = 0.014
+/// The parts of a link that colliders push on: its end, then its middle, which a round leg can push through while the end is clear.
+const PARTS: [f32; 2] = [1.0, 0.5]
+
+/// How far a point is outside a collider, less than zero when it is inside.
+fn Collider.gap(c: Collider, r: Rig, s: Stand, p: V3, radius: f32) -> f32 {
+    p.sub(c.middle(r, s, p)).length() - c.radius - radius
+}
+
+/// Notes how the clothes sit when nothing moves, so colliders never push them out of the shape they were made in.
+pub fn Rig.sink(mut r: Rig) {
+    let s = r.stand()
+    for n in 0..r.springs.len() {
+        let sunk: Vec<f32> = []
+        for l in r.springs[n].links { for part in PARTS { for i in r.springs[n].colliders {
+            sunk.push(std.f32.min(0.0, r.colliders[i].gap(r, s, r.nodes[l.node].at.add(l.arm.times(part)), l.radius)))
+        } } }
+        r.springs[n].sunk = move sunk
+    }
+}
+
+/// How much of its resting fit a collider keeps: all of it while it is turned as the body is, and none once it has swung `SWUNG` radians.
+const SWUNG: f32 = 0.8
+fn resting(body: [f32; 4], limb: [f32; 4]) -> f32 {
+    let q = turn_after(turn_back(body), limb)
+    1.0 - ramp(2.0 * std.f32.hypot(std.f32.hypot(q[0], q[1]), q[2]), 0.0, SWUNG)
+}
+
+/// How far a point must go along `way` to be `far` from a limb it is `off` from. Going straight off the limb instead would part cloth around it.
+fn leave(off: V3, way: V3, far: f32) -> f32 {
+    let along = off.dot(way)
+    std.f32.sqrt(std.f32.max(0.0, along * along + far * far - off.dot(off))) - along
+}
 
 /// Swings every spring for `dt` seconds, as VRM describes it, and turns its nodes to follow.
 fn Rig.swing(r: Rig, mut s: Stand, mut w: Sway, dt: f32) {
     let k: u64 = 0
     for one in r.springs {
+        let sunk: u64 = 0
+        let body: Option<u64> = if one.links.is_empty() { .None } else { r.nodes[one.links[0].node].parent }
+        let held = if body is .Some(b) { s.turn[b] } else { NO_TURN }
+        let calm: Vec<f32> = [resting(held, s.turn[r.colliders[i].node]) for i in one.colliders]
         for l in one.links {
             s.settle_one(r, l.node)
             let at = s.at[l.node]
@@ -114,13 +149,18 @@ fn Rig.swing(r: Rig, mut s: Stand, mut w: Sway, dt: f32) {
             let long = l.arm.length()
             let next = w.now[k].add(w.now[k].sub(w.was[k]).times(1.0 - l.drag)).add(still.unit().times(l.stiffness * dt)).add(l.pull.times(dt))
             next = at.add(next.sub(at).unit().times(long))
-            // The end, then the middle, which a round leg can push through while the end is clear.
-            for part in [1.0f32, 0.5] { for i in one.colliders {
-                let c = r.colliders[i]
+            // Where the link hangs, seen from the body.
+            let out = if body is .Some(b) { v3(r.nodes[l.node].at.x + l.arm.x - r.nodes[b].at.x, 0.0, r.nodes[l.node].at.z + l.arm.z - r.nodes[b].at.z).unit() } else { V3 {} }
+            let way = turned(held, out)
+            for part in PARTS { for n in 0..one.colliders.len() {
+                let c = r.colliders[one.colliders[n]]
                 let p = at.add(next.sub(at).times(part))
+                let gap = c.gap(r, s, p, l.radius) - one.sunk[sunk] * calm[n]
+                sunk += 1
+                if gap >= 0.0 { continue }
                 let off = p.sub(c.middle(r, s, p))
-                let gap = off.length() - c.radius - l.radius - (if c.from == c.to { 0.0 } else { CLEAR })
-                if gap < 0.0 { next = at.add(next.sub(off.unit().times(gap / part)).sub(at).unit().times(long)) }
+                let by = if c.from == c.to || body.is_none() { off.unit().times(0.0 - gap) } else { way.times(leave(off, way, off.length() - gap)) }
+                next = at.add(next.add(by.times(1.0 / part)).sub(at).unit().times(long))
             } }
             w.was[k] = w.now[k]
             w.now[k] = next
