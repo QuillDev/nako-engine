@@ -73,7 +73,8 @@ fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver } {
         let .Some((one, meshes, pictures)) = engine.Model.place(move model, m.id, place.mesh, place.picture) else { r.error = "No room left for ${m.id}"; return [] }
         let (mesh, picture) = (place.mesh, place.picture)
         for x in move meshes { let _ = own.mesh(mesh, move x); mesh += 1 }
-        for x in move pictures { let _ = own.upload(picture, move x); picture += 1 }
+        let fine = one.rig.is_none()
+        for x in move pictures { let _ = own.upload(picture, move x, fine); picture += 1 }
         models.push(move one)
     }
     let world = if job.city > 0 { engine.city(job.city, "") } else { job.world.clone() }
@@ -85,12 +86,17 @@ fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver } {
         }
     }
     let camera = engine.Camera { target: job.target, yaw: job.yaw, pitch: job.pitch, distance: job.distance }
+    // The first person counts as the player, who is lit from her own side.
+    let acting: Option<(u64, gfx.Pose)> = .None
+    for i in 0..world.objects.len() {
+        for m in models { if acting.is_none() && m.rig.is_some() && m.name == world.objects[i].model { acting = .Some((i, m.still.clone())) } }
+    }
     let held: Option<gfx.Renderer> = .None
     let png: Vec<u8> = []
     for i in 0..WARM + job.frames {
         let start = std.perf.now_ns()
         let f = gfx.Frame.new(w, h, 1.0)
-        if !f.scene(world.scene(index, models, camera, w, h, BACKGROUND, .None)) { r.error = "The scene was refused"; break }
+        if !f.scene(world.scene(index, models, camera, w, h, BACKGROUND, acting.clone())) { r.error = "The scene was refused"; break }
         let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([0.0, 0.0, w.to_f32(), h.to_f32()]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})
         if gfx.show(mut held, .Fastest, f, mut own, w, h) != .Some(true) { r.error = "The renderer couldn't draw it"; break }
         if held is .Some(d) {
