@@ -56,11 +56,13 @@ fn seen(light: f32) -> f32 { 0.4 + 0.6 * light / (light + 0.14) }
 pub fn Daylight.tint(d: Daylight) -> (V3, V3) {
     let all = d.flat.add(d.key)
     let (lit, dark) = (seen(brightness(all)), seen(brightness(d.flat) * 1.6))
-    (calm(all, 0.16).times(lit), calm(d.flat, 0.2).times(std.f32.min(dark, lit * 0.9)))
+    // Skin in the shade is red already, so warm light may push it less.
+    (calm(all, 0.14).times(lit), calm(d.flat, 0.08).times(std.f32.min(dark, lit * 0.9)))
 }
 /// The light along the edges, bright enough to show and never brighter than a sign.
 pub fn Daylight.rim(d: Daylight) -> V3 {
     let most = std.f32.max(d.edge.x, std.f32.max(d.edge.y, d.edge.z))
     if most < 0.00001 { return V3 {} }
-    d.edge.times(0.9 / (most + 0.04))
+    // In bright light it stands out less, as it would to the eye.
+    d.edge.times(1.0 / (most + 0.03) / (1.0 + brightness(d.flat) * 1.5))
 }
