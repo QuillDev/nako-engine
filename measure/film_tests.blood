@@ -9,3 +9,8 @@ test "the camera takes the short way around" {
 test "a step lasts at least one frame" {
     assert count(Step { seconds: 0.0 }, 60) == 1 && count(Step { seconds: 1.5 }, 60) == 90
 }
+
+test "ffmpeg lies one folder above the custom tools, however the path is written" {
+    assert beside("C:\\nanode\\tools\\custom\\engine-measure.exe") == "C:/nanode/tools/ffmpeg.exe"
+    assert beside("/home/me/tools/custom/measure") == "/home/me/tools/ffmpeg.exe"
+}

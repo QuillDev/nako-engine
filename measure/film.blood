@@ -2,10 +2,10 @@
 namespace measure
 
 /// `hold` and `press` name keys as the game does: "w", "a", "s", "d", "Shift", " " and "c".
-/// `turn` and `tilt` move the camera by that many degrees over the step. `to` walks to a place, x and z,
+/// `turn` and `tilt` move the camera by that many degrees over the step. `zoom` is turns of the mouse wheel, and less than 0 comes closer. `to` walks to a place, x and z,
 /// and ends the step on arrival, so `seconds` is only how long it may take.
 @derive(std.Json)
-struct Step { seconds: f32 = 1.0, hold: Vec<str> = [], press: Vec<str> = [], turn: f32 = 0.0, tilt: f32 = 0.0, to: Vec<f32> = [] }
+struct Step { seconds: f32 = 1.0, hold: Vec<str> = [], press: Vec<str> = [], turn: f32 = 0.0, tilt: f32 = 0.0, zoom: f32 = 0.0, to: Vec<f32> = [] }
 
 const NEAR: f32 = 0.2
 const LONGEST: f32 = 180.0
@@ -28,9 +28,11 @@ fn is_film(all: [u8]) -> bool {
 /// nanode keeps ffmpeg one folder above its custom tools. Anywhere else the one on the path has to do.
 fn ffmpeg() -> str needs { std.sys.Process, std.sys.Fs } {
     let own = std.sys.Process.self_path() ?? return "ffmpeg"
-    let beside = std.path.join(std.path.parent(std.path.parent(own) ?? "") ?? "", "ffmpeg.exe")
-    if std.sys.Fs.exists(beside) ?? false { beside } else { "ffmpeg" }
+    let near = beside(own)
+    if std.sys.Fs.exists(near) ?? false { near } else { "ffmpeg" }
 }
+/// `std.path` only knows forward slashes, and Windows takes those too.
+fn beside(own: str) -> str { std.path.join(std.path.parent(std.path.parent(own.replace("\\", "/")) ?? "") ?? "", "ffmpeg.exe") }
 
 fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.sys.Process, std.sys.Fs } {
     let .Some((text, from)) = split(all) else { r.error = "The input is cut short"; return [] }
@@ -76,6 +78,7 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
         let frames = count(s, job.fps)
         for k in s.press { let _ = e.hold(k, true) }
         for k in s.hold { let _ = e.hold(k, true) }
+        e.zoom(s.zoom)
         let is_there = s.to.len() != 2
         for _ in 0..frames {
             if s.to.len() == 2 {
