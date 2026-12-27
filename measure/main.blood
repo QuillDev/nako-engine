@@ -1,0 +1,128 @@
+/// measure INPUT OUTPUT. Both files are a length in four bytes, little end first, that much JSON, then plain bytes.
+/// After the input's JSON come its models. After the output's comes the picture as a PNG. tools/measure.py makes and reads them.
+namespace measure
+
+/// A model's id in the scene, and how many bytes its file has.
+@derive(std.Json)
+struct Piece { id: str, size: u64 }
+/// `city` makes a city of that many cubes instead of drawing `world`.
+@derive(std.Json)
+struct Job {
+    width: u32 = 1920
+    height: u32 = 1080
+    frames: u64 = 300
+    target: engine.V3 = engine.V3 { x: 0.0, y: 0.9, z: 0.0 }
+    yaw: f32 = 0.5
+    pitch: f32 = 0.3
+    distance: f32 = 5.0
+    city: u64 = 0
+    world: engine.World = engine.World {}
+    models: Vec<Piece> = []
+}
+@derive(std.Json)
+struct Part { name: str, ms: f32 }
+/// `frame_ms` is from starting a frame to the graphics card finishing it, and `gpu_ms` the card's share. -1 when unknown.
+@derive(std.Json)
+struct Result {
+    error: str = ""
+    card: str = ""
+    samples: u32 = 0
+    calls: u64 = 0
+    triangles: u64 = 0
+    spots: u64 = 0
+    frame_ms: Vec<f32> = []
+    gpu_ms: Vec<f32> = []
+    parts: Vec<Part> = []
+}
+
+/// Frames that warm the card up and aren't counted.
+const WARM: u64 = 30
+const BACKGROUND: u32 = 0x18181b
+
+fn split(all: [u8]) -> Option<(str, u64)> {
+    if all.len() < 4 { return .None }
+    let n = all[0].to_u64() | (all[1].to_u64() << 8) | (all[2].to_u64() << 16) | (all[3].to_u64() << 24)
+    if n > all.len() - 4 { return .None }
+    .Some((std.text.from_utf8_lossy(all[4..4 + n]).clone(), 4 + n))
+}
+fn join(json: str, rest: [u8]) -> Vec<u8> {
+    let n = json.len()
+    let out = std.bytes.Bytes.with_capacity(4 + n + rest.len())
+    out.push_bytes([(n & 255).to_u8(), ((n >> 8) & 255).to_u8(), ((n >> 16) & 255).to_u8(), ((n >> 24) & 255).to_u8()])
+    out.push_bytes(std.bytes.of_str(json))
+    out.push_bytes(rest)
+    out.view_of().to_vec()
+}
+
+fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver, vulkan.Driver, std.Unsafe } {
+    let .Some((text, from)) = split(all) else { r.error = "The input is cut short"; return [] }
+    let job = std.json.decode<Job>(text) ?? { r.error = "The input can't be read"; return [] }
+    let (w, h) = (job.width, job.height)
+    if w == 0 || h == 0 || w > 7680 || h > 4320 || job.frames == 0 || job.frames > 10_000 || job.city > 1_000_000 { r.error = "The size or the number of frames is out of range"; return [] }
+    let own = gfx.Resources.new()
+    let _ = own.mesh(engine.CUBE, engine.cube())
+    let models: Vec<engine.Loaded> = []
+    let at = from
+    for m in job.models {
+        if m.size > all.len() - at { r.error = "The input is cut short"; return [] }
+        let model = engine.Model.read(all[at..at + m.size]) catch { engine.BadModel { why } => { r.error = "${m.id}: $why"; return [] } }
+        at += m.size
+        let taken = [one.slots() for one in models]
+        let .Some(place) = engine.room(taken, model.parts.len(), model.pictures.len()) else { r.error = "No room left for ${m.id}"; return [] }
+        let .Some((one, meshes, pictures)) = engine.Model.place(move model, m.id, place.mesh, place.picture) else { r.error = "No room left for ${m.id}"; return [] }
+        let (mesh, picture) = (place.mesh, place.picture)
+        for x in move meshes { let _ = own.mesh(mesh, move x); mesh += 1 }
+        for x in move pictures { let _ = own.upload(picture, move x); picture += 1 }
+        models.push(move one)
+    }
+    let world = if job.city > 0 { engine.city(job.city, "") } else { job.world.clone() }
+    let index = engine.Index.new(world, models)
+    for c in index.changes(world) {
+        match c {
+            .All(spots) => { let _ = own.crowd(engine.CUBES, spots.clone()) }
+            .One { slot, spot } => { let _ = own.respot(engine.CUBES, slot, [spot]) }
+        }
+    }
+    let camera = engine.Camera { target: job.target, yaw: job.yaw, pitch: job.pitch, distance: job.distance }
+    let held: Option<gfx.Renderer> = .None
+    let png: Vec<u8> = []
+    for i in 0..WARM + job.frames {
+        let start = std.perf.now_ns()
+        let f = gfx.Frame.new(w, h, 1.0)
+        if !f.scene(world.scene(index, models, camera, w, h, BACKGROUND, .None)) { r.error = "The scene was refused"; break }
+        let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([0.0, 0.0, w.to_f32(), h.to_f32()]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})
+        if gfx.show(mut held, .Fastest, f, mut own, w, h) != .Some(true) { r.error = "Vulkan couldn't draw it"; break }
+        if held is .Some(d) {
+            d.wait()
+            if i < WARM { continue }
+            r.frame_ms.push((std.perf.now_ns() - start).to_f32() / 1000000.0)
+            let said = d.report(true)
+            r.gpu_ms.push(said.gpu_ms ?? -1.0)
+            if i + 1 < WARM + job.frames { continue }
+            r.card = said.card.clone()
+            r.samples = said.samples
+            r.calls = said.calls ?? 0
+            r.triangles = said.triangles ?? 0
+            r.spots = said.spots ?? 0
+            r.parts = [Part { name: p.name.clone(), ms: p.ms } for p in said.passes]
+            let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+            if (vulkan.picture(d, mut pixels) ?? 0) == 0 { r.error = "The picture couldn't be read back"; break }
+            for k in 0..pixels.len() / 4 { let b = pixels[k * 4]; pixels[k * 4] = pixels[k * 4 + 2]; pixels[k * 4 + 2] = b; pixels[k * 4 + 3] = 255 }
+            png = image.png_encode(image.Image { w, h, pixels: move pixels }) ?? { r.error = "The picture couldn't be packed"; break }
+        }
+    }
+    if move held is .Some(d) { gfx.Renderer.close(move d) }
+    png
+}
+
+/// A scene that can't be drawn still writes a result, which says why.
+fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, gfx.Driver, vulkan.Driver, std.Unsafe } {
+    let (.Some(from), .Some(to)) = (std.sys.Env.arg(0), std.sys.Env.arg(1)) else { std.sys.Stdio.eprintln("measure INPUT OUTPUT"); return 2 }
+    let all = std.sys.Fs.read(from) ?? { std.sys.Stdio.eprintln("$from can't be opened"); return 1 }
+    let r = Result {}
+    let png = draw(all, mut r)
+    if (try std.sys.Fs.write(to, join(std.json.encode(r), png))).is_err() { std.sys.Stdio.eprintln("$to can't be written"); return 1 }
+    0
+}
+
+pub fn main() -> u8 { provide { std.Unsafe } { provide { vulkan.Driver, std.sys.Host } { provide { vulkan.Renderer } { run() } } } }

@@ -1,0 +1,14 @@
+/// Draws one scene without a window, times it and keeps the picture. nanode runs it on another PC's graphics card.
+Package {
+    name: "measure"
+    entry: "measure.main"
+    caps: [.Stdio, .Env, .Fs]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "engine", allow_ffi: true }
+        Dep { name: "vulkan", allow_ffi: true }
+        Dep { name: "gfx" }
+        Dep { name: "paint" }
+        Dep { name: "image", source: .Blood }
+    ]
+}
