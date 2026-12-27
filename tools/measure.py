@@ -44,9 +44,10 @@ else:
     r = json.loads(d[4:4 + n])
     if r['error']: raise SystemExit(r['error'])
     print(f"{r['card']}: {r['triangles']:,} triangles, {r['calls']} calls, {r['spots']:,} cubes, {r['samples']} samples")
-    for k in ('frame_ms', 'gpu_ms'):
-        v = sorted(x for x in r[k] if x >= 0)
+    for k in ('frame_ms', 'gpu_ms', 'scene_ms', 'send_ms'):
+        v = sorted(x for x in r.get(k, []) if x >= 0)
         print(f'{k:<9}', f'median {st.median(v):.2f}  95% {v[int(len(v) * .95)]:.2f}  worst {v[-1]:.2f}' if v else 'unknown')
+    if r.get('first_ms'): print(f"loading   read {r['read_ms']:.0f}  first frame {r['first_ms']:.0f}")
     for i, e in enumerate(r['ends']): print(f"step {i + 1:<3} ends at x {e[0]:.2f}  y {e[1]:.2f}  z {e[2]:.2f}  facing {e[3]:.0f}" + ('  (never got there)' if i in r['missed'] else ''))
     for x in r['parts']: print(f"  {x['name']:<30}{x['ms']:.2f}")
     if o.picture: open(o.picture, 'wb').write(d[4 + n:])

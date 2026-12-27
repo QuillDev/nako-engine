@@ -35,6 +35,12 @@ struct Result {
     spots: u64 = 0
     frame_ms: Vec<f32> = []
     gpu_ms: Vec<f32> = []
+    /// The processor's share: working out what to draw, then handing it to the card.
+    scene_ms: Vec<f32> = []
+    send_ms: Vec<f32> = []
+    /// Reading the models, then drawing the first frame, which copies them to the card.
+    read_ms: f32 = 0.0
+    first_ms: f32 = 0.0
     parts: Vec<Part> = []
     /// Where she was at the end of each step: x, y, z and the way she faced in degrees.
     ends: Vec<Vec<f32>> = []
@@ -70,6 +76,7 @@ fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver } {
     let _ = own.mesh(engine.CUBE, engine.cube())
     let _ = own.mesh(engine.PATCH, engine.patch())
     let models: Vec<engine.Loaded> = []
+    let began = std.perf.now_ns()
     let at = from
     for m in job.models {
         if m.size > all.len() - at { r.error = "The input is cut short"; return [] }
@@ -84,6 +91,7 @@ fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver } {
         for x in move pictures { let _ = own.upload(picture, move x, fine); picture += 1 }
         models.push(move one)
     }
+    r.read_ms = (std.perf.now_ns() - began).to_f32() / 1000000.0
     let world = if job.city > 0 { engine.city(job.city, "") } else { job.world.clone() }
     let index = engine.Index.new(world, models)
     for c in index.changes(world) {
@@ -104,11 +112,16 @@ fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver } {
         let start = std.perf.now_ns()
         let f = gfx.Frame.new(w, h, 1.0)
         if !f.scene(world.scene(index, models, camera, w, h, BACKGROUND, acting.clone())) { r.error = "The scene was refused"; break }
+        let made = std.perf.now_ns()
         let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([0.0, 0.0, w.to_f32(), h.to_f32()]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})
         if gfx.show(mut held, .Fastest, f, mut own, w, h) != .Some(true) { r.error = "The renderer couldn't draw it"; break }
+        let sent = std.perf.now_ns()
         if held is .Some(d) {
             if d.wait() != .Complete { r.error = "The renderer didn't finish the frame"; break }
+            if i == 0 { r.first_ms = (std.perf.now_ns() - start).to_f32() / 1000000.0 }
             if i < WARM { continue }
+            r.scene_ms.push((made - start).to_f32() / 1000000.0)
+            r.send_ms.push((sent - made).to_f32() / 1000000.0)
             r.frame_ms.push((std.perf.now_ns() - start).to_f32() / 1000000.0)
             let said = d.report(true)
             r.gpu_ms.push(said.gpu_ms ?? -1.0)
