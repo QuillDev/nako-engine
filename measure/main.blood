@@ -54,7 +54,7 @@ fn join(json: str, rest: [u8]) -> Vec<u8> {
     out.view_of().to_vec()
 }
 
-fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver, vulkan.Driver, std.Unsafe } {
+fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver } {
     let .Some((text, from)) = split(all) else { r.error = "The input is cut short"; return [] }
     let job = std.json.decode<Job>(text) ?? { r.error = "The input can't be read"; return [] }
     let (w, h) = (job.width, job.height)
@@ -91,9 +91,9 @@ fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver, vulkan.Driver, 
         let f = gfx.Frame.new(w, h, 1.0)
         if !f.scene(world.scene(index, models, camera, w, h, BACKGROUND, .None)) { r.error = "The scene was refused"; break }
         let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([0.0, 0.0, w.to_f32(), h.to_f32()]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})
-        if gfx.show(mut held, .Fastest, f, mut own, w, h) != .Some(true) { r.error = "Vulkan couldn't draw it"; break }
+        if gfx.show(mut held, .Fastest, f, mut own, w, h) != .Some(true) { r.error = "The renderer couldn't draw it"; break }
         if held is .Some(d) {
-            d.wait()
+            if d.wait() != .Complete { r.error = "The renderer didn't finish the frame"; break }
             if i < WARM { continue }
             r.frame_ms.push((std.perf.now_ns() - start).to_f32() / 1000000.0)
             let said = d.report(true)
@@ -106,8 +106,10 @@ fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver, vulkan.Driver, 
             r.spots = said.spots ?? 0
             r.parts = [Part { name: p.name.clone(), ms: p.ms } for p in said.passes]
             let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
-            if (vulkan.picture(d, mut pixels) ?? 0) == 0 { r.error = "The picture couldn't be read back"; break }
-            for k in 0..pixels.len() / 4 { let b = pixels[k * 4]; pixels[k * 4] = pixels[k * 4 + 2]; pixels[k * 4 + 2] = b; pixels[k * 4 + 3] = 255 }
+            let .Ready(n) = d.readback(mut pixels) ?? gfx.Readback.Unavailable else { r.error = "The picture couldn't be read back"; break }
+            if n != pixels.len() { r.error = "The picture is incomplete"; break }
+            gfx.swap_rb(mut pixels, n)
+            for k in 0..n / 4 { pixels[k * 4 + 3] = 255 }
             png = image.png_encode(image.Image { w, h, pixels: move pixels }) ?? { r.error = "The picture couldn't be packed"; break }
         }
     }
@@ -116,7 +118,7 @@ fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver, vulkan.Driver, 
 }
 
 /// A scene that can't be drawn still writes a result, which says why.
-fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, gfx.Driver, vulkan.Driver, std.Unsafe } {
+fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, gfx.Driver } {
     let (.Some(from), .Some(to)) = (std.sys.Env.arg(0), std.sys.Env.arg(1)) else { std.sys.Stdio.eprintln("measure INPUT OUTPUT"); return 2 }
     let all = std.sys.Fs.read(from) ?? { std.sys.Stdio.eprintln("$from can't be opened"); return 1 }
     let r = Result {}
@@ -125,4 +127,9 @@ fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, gfx.Driver, vulka
     0
 }
 
-pub fn main() -> u8 { provide { std.Unsafe } { provide { vulkan.Driver, std.sys.Host } { provide { vulkan.Renderer } { run() } } } }
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        if std.os.target() is .MacOs { provide { metal.Metal, std.sys.Host } { provide { metal.Renderer } { run() } } }
+        else { provide { vulkan.Driver, std.sys.Host } { provide { vulkan.Renderer } { run() } } }
+    }
+}
