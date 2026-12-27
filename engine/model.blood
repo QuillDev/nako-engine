@@ -24,6 +24,8 @@ pub struct Material {
     pub light: f32 = 0.0
     /// How wet it is, for ground at height 0 with baked light.
     pub wet: f32 = 0.0
+    /// Whether its picture has holes.
+    pub is_cut: bool = false
 }
 /// `rig` is for a person. Anything else stays as the file has it.
 pub struct Model { pub parts: Vec<Part>, pub pictures: Vec<paint.Bitmap>, pub bounds: Aabb, pub rig: Option<Rig> = .None, pub light: Vec<Grid> = [], pub lamps: Vec<Lamp> = [] }
@@ -337,7 +339,7 @@ priv fn read_material(g: Gltf, index: Option<u64>) -> Material {
     let one = g.materials[i]
     let color = color_of(one.pbr.color, [1.0; 4])
     let picture = picture_of(g, one.pbr.picture)
-    let plain = Material { color, shade: [color[0] * 0.6, color[1] * 0.6, color[2] * 0.6, 1.0], picture, shade_picture: picture }
+    let plain = Material { color, shade: [color[0] * 0.6, color[1] * 0.6, color[2] * 0.6, 1.0], picture, shade_picture: picture, is_cut: one.alpha == "MASK" }
     let .Some(t) = one.extensions.toon else {
         let baked = one.extensions.baked ?? Baked { most: 0.0 }
         return Material { light: baked.most, light_picture: if baked.most > 0.0 { picture_of(g, .Some(baked.picture)) } else { .None }, wet: if one.extensions.wet is .Some(p) { p.amount } else { 0.0 }, look: if one.alpha == "BLEND" { .Glass } else if one.extensions.wet.is_some() && baked.most > 0.0 { .Wet } else { .Surface }, glow: color_of(one.glow, [0.0; 4]), glow_picture: picture_of(g, one.glow_picture), ..plain }

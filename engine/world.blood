@@ -30,6 +30,8 @@ pub struct World {
     pub thick: f32 = 0.0
     /// Lights for the people here, where no loaded place brings its own.
     pub lamps: Vec<Lamp> = []
+    /// Whether things that bring no light of their own cast shadows from the sun.
+    pub shadows: bool = false
     /// How many steps the game takes a second.
     pub ticks: u32 = TICKS
     pub sun: V3 = V3 { x: 0.41, y: 0.73, z: 0.547 }

@@ -89,7 +89,8 @@ fn World.ground(w: World, index: Index, models: [Loaded], at: V3) -> Option<f32>
 /// `acting` is the one object that moves by itself, and how it stands. Every other person stands still.
 /// The cubes are the crowd at `CUBES`, which `Index.changes` keeps up to date.
 pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>) -> gfx.Scene {
-    let sun = v3(0.45, 0.8, 0.6).unit()
+    let sun = if w.shadows { w.sun.unit() } else { v3(0.45, 0.8, 0.6).unit() }
+    let people: Vec<(u64, u64)> = []
     let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(w.sky ?? background), w: width, h: height, bloom: w.bloom }
     // Half a pixel is the smallest thing worth drawing.
     out.crowds.push(gfx.CrowdDraw { crowd: CUBES, details: [gfx.Detail { mesh: CUBE, least: 0.5 / height.to_f32() }], inst: gfx.MeshInst { model: IDENTITY, shade: [0.35, 0.35, 0.4, 1.0] }, closed: true, fills: true })
@@ -114,6 +115,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                 if still[i].is_none() { out.poses.push(one.still.clone()); still[i] = .Some(out.poses.len() - 1) }
                 pose = still[i]
             }
+            if pose is .Some(p) { people.push((at, p)) }
         }
         let light: Option<(Daylight, Vec<Lamp>)> = if one.rig.is_some() { w.light_on(index, models, o.at) } else { .None }
         if light is .Some((own, lamps)) {
@@ -175,6 +177,10 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
             let far = v3(ball.at[0], ball.at[1], ball.at[2]).sub(camera.eye()).length()
             glass.push((far, draw))
         }
+    }
+    if w.shadows {
+        out.suns = camera.suns(width.to_f32() / height.to_f32(), w.sun)
+        out.casters = w.casters(index, models, out.suns, people)
     }
     // The farthest first, so nearer glass goes over it.
     let order = [(glass[i].0.to_bits(), i) for i in 0..glass.len()]
