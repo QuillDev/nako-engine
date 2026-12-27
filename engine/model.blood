@@ -16,9 +16,17 @@ pub struct Material {
     pub shift: f32 = 0.0
     pub sharpness: f32 = 0.0
     pub outline: f32 = 0.0
+    pub look: gfx.Look = .Toon
+    pub glow: [f32; 4] = [0.0; 4]
+    pub glow_picture: Option<u64> = .None
+    /// Light worked out beforehand, and how bright white is in it.
+    pub light_picture: Option<u64> = .None
+    pub light: f32 = 0.0
+    /// How wet it is, for ground at height 0 with baked light.
+    pub wet: f32 = 0.0
 }
 /// `rig` is for a person. Anything else stays as the file has it.
-pub struct Model { pub parts: Vec<Part>, pub pictures: Vec<paint.Bitmap>, pub bounds: Aabb, pub rig: Option<Rig> = .None }
+pub struct Model { pub parts: Vec<Part>, pub pictures: Vec<paint.Bitmap>, pub bounds: Aabb, pub rig: Option<Rig> = .None, pub light: Vec<Grid> = [] }
 
 @derive(std.Json)
 struct BufferView { @std.Json(rename: "byteOffset") offset: u64 = 0, @std.Json(rename: "byteLength") length: u64 = 0, @std.Json(rename: "byteStride") stride: u64 = 0 }
@@ -29,6 +37,7 @@ struct Attributes {
     @std.Json(rename: "POSITION") position: Option<u64> = .None
     @std.Json(rename: "NORMAL") normal: Option<u64> = .None
     @std.Json(rename: "TEXCOORD_0") uv: Option<u64> = .None
+    @std.Json(rename: "TEXCOORD_1") light: Option<u64> = .None
     @std.Json(rename: "JOINTS_0") joints: Option<u64> = .None
     @std.Json(rename: "WEIGHTS_0") weights: Option<u64> = .None
 }
@@ -61,10 +70,15 @@ struct Toon {
     @std.Json(rename: "outlineColorFactor") edge: Vec<f32> = []
     @std.Json(rename: "outlineLightingMixFactor") edge_mix: f32 = 1.0
 }
+/// Our own addition to glTF. The picture is laid out by `TEXCOORD_1`.
 @derive(std.Json)
-struct MaterialExtras { @std.Json(rename: "VRMC_materials_mtoon") toon: Option<Toon> = .None }
+struct Baked { picture: TextureRef = TextureRef {}, most: f32 = 1.0 }
 @derive(std.Json)
-struct MaterialEntry { @std.Json(rename: "pbrMetallicRoughness") pbr: Pbr = Pbr {}, extensions: MaterialExtras = MaterialExtras {} }
+struct Puddles { amount: f32 = 1.0 }
+@derive(std.Json)
+struct MaterialExtras { @std.Json(rename: "NAKO_wet") wet: Option<Puddles> = .None, @std.Json(rename: "NAKO_baked_light") baked: Option<Baked> = .None, @std.Json(rename: "VRMC_materials_mtoon") toon: Option<Toon> = .None }
+@derive(std.Json)
+struct MaterialEntry { @std.Json(rename: "alphaMode") alpha: str = "OPAQUE", @std.Json(rename: "emissiveFactor") glow: Vec<f32> = [], @std.Json(rename: "emissiveTexture") glow_picture: Option<TextureRef> = .None, @std.Json(rename: "pbrMetallicRoughness") pbr: Pbr = Pbr {}, extensions: MaterialExtras = MaterialExtras {} }
 @derive(std.Json)
 struct Bone { node: u64 = 0 }
 @derive(std.Json)
@@ -88,8 +102,11 @@ struct SpringJoint {
 struct SpringEntry { joints: Vec<SpringJoint> = [], @std.Json(rename: "colliderGroups") groups: Vec<u64> = [] }
 @derive(std.Json)
 struct Springs { colliders: Vec<ColliderEntry> = [], @std.Json(rename: "colliderGroups") groups: Vec<ColliderGroup> = [], springs: Vec<SpringEntry> = [] }
+/// Our own addition to glTF.
 @derive(std.Json)
-struct Extras { @std.Json(rename: "VRMC_vrm") vrm: Option<Vrm> = .None, @std.Json(rename: "VRMC_springBone") springs: Option<Springs> = .None }
+struct Spots { grids: Vec<Grid> = [] }
+@derive(std.Json)
+struct Extras { @std.Json(rename: "NAKO_light_spots") spots: Option<Spots> = .None, @std.Json(rename: "VRMC_vrm") vrm: Option<Vrm> = .None, @std.Json(rename: "VRMC_springBone") springs: Option<Springs> = .None }
 @derive(std.Json)
 struct Gltf {
     @std.Json(rename: "bufferViews") views: Vec<BufferView> = []
@@ -275,6 +292,10 @@ pub fn Model.read(file: [u8]) -> Model fails { BadModel } {
         out.rig = .Some(move own)
     } else { out.bounds = bounds(out.parts, gfx.Pose {}) }
     out.pictures = move pictures
+    if g.extensions.spots is .Some(s) {
+        for one in s.grids { if !one.is_valid() { fail bad("The model's light can't be read") } }
+        out.light = s.grids.clone()
+    }
     out
 }
 
@@ -314,7 +335,10 @@ priv fn read_material(g: Gltf, index: Option<u64>) -> Material {
     let color = color_of(one.pbr.color, [1.0; 4])
     let picture = picture_of(g, one.pbr.picture)
     let plain = Material { color, shade: [color[0] * 0.6, color[1] * 0.6, color[2] * 0.6, 1.0], picture, shade_picture: picture }
-    let .Some(t) = one.extensions.toon else { return plain }
+    let .Some(t) = one.extensions.toon else {
+        let baked = one.extensions.baked ?? Baked { most: 0.0 }
+        return Material { light: baked.most, light_picture: if baked.most > 0.0 { picture_of(g, .Some(baked.picture)) } else { .None }, wet: if one.extensions.wet is .Some(p) { p.amount } else { 0.0 }, look: if one.alpha == "BLEND" { .Glass } else if one.extensions.wet.is_some() && baked.most > 0.0 { .Wet } else { .Surface }, glow: color_of(one.glow, [0.0; 4]), glow_picture: picture_of(g, one.glow_picture), ..plain }
+    }
     Material {
         shade: color_of(t.shade, [0.0, 0.0, 0.0, 1.0]), shade_picture: picture_of(g, t.shade_picture), edge: color_of(t.edge, [0.0, 0.0, 0.0, 1.0])
         shift: t.shift, sharpness: t.sharpness, outline: if t.outline_mode == "worldCoordinates" { t.outline } else { 0.0 }, ..plain
@@ -327,6 +351,8 @@ priv fn read_part(g: Gltf, bin: [u8], p: Primitive, place: [f32; 16], joints: Ve
     let normal = numbers(g, bin, p.attributes.normal ?? fail bad("The model has no normals"))?
     if at.wide != 3 || at.component != 5126 || normal.wide != 3 || normal.component != 5126 || normal.count < at.count { fail bad("The model's shape can't be read") }
     let uv: Option<Numbers> = if p.attributes.uv is .Some(a) { .Some(numbers(g, bin, a)?) } else { .None }
+    let lit: Option<Numbers> = if p.attributes.light is .Some(a) { .Some(numbers(g, bin, a)?) } else { .None }
+    if lit is .Some(n) && (n.wide != 2 || n.count < at.count) { fail bad("The model's shape can't be read") }
     let which: Option<Numbers> = if p.attributes.joints is .Some(a) { .Some(numbers(g, bin, a)?) } else { .None }
     let weights: Option<Numbers> = if p.attributes.weights is .Some(a) { .Some(numbers(g, bin, a)?) } else { .None }
     if uv is .Some(n) && (n.wide != 2 || n.count < at.count) { fail bad("The model's shape can't be read") }
@@ -359,7 +385,11 @@ priv fn read_part(g: Gltf, bin: [u8], p: Primitive, place: [f32; 16], joints: Ve
             let all = shares[0] + shares[1] + shares[2] + shares[3]
             if all <= 0.0 { fail bad("The model's bones can't be read") }
             for j in 0..4u64 { shares[j] = shares[j] / all; holds[j] = holds[j] + from.to_f32() }
-        } else { shares = [0.0; 4]; holds = [0.0; 4] }
+        } else {
+            shares = [0.0; 4]
+            holds = [0.0; 4]
+            if lit is .Some(t) { for k in 0..2u64 { holds[k] = std.f32.clamp(part(t, bin, i, k), 0.0, 1.0) } }
+        }
         let pos = apply(m, v3(part(at, bin, i, 0), part(at, bin, i, 1), part(at, bin, i, 2)))
         let n = apply_turn(m, v3(part(normal, bin, i, 0), part(normal, bin, i, 1), part(normal, bin, i, 2))).unit()
         let (u, v) = if uv is .Some(t) { (part(t, bin, i, 0), part(t, bin, i, 1)) } else { (0.0f32, 0.0f32) }

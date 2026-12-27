@@ -3,6 +3,27 @@ namespace engine
 
 const PER: u64 = 100
 
+/// A loaded model of a city, with someone standing at `at` in it.
+pub fn town(place: str, model: str, at: V3, turn: f32) -> World {
+    let w = World { objects: [Object { name: "City", model: place.clone() }, Object { name: "nako", model: model.clone(), at, turn }] }
+    if place == "city.neo-tokyo.corner" {
+        // Its light is baked, so only the air is set here.
+        w.sky = .Some(0x273c49)
+        w.bloom = 0.8
+        w.haze = 0x3f6270
+        w.thick = 0.005
+        w.light = 1.35
+        return w
+    }
+    w.sky = .Some(0x001a1a)
+    w.bloom = 1.6
+    w.light = 0.6
+    w.dark = 0.09
+    w.glow = 1.7
+    w.sun = v3(0.5, 0.85, -0.2)
+    w
+}
+
 /// The same every time for the same number.
 priv fn noise(n: u64) -> f32 { let h = (n * 2654435761 + 1013904223) % 4294967296; ((h / 65536) ^ (h % 65536)).to_f32() / 65536.0 }
 priv fn grey(v: f32) -> u32 { let c = (v * 255.0).to_u32(); (c << 16) | ((c * 97 / 100) << 8) | (c * 94 / 100) }

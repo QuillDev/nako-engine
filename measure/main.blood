@@ -61,6 +61,7 @@ fn draw(all: [u8], mut r: Result) -> Vec<u8> needs { gfx.Driver } {
     if w == 0 || h == 0 || w > 7680 || h > 4320 || job.frames == 0 || job.frames > 10_000 || job.city > 1_000_000 { r.error = "The size or the number of frames is out of range"; return [] }
     let own = gfx.Resources.new()
     let _ = own.mesh(engine.CUBE, engine.cube())
+    let _ = own.mesh(engine.PATCH, engine.patch())
     let models: Vec<engine.Loaded> = []
     let at = from
     for m in job.models {

@@ -217,7 +217,10 @@ fn Editor.draw_bar(mut e: Editor) {
     for i in e.library.registry.search("", .Some(.Model)) {
         let (id, name) = (e.library.registry.assets[i].id.clone(), e.library.registry.assets[i].name.clone())
         let one = nako.ui.Button { label: "Add $name" }
-        e.paper.button(row.next(e.paper.button_width(one, 16.0)), one, .Add { model: id })
+        let wide = e.paper.button_width(one, 16.0)
+        // Never over the buttons at the other end.
+        if wide > row.rest().w { break }
+        e.paper.button(row.next(wide), one, .Add { model: id })
     }
 }
 

@@ -12,8 +12,8 @@ pub struct Follow { reach: f32 = 4.5, at: V3, far: f32 = 0.0, is_new: bool = tru
 pub fn Follow.new() -> Follow { Follow { at: V3 {} } }
 pub fn Follow.zoom(mut f: Follow, steps: f32) { f.reach = std.f32.clamp(f.reach * std.f32.pow(1.12, steps), 1.2, 9.0) }
 
-/// How far something `room` wide gets from one point to another before a solid cube stops it.
-pub fn Index.open(x: Index, w: World, from: V3, to: V3, room: f32) -> f32 {
+/// How far something `room` wide gets from one point to another before something solid stops it.
+pub fn Index.open(x: Index, w: World, models: [Loaded], from: V3, to: V3, room: f32) -> f32 {
     let by = to.sub(from)
     let far = by.length()
     if far < 0.0001 { return 0.0 }
@@ -31,11 +31,15 @@ pub fn Index.open(x: Index, w: World, from: V3, to: V3, room: f32) -> f32 {
         if hit == .Some(0.0) { hit = b.hit(ray) }
         if hit is .Some(at) { far = std.f32.min(far, at) }
     }
+    for t in x.tris(w, models, area) {
+        // A slanted wall comes closer than its distance along the ray.
+        if t.hit(ray) is .Some(at) { far = std.f32.min(far, std.f32.max(at - room / std.f32.max(std.f32.abs(t.normal().dot(ray.dir)), 0.2), 0.0)) }
+    }
     far
 }
 
 /// Call it once a frame, after the body moved. `head` is what the camera circles.
-pub fn Follow.tick(mut f: Follow, mut c: Camera, head: V3, w: World, x: Index, dt: f32) {
+pub fn Follow.tick(mut f: Follow, mut c: Camera, head: V3, w: World, models: [Loaded], x: Index, dt: f32) {
     c.pitch = std.f32.clamp(c.pitch, -0.4, 1.35)
     let soft = 1.0 - std.f32.exp(-16.0 * dt)
     let slow = 1.0 - std.f32.exp(-9.0 * dt)
@@ -44,9 +48,9 @@ pub fn Follow.tick(mut f: Follow, mut c: Camera, head: V3, w: World, x: Index, d
     else { f.at = v3(f.at.x + (head.x - f.at.x) * soft, f.at.y + (head.y - f.at.y) * slow, f.at.z + (head.z - f.at.z) * soft) }
     // Lagging behind must not put it through a corner.
     let lag = f.at.sub(head)
-    f.at = head.add(lag.unit().times(x.open(w, head, f.at, ROOM)))
+    f.at = head.add(lag.unit().times(x.open(w, models, head, f.at, ROOM)))
     c.target = f.at
-    let most = x.open(w, f.at, f.at.add(c.back().times(f.reach)), ROOM)
+    let most = x.open(w, models, f.at, f.at.add(c.back().times(f.reach)), ROOM)
     // It comes closer at once and goes back gently.
     f.far = if f.is_new || most < f.far { most } else { f.far + (most - f.far) * (1.0 - std.f32.exp(-6.0 * dt)) }
     f.is_new = false

@@ -80,10 +80,10 @@ fn run_errand(mut e: editor.Editor, mut win: desktop.Window) needs { std.sys.Fs,
     for a in todo.load {
         let file = std.sys.Fs.read("assets/${a.file}") ?? { std.sys.Stdio.eprintln("assets/${a.file} can't be opened"); e.lose(a.id, "${a.name} couldn't load"); continue }
         let .Some(got) = e.arrive(a.id, file) else { std.sys.Stdio.eprintln("${a.file}: ${e.status}"); continue }
-        let editor.Arrived { at, meshes, pictures } = got
+        let editor.Arrived { at, meshes, pictures, fine } = got
         let (mesh, picture) = (at.mesh, at.picture)
         for m in move meshes { let _ = win.mesh(mesh, move m); mesh += 1 }
-        for p in move pictures { let _ = win.upload(picture, move p); picture += 1 }
+        for p in move pictures { let _ = win.upload(picture, move p, fine); picture += 1 }
     }
 }
 
@@ -155,6 +155,7 @@ fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Erra
     defer desktop.Window.close(move win)
     e.text = font(mut win) ?? { std.sys.Stdio.eprintln("Run this from the repository root"); return 2 }
     let _ = win.mesh(engine.CUBE, engine.cube())
+    let _ = win.mesh(engine.PATCH, engine.patch())
     let list = read_assets() ?? { std.sys.Stdio.eprintln("assets/registry.json can't be opened"); return 2 }
     e.has_project = path == "scene.json"
     let bad = e.use_registry(list) ?? { std.sys.Stdio.eprintln("assets/registry.json isn't a list of assets"); return 2 }

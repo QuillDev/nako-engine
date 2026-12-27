@@ -1,0 +1,66 @@
+/// The light in the air of a loaded place, for the people in it. Their own pictures are drawn as if in even daylight.
+namespace engine
+
+/// `values` holds `SPOT` numbers for each place, along x and then z: light from all around, light from one side and the way to it,
+/// then the most colourful light nearby and the way to that.
+@derive(std.Json)
+pub struct Grid { x: f32 = 0.0, z: f32 = 0.0, step_x: f32 = 1.0, step_z: f32 = 1.0, wide: u64 = 0, deep: u64 = 0, values: Vec<f32> = [] }
+const SPOT: u64 = 15
+
+/// What falls on someone. The ways have length one, or nothing where no light comes from.
+@derive(Copy)
+pub struct Daylight { pub flat: V3, pub key: V3, pub way: V3, pub edge: V3, pub side: V3 }
+
+pub fn Grid.is_valid(g: Grid) -> bool { g.wide > 1 && g.deep > 1 && g.wide < 4096 && g.deep < 4096 && g.step_x > 0.0 && g.step_z > 0.0 && g.values.len() == g.wide * g.deep * SPOT }
+
+/// How far outside the grid a place is.
+fn Grid.past(g: Grid, at: V3) -> f32 {
+    let x = std.f32.max(g.x - at.x, at.x - g.x - g.step_x * (g.wide - 1).to_f32())
+    let z = std.f32.max(g.z - at.z, at.z - g.z - g.step_z * (g.deep - 1).to_f32())
+    std.f32.hypot(std.f32.max(x, 0.0), std.f32.max(z, 0.0))
+}
+fn Grid.read(g: Grid, at: V3) -> Daylight {
+    let x = std.f32.clamp((at.x - g.x) / g.step_x, 0.0, (g.wide - 1).to_f32() - 0.001)
+    let z = std.f32.clamp((at.z - g.z) / g.step_z, 0.0, (g.deep - 1).to_f32() - 0.001)
+    let (i, k) = (x.to_u64(), z.to_u64())
+    let (u, v) = (x - i.to_f32(), z - k.to_f32())
+    let n: [f32; 15] = [0.0; 15]
+    for (a, b, share) in [(i, k, (1.0 - u) * (1.0 - v)), (i + 1, k, u * (1.0 - v)), (i, k + 1, (1.0 - u) * v), (i + 1, k + 1, u * v)] {
+        for c in 0..SPOT { n[c] = n[c] + g.values[(b * g.wide + a) * SPOT + c] * share }
+    }
+    Daylight { flat: v3(n[0], n[1], n[2]), key: v3(n[3], n[4], n[5]), way: v3(n[6], n[7], n[8]).unit(), edge: v3(n[9], n[10], n[11]), side: v3(n[12], n[13], n[14]).unit() }
+}
+/// The light at a place, from the grid it lies in or the nearest one.
+pub fn light_at(grids: [Grid], at: V3) -> Option<Daylight> {
+    let best: Option<(f32, u64)> = .None
+    for i in 0..grids.len() {
+        let far = grids[i].past(at)
+        if best is .Some(b) && b.0 <= far { continue }
+        best = .Some((far, i))
+    }
+    best.map { move b => grids[b.1].read(at) }
+}
+
+fn brightness(c: V3) -> f32 { c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722 }
+/// Keeps a light's hue but lets it leave grey by no more than `most`, so skin never turns green.
+fn calm(c: V3, most: f32) -> V3 {
+    let g = std.f32.max(brightness(c), 0.00001)
+    let far = std.f32.max(std.f32.abs(c.x - g), std.f32.max(std.f32.abs(c.y - g), std.f32.abs(c.z - g))) / g
+    let k = if far > most { most / far } else { 1.0 }
+    v3(1.0 + (c.x / g - 1.0) * k, 1.0 + (c.y / g - 1.0) * k, 1.0 + (c.z / g - 1.0) * k)
+}
+/// How bright someone is drawn in this much light. Eyes get used to the dark, so it never falls to nothing.
+fn seen(light: f32) -> f32 { 0.4 + 0.6 * light / (light + 0.14) }
+
+/// What to multiply someone's lit and shaded colours by.
+pub fn Daylight.tint(d: Daylight) -> (V3, V3) {
+    let all = d.flat.add(d.key)
+    let (lit, dark) = (seen(brightness(all)), seen(brightness(d.flat) * 1.6))
+    (calm(all, 0.16).times(lit), calm(d.flat, 0.2).times(std.f32.min(dark, lit * 0.9)))
+}
+/// The light along the edges, bright enough to show and never brighter than a sign.
+pub fn Daylight.rim(d: Daylight) -> V3 {
+    let most = std.f32.max(d.edge.x, std.f32.max(d.edge.y, d.edge.z))
+    if most < 0.00001 { return V3 {} }
+    d.edge.times(0.9 / (most + 0.04))
+}

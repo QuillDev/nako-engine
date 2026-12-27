@@ -3,8 +3,8 @@ namespace editor
 
 /// What the host has to do: read these files, and free these slots.
 pub struct Errand { pub load: Vec<registry.Asset> = [], pub free: Vec<engine.Slots> = [] }
-/// What the host gives the renderer.
-pub struct Arrived { pub at: engine.Slots, pub meshes: Vec<gfx.Mesh>, pub pictures: Vec<paint.Bitmap> }
+/// What the host gives the renderer. `fine` is whether the pictures need smaller copies for far away.
+pub struct Arrived { pub at: engine.Slots, pub meshes: Vec<gfx.Mesh>, pub pictures: Vec<paint.Bitmap>, pub fine: bool }
 
 const LOADING: str = "Loading"
 
@@ -46,6 +46,7 @@ pub fn Editor.arrive(mut e: Editor, id: str, file: [u8]) -> Option<Arrived> {
     let taken = [m.slots() for m in e.models]
     let .Some(at) = engine.room(taken, model.parts.len(), model.pictures.len()) else { e.lose(id, "No room left for more models"); return .None }
     let .Some((one, meshes, pictures)) = engine.Model.place(move model, id, at.mesh, at.picture) else { e.lose(id, "No room left for more models"); return .None }
+    let fine = one.rig.is_none()
     let _ = e.library.settle(id, true)
     e.models.push(move one)
     // The scene may have changed since the last errand, and that still has to be looked at.
@@ -53,7 +54,7 @@ pub fn Editor.arrive(mut e: Editor, id: str, file: [u8]) -> Option<Arrived> {
     e.sort_out()
     e.is_checked = was
     e.stop_waiting()
-    .Some(Arrived { at, meshes: move meshes, pictures: move pictures })
+    .Some(Arrived { at, meshes: move meshes, pictures: move pictures, fine })
 }
 /// Call this when a file can't be read.
 pub fn Editor.lose(mut e: Editor, id: str, why: str) {

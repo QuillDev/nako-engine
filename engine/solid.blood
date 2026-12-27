@@ -1,0 +1,173 @@
+/// The triangles of a loaded model that a body stands on, bumps into, and that keep the camera out.
+namespace engine
+
+@derive(Copy)
+pub struct Tri { pub a: V3, pub b: V3, pub c: V3 }
+
+/// How high a body steps up without jumping.
+const STEP: f32 = 0.5
+/// Steeper than this is a wall. It is the height of a normal of length one.
+const FLOOR: f32 = 0.6
+const ACROSS: u64 = 128
+
+/// `cells` is a grid seen from above. The triangles over cell `i` are `list` from `starts[i]` to `starts[i + 1]`.
+pub struct Solid { tris: Vec<Tri> = [], low: V3 = V3 {}, cell: f32 = 1.0, wide: u64 = 0, deep: u64 = 0, starts: Vec<u32> = [], list: Vec<u32> = [] }
+
+fn Tri.box(t: Tri) -> Aabb {
+    let out = Aabb { min: t.a, max: t.a }
+    for p in [t.b, t.c] { for i in 0..3u64 {
+        out.min.set_axis(i, std.f32.min(out.min.axis(i), p.axis(i)))
+        out.max.set_axis(i, std.f32.max(out.max.axis(i), p.axis(i)))
+    } }
+    out
+}
+
+fn Solid.column(s: Solid, v: f32, low: f32, count: u64) -> u64 { std.f32.clamp((v - low) / s.cell, 0.0, (count - 1).to_f32()).to_u64() }
+/// The first and last cell each way under a box.
+fn Solid.under(s: Solid, b: Aabb) -> (u64, u64, u64, u64) {
+    (s.column(b.min.x, s.low.x, s.wide), s.column(b.max.x, s.low.x, s.wide), s.column(b.min.z, s.low.z, s.deep), s.column(b.max.z, s.low.z, s.deep))
+}
+
+pub fn Solid.new(move tris: Vec<Tri>, bounds: Aabb) -> Solid {
+    let size = bounds.max.sub(bounds.min)
+    let cell = std.f32.max(std.f32.max(size.x, size.z) / ACROSS.to_f32(), 0.01)
+    let s = Solid { low: bounds.min, cell, wide: (size.x / cell).to_u64() + 1, deep: (size.z / cell).to_u64() + 1 }
+    let count: Vec<u32> = Vec.filled(s.wide * s.deep + 1, 0)
+    for t in tris {
+        let (x0, x1, z0, z1) = s.under(t.box())
+        for z in z0..z1 + 1 { for x in x0..x1 + 1 { count[z * s.wide + x + 1] = count[z * s.wide + x + 1] + 1 } }
+    }
+    for i in 1..count.len() { count[i] = count[i] + count[i - 1] }
+    s.list = Vec.filled(count[count.len() - 1].to_u64(), 0)
+    s.starts = count.clone()
+    for i in 0..tris.len() {
+        let (x0, x1, z0, z1) = s.under(tris[i].box())
+        for z in z0..z1 + 1 { for x in x0..x1 + 1 {
+            let at = z * s.wide + x
+            s.list[count[at].to_u64()] = i.to_u32()
+            count[at] = count[at] + 1
+        } }
+    }
+    s.tris = move tris
+    s
+}
+
+/// The triangles whose boxes touch this one, each once.
+pub fn Solid.near(s: Solid, area: Aabb) -> Vec<Tri> {
+    let out: Vec<Tri> = []
+    if s.tris.is_empty() { return out }
+    let (x0, x1, z0, z1) = s.under(area)
+    for z in z0..z1 + 1 { for x in x0..x1 + 1 {
+        for k in s.starts[z * s.wide + x]..s.starts[z * s.wide + x + 1] {
+            let t = s.tris[s.list[k.to_u64()].to_u64()]
+            let b = t.box()
+            let (tx, _, tz, _) = s.under(b)
+            // A triangle over many cells counts in the first of them.
+            if x == std.num.max(tx, x0) && z == std.num.max(tz, z0) && touches(b, area) { out.push(t) }
+        }
+    } }
+    out
+}
+
+/// The solid triangles of every loaded model near a box, where they stand in the world.
+pub fn Index.tris(x: Index, w: World, models: [Loaded], area: Aabb) -> Vec<Tri> {
+    let out: Vec<Tri> = []
+    for i in x.models {
+        let o = w.objects[i]
+        if !o.is_solid || !touches(x.boxes[i], area) || o.size.x == 0.0 || o.size.y == 0.0 || o.size.z == 0.0 { continue }
+        let .Some(m) = find(models, o.model) else { continue }
+        let (q, back) = (turn_y(o.turn), turn_y(0.0 - o.turn))
+        // The box as the model sees it.
+        let own = Aabb { min: v3(std.f32.MAX, std.f32.MAX, std.f32.MAX), max: v3(0.0 - std.f32.MAX, 0.0 - std.f32.MAX, 0.0 - std.f32.MAX) }
+        for k in 0..8u64 {
+            let corner = v3(if k & 1 == 0 { area.min.x } else { area.max.x }, if k & 2 == 0 { area.min.y } else { area.max.y }, if k & 4 == 0 { area.min.z } else { area.max.z })
+            let p = turned(back, corner.sub(o.at))
+            for j in 0..3u64 {
+                let v = p.axis(j) / o.size.axis(j)
+                own.min.set_axis(j, std.f32.min(own.min.axis(j), v))
+                own.max.set_axis(j, std.f32.max(own.max.axis(j), v))
+            }
+        }
+        let place = transform(o.at, q, o.size)
+        for t in models[m].solid.near(own) { out.push(Tri { a: apply(place, t.a), b: apply(place, t.b), c: apply(place, t.c) }) }
+    }
+    out
+}
+
+/// How far along the ray it meets the triangle, from either side.
+pub fn Tri.hit(t: Tri, r: Ray) -> Option<f32> {
+    let (u, v) = (t.b.sub(t.a), t.c.sub(t.a))
+    let p = r.dir.cross(v)
+    let d = u.dot(p)
+    if std.f32.abs(d) < 0.00000001 { return .None }
+    let to = r.from.sub(t.a)
+    let x = to.dot(p) / d
+    let q = to.cross(u)
+    let y = r.dir.dot(q) / d
+    let far = v.dot(q) / d
+    if x < 0.0 || y < 0.0 || x + y > 1.0 || far < 0.0 { .None } else { .Some(far) }
+}
+fn Tri.normal(t: Tri) -> V3 { t.b.sub(t.a).cross(t.c.sub(t.a)).unit() }
+
+fn on_edge(p: V3, a: V3, b: V3) -> V3 {
+    let by = b.sub(a)
+    a.add(by.times(std.f32.clamp(p.sub(a).dot(by) / std.f32.max(by.dot(by), 0.0000001), 0.0, 1.0)))
+}
+/// The point of the triangle nearest to `p`.
+fn Tri.closest(t: Tri, p: V3) -> V3 {
+    let n = t.normal()
+    let flat = p.sub(n.times(p.sub(t.a).dot(n)))
+    let is_inside = n.length() > 0.5
+    for (a, b) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] { if b.sub(a).cross(flat.sub(a)).dot(n) < 0.0 { is_inside = false } }
+    if is_inside { return flat }
+    let best = on_edge(p, t.a, t.b)
+    for q in [on_edge(p, t.b, t.c), on_edge(p, t.c, t.a)] { if q.sub(p).length() < best.sub(p).length() { best = q } }
+    best
+}
+
+/// The nearest floor or ceiling a line up or down meets.
+fn level(tris: [Tri], from: V3, up: f32, far: f32) -> Option<f32> {
+    let best: Option<f32> = .None
+    for t in tris {
+        if std.f32.abs(t.normal().y) < FLOOR { continue }
+        let .Some(at) = t.hit(Ray { from, dir: v3(0.0, up, 0.0) }) else { continue }
+        if at <= (best ?? far) { best = .Some(at) }
+    }
+    best
+}
+
+/// Where a body `tall` and `r` wide each way ends up when it moves among triangles, and what stopped it.
+/// `holds` keeps it on the ground as that falls away under it.
+pub fn move_over(from: V3, by: V3, r: f32, tall: f32, holds: bool, tris: [Tri]) -> Slide {
+    let at = from
+    let steps = std.f32.ceil(std.f32.hypot(by.x, by.z) / (r * 0.5)).to_u64()
+    for i in 0..std.num.max(steps, 1) {
+        let share = 1.0 / std.num.max(steps, 1).to_f32()
+        at.x += by.x * share
+        at.z += by.z * share
+        // Balls from the knees to the head, a radius apart. Twice, for corners.
+        let low = STEP + r
+        let count = std.f32.ceil(std.f32.max(tall - r - low, 0.0) / r).to_u64() + 1
+        for _ in 0..2u64 { for t in tris { for k in 0..count {
+            let p = v3(at.x, at.y + std.f32.min(low + k.to_f32() * r, std.f32.max(tall - r, low)), at.z)
+            let away = p.sub(t.closest(p))
+            let flat = std.f32.hypot(away.x, away.z)
+            if away.length() >= r || flat < 0.00001 { continue }
+            // Sideways only, just far enough to be clear of it.
+            let out = std.f32.sqrt(r * r - away.y * away.y) - flat
+            at.x += away.x / flat * out
+            at.z += away.z / flat * out
+        } } }
+        // Up the kerb before the next piece of the way.
+        if by.y <= 0.0 && level(tris, v3(at.x, at.y + STEP, at.z), -1.0, STEP) is .Some(far) { at.y += STEP - far }
+    }
+    let out = Slide { moved: V3 {}, blocked: [false; 3] }
+    if by.y > 0.0 {
+        if level(tris, v3(at.x, at.y + tall * 0.5, at.z), 1.0, tall * 0.5 + by.y) is .Some(far) { at.y += std.f32.max(far - tall * 0.5, 0.0); out.blocked[1] = true } else { at.y += by.y }
+    } else {
+        let drop = std.f32.max(0.0 - by.y, if holds { STEP } else { 0.0 })
+        if level(tris, v3(at.x, at.y + STEP, at.z), -1.0, STEP + drop) is .Some(far) { at.y += STEP - far; out.blocked[1] = true } else { at.y += by.y }
+    }
+    out.moved = at.sub(from)
+    out
+}
