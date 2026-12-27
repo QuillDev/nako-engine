@@ -18,7 +18,7 @@ A small 3D engine and interactive scene editor written in [Blood](https://github
 Requires Blood 0.0.24.
 
 ```sh
-git submodule update --init renderer nako-ui
+git submodule update --init renderer nako-ui platform
 blood pkg fetch
 blood build editor.native.main -o build/editor
 build/editor scene.json
@@ -28,4 +28,12 @@ For the browser build (requires WebGL 2 and `assets/nako.vrm`):
 
 ```sh
 ./build-web.sh OUT
+```
+
+## Windows
+
+`native/windows/publish.sh VERSION` builds, signs and pushes the editor to the `windows` branch. Installed editors look there with the PC's own git login and offer the new version. The first install, in PowerShell:
+
+```powershell
+$from = Join-Path $env:TEMP ('nako-engine-' + [guid]::NewGuid()); git clone -q --depth 1 -b windows https://github.com/QuillDev/nako-engine.git $from; if ($?) { iex (Get-Content -Raw "$from\install.ps1") }
 ```

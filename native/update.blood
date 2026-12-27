@@ -1,0 +1,63 @@
+/// Updates this program from the `windows` branch of its private repository, with the git login this computer already has.
+namespace editor.native
+
+const REPOSITORY: str = "https://github.com/QuillDev/nako-engine.git"
+const PROGRAM: str = "NakoEngine.exe"
+const FIRST_CHECK_NS: u64 = 3_000_000_000
+const CHECK_EVERY_NS: u64 = 900_000_000_000
+const MOST_PROGRAM: u64 = 268_435_456
+
+enum Ask { Check }
+/// A newer build, saved beside the settings.
+struct Ready { version: str, path: str }
+
+fn built_version() -> str needs { nako.platform.Win } { if nako.platform.built_in("VERSION") is .Some(raw) { std.text.from_utf8_lossy(raw).trim().clone() } else { "" } }
+
+fn number(part: str) -> u64 { std.num.parse_u64(part) ?? 0 }
+/// Versions are numbers with dots between them.
+fn is_newer(a: str, b: str) -> bool {
+    let (x, y) = (a.split("."), b.split("."))
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let (p, q) = (if i < x.len() { number(x[i]) } else { 0 }, if i < y.len() { number(y[i]) } else { 0 })
+        if p != q { return p > q }
+    }
+    false
+}
+
+/// What git wrote, or nothing when it failed or isn't installed. It never stops to ask for a login.
+fn git(folder: str, args: [str]) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let all: Vec<str> = ["-c", "credential.interactive=never", "--git-dir=$folder"]
+    for a in args { all.push(a.clone()) }
+    let ran = (try std.sys.run_bytes(std.sys.Command { program: "git", args: all, cwd: "", stdout: .Capture, stderr: .Capture, timeout_ns: 600_000_000_000 }, MOST_PROGRAM)).ok()
+    if ran is .Some(out) && !out.timed_out && !out.truncated && out.status is .Code { code: 0 } { .Some(out.stdout.clone()) } else { .None }
+}
+
+fn find_update(own: str, home: str) -> Option<Ready> needs { std.sys.Process, std.sys.Fs } {
+    let folder = std.path.join(home, "app.git")
+    if !(std.sys.Fs.exists(folder) ?? false) {
+        let _ = try std.sys.Fs.make_dir_all(home)
+        let _ = git(folder, ["init", "-q", "--bare"])?
+    }
+    let _ = git(folder, ["fetch", "-q", "--depth", "1", REPOSITORY, "+windows:windows"])?
+    let version = std.text.from_utf8_lossy(git(folder, ["show", "windows:VERSION"])?).trim().clone()
+    if !is_newer(version, own) { return .None }
+    let program = git(folder, ["show", "windows:$PROGRAM"])?
+    let signature = std.text.from_utf8_lossy(git(folder, ["show", "windows:$PROGRAM.minisig"])?).clone()
+    // The note names the app and version, so no other signed file can stand in for this build.
+    if !is_signed(program, signature, "$PROGRAM $version", KEY) { return .None }
+    let path = std.path.join(home, "next.exe")
+    if (try std.sys.Fs.write(path, program)).is_err() { return .None }
+    .Some(Ready { version, path })
+}
+
+/// Looks now and then until `asks` closes.
+fn watch_updates(own: str, home: str, asks: std.sync.Channel<Ask>, found: std.sync.Channel<Ready>) needs { std.sys.Process, std.sys.Fs, nako.platform.Win } {
+    let wait = FIRST_CHECK_NS
+    let had = own.clone()
+    loop {
+        if asks.recv_timeout(wait) is .Err(why) && why is .Closed { return }
+        let _ = nako.platform.remove_old_program()
+        wait = CHECK_EVERY_NS
+        if find_update(had, home) is .Some(next) { had = next.version.clone(); let _ = found.send(Ready { version: next.version.clone(), path: next.path.clone() }) }
+    }
+}

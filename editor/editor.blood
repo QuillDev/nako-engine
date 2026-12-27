@@ -1,7 +1,7 @@
 /// The editor's state and its panels.
 namespace editor
 
-pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Solid, Save, Play, Figures, Record, Keep, Inside { part: u64 } }
+pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Solid, Save, Play, Figures, Record, Keep, Inside { part: u64 }, Update }
 
 struct Editor {
     paper: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
@@ -35,6 +35,9 @@ struct Editor {
     /// Pixels per point.
     scale: f32 = 1.0
     note: str = ""
+    /// The version that is ready to install, and whether to install it now.
+    update: str = ""
+    wants_update: bool = false
 }
 
 const BAR: f32 = 52.0
@@ -120,6 +123,7 @@ fn Editor.on(mut e: Editor, msg: Msg) {
         .Figures => e.toggle_stats()
         .Record => e.record()
         .Keep => { e.wants_recording = true }
+        .Update => { e.wants_update = true }
     }
 }
 
@@ -161,6 +165,10 @@ fn Editor.draw_bar(mut e: Editor) {
     if e.play.is_some() { return }
     let save = nako.ui.Button { label: "Save" }
     e.paper.button(row.last(e.paper.button_width(save, 16.0)), save, .Save)
+    if !e.update.is_empty() {
+        let update = nako.ui.Button { label: "Update to ${e.update}" }
+        e.paper.button(row.last(e.paper.button_width(update, 16.0)), update, .Update)
+    }
     if !e.note.is_empty() {
         e.paper.write(row.last(e.paper.width(e.note, nako.ui.Type {}) + 8.0), e.note, nako.ui.Type { ink: nako.ui.GREY })
     }
