@@ -200,6 +200,7 @@ priv fn read_rig(g: Gltf, nodes: Vec<(u64, Option<u64>, [f32; 16])>, order: Vec<
         }
         out.springs.push(move own)
     }
+    out.sink()
     .Some(move out)
 }
 

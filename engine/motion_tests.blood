@@ -83,12 +83,42 @@ test "a leg reaches where its foot should go and keeps its length" {
 
 test "hair swings after the head and stays out of a collider" {
     let r = Rig { nodes: [RigNode { parent: .None, at: v3(0.0, 1.0, 0.0) }], joints: [], bones: Map.new<str, u64>() }
-    r.colliders = [Collider { node: 0, from: v3(0.0, -0.5, 0.0), to: v3(0.0, -0.5, 0.0), radius: 0.2 }]
-    r.springs = [Spring { links: [Link { node: 0, arm: v3(0.0, -0.5, 0.0), stiffness: 0.5, drag: 0.4, pull: v3(0.0, -0.1, 0.0), radius: 0.02 }], colliders: [0] }]
+    let ball = v3(0.0, -0.5, 0.25)
+    r.colliders = [Collider { node: 0, from: ball, to: ball, radius: 0.2 }]
+    r.springs = [Spring { links: [Link { node: 0, arm: v3(0.0, -0.5, 0.0), stiffness: 0.5, drag: 0.4, pull: v3(0.0, -0.1, 2.0), radius: 0.02 }], colliders: [0] }]
+    r.sink()
     let s = r.stand()
     let w = r.sway(s)
-    w.now[0] = v3(0.05, 0.5, 0.0)
     for _ in 0..200 { s.own[0] = NO_TURN; r.swing(mut s, mut w, 0.016) }
-    assert w.now[0].sub(v3(0.0, 0.5, 0.0)).length() > 0.215
+    assert w.now[0].z > 0.01
+    assert w.now[0].sub(v3(0.0, 0.5, 0.25)).length() > 0.215
     assert std.f32.abs(w.now[0].sub(s.at[0]).length() - 0.5) < 0.001
+}
+
+/// A skirt panel hanging in front of a leg, a little inside its collider at rest.
+priv fn panel() -> Rig {
+    let r = Rig { nodes: [RigNode { parent: .None, at: v3(0.0, 1.0, 0.0) }, RigNode { parent: .Some(0), at: v3(0.0, 0.9, 0.0) }, RigNode { parent: .Some(0), at: v3(0.0, 1.0, 0.1) }], joints: [], bones: Map.new<str, u64>() }
+    r.colliders = [Collider { node: 1, from: V3 {}, to: v3(0.0, -0.4, 0.0), radius: 0.12 }]
+    r.springs = [Spring { links: [Link { node: 2, arm: v3(0.0, -0.3, 0.0), stiffness: 1.0, drag: 0.4, pull: V3 {}, radius: 0.0 }], colliders: [0] }]
+    r.sink()
+    r
+}
+
+test "a skirt made close to the legs hangs as it was made while she stands" {
+    let r = panel()
+    let s = r.stand()
+    let w = r.sway(s)
+    for _ in 0..200 { s.own[2] = NO_TURN; r.swing(mut s, mut w, 0.016) }
+    assert alike(w.now[0], v3(0.0, 0.7, 0.1))
+}
+
+test "a raised leg lifts the skirt in front of it straight ahead" {
+    let r = panel()
+    let s = r.stand()
+    let w = r.sway(s)
+    s.own[1] = turn_around(X, -1.0)
+    s.settle(r, V3 {})
+    for _ in 0..200 { s.own[2] = NO_TURN; r.swing(mut s, mut w, 0.016) }
+    assert r.colliders[0].gap(r, s, w.now[0], 0.0) > -0.005
+    assert w.now[0].z > 0.2 && std.f32.abs(w.now[0].x) < 0.001
 }
