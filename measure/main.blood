@@ -20,10 +20,16 @@ struct Job {
     models: Vec<Piece> = []
     /// What the player does. With any steps it plays the scene and films it, and `frames` and the camera above don't count.
     steps: Vec<Step> = []
+    /// Without a film nothing is copied back from the card between frames.
+    film: bool = true
     fps: u32 = 60
 }
 @derive(std.Json)
 struct Part { name: str, ms: f32 }
+/// One played frame: which step it belongs to and what each part of it took. A part inside another is named after both, as in "Frame > Scene".
+/// Parts under "Card" ran on the graphics card at the same time as the rest.
+@derive(std.Json)
+struct Played { step: u64, parts: Vec<Part> }
 /// `frame_ms` is from starting a frame to the graphics card finishing it, and `gpu_ms` the card's share. -1 when unknown.
 @derive(std.Json)
 struct Result {
@@ -46,6 +52,9 @@ struct Result {
     ends: Vec<Vec<f32>> = []
     /// Steps with a place to go that ran out of time first.
     missed: Vec<u64> = []
+    played: Vec<Played> = []
+    /// What each step is called.
+    steps: Vec<str> = []
 }
 
 /// Frames that warm the card up and aren't counted.

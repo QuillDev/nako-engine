@@ -1,11 +1,11 @@
 /// Plays a scene with the game's own controls, step by step, and films it. The same steps give the same film every time.
 namespace measure
 
-/// `hold` and `press` name keys as the game does: "w", "a", "s", "d", "Shift", " " and "c".
+/// `name` is what the timings call it. `hold` and `press` name keys as the game does: "w", "a", "s", "d", "Shift", " " and "c".
 /// `turn` and `tilt` move the camera by that many degrees over the step. `zoom` is turns of the mouse wheel, and less than 0 comes closer. `to` walks to a place, x and z,
 /// and ends the step on arrival, so `seconds` is only how long it may take.
 @derive(std.Json)
-struct Step { seconds: f32 = 1.0, hold: Vec<str> = [], press: Vec<str> = [], turn: f32 = 0.0, tilt: f32 = 0.0, zoom: f32 = 0.0, to: Vec<f32> = [] }
+struct Step { name: str = "", seconds: f32 = 1.0, hold: Vec<str> = [], press: Vec<str> = [], turn: f32 = 0.0, tilt: f32 = 0.0, zoom: f32 = 0.0, to: Vec<f32> = [] }
 
 const NEAR: f32 = 0.2
 const LONGEST: f32 = 180.0
@@ -41,6 +41,7 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
     let long = 0.0f32
     for s in job.steps { long += s.seconds }
     if w < 64 || h < 64 || w > 3840 || h > 2160 || w % 2 != 0 || h % 2 != 0 || job.fps < 10 || job.fps > 120 || !(long > 0.0 && long <= LONGEST) { r.error = "The size, the frame rate or the length is out of range"; return [] }
+    r.steps = [s.name.clone() for s in job.steps]
     let e = editor.Editor {}
     e.world = job.world.clone()
     let own = gfx.Resources.new()
@@ -51,6 +52,7 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
     // The bar above the view isn't filmed.
     e.window = nako.ui.spot(0.0, 0.0, w.to_f32(), h.to_f32() + editor.BAR)
     let _ = e.errand()
+    let began = std.perf.now_ns()
     let at = from
     for m in job.models {
         if m.size > all.len() - at { r.error = "The input is cut short"; return [] }
@@ -61,6 +63,7 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
         for x in move meshes { let _ = own.mesh(mesh, move x); mesh += 1 }
         for x in move pictures { let _ = own.upload(picture, move x, fine); picture += 1 }
     }
+    r.read_ms = (std.perf.now_ns() - began).to_f32() / 1000000.0
     e.on(.Play)
     if e.play.is_none() { r.error = "Nobody in the scene can walk"; return [] }
 
@@ -69,8 +72,10 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
     for a in coder { args.push(a.clone()) }
     for a in ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", "-f", "mp4"] { args.push(a.clone()) }
     args.push(path.clone())
-    let pipe = std.sys.spawn_stdin(std.sys.Command { program: ffmpeg(), args, cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 }) ?? { r.error = "ffmpeg isn't there"; return [] }
+    let pipe: Option<std.sys.PipeChild> = if job.film { .Some(std.sys.spawn_stdin(std.sys.Command { program: ffmpeg(), args, cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 }) ?? { r.error = "ffmpeg isn't there"; return [] }) } else { .None }
     let held: Option<gfx.Renderer> = .None
+    let log = gfx.Log.open()
+    defer gfx.Log.close(log)
     let dt = 1.0 / job.fps.to_f32()
     let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
     for n in 0..job.steps.len() {
@@ -92,19 +97,12 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
             }
             e.camera.yaw += engine.radians(s.turn) / frames.to_f32()
             e.camera.pitch += engine.radians(s.tilt) / frames.to_f32()
-            provide { gfx.Trace.Off } { e.tick(dt) }
-            for c in e.index.changes(e.world) {
-                match c {
-                    .All(spots) => { let _ = own.crowd(engine.CUBES, spots.clone()) }
-                    .One { slot, spot } => { let _ = own.respot(engine.CUBES, slot, [spot]) }
-                }
-            }
-            let start = std.perf.now_ns()
-            let f = provide { gfx.Trace.Off } { view(e, w, h) } ?? { r.error = "The scene was refused"; break }
-            if gfx.show(mut held, .Fastest, f, mut own, w, h) != .Some(true) { r.error = "The renderer couldn't draw it"; break }
+            let (why, ms) = provide { gfx.Clock.Native } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } { play(mut e, mut own, mut held, w, h, dt) } } }
+            if !why.is_empty() { r.error = move why; break }
+            let parts = timed(gfx.Log.take(log))
             if held is .Some(d) {
-                if d.wait() != .Complete { r.error = "The renderer didn't finish the frame"; break }
-                r.frame_ms.push((std.perf.now_ns() - start).to_f32() / 1000000.0)
+                if r.frame_ms.is_empty() { r.first_ms = ms }
+                r.frame_ms.push(ms)
                 let said = d.report(true)
                 r.gpu_ms.push(said.gpu_ms ?? -1.0)
                 r.card = said.card.clone()
@@ -113,10 +111,15 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
                 r.triangles = said.triangles ?? 0
                 r.spots = said.spots ?? 0
                 r.parts = [Part { name: p.name.clone(), ms: p.ms } for p in said.passes]
+                for p in said.passes { add(mut parts, "Card > ${p.name}", p.ms) }
+                r.played.push(Played { step: n, parts: move parts })
+                if !job.film { continue }
                 let .Ready(got) = d.readback(mut pixels) ?? gfx.Readback.Unavailable else { r.error = "The picture couldn't be read back"; break }
                 if got != pixels.len() { r.error = "The picture is incomplete"; break }
             }
-            if (try pipe.write_all(pixels)).is_err() { r.error = "ffmpeg stopped"; break }
+            let is_kept = true
+            if move pipe is .Some(p) { is_kept = (try p.write_all(pixels)).is_ok(); pipe = .Some(move p) } else { pipe = .None }
+            if !is_kept { r.error = "ffmpeg stopped"; break }
         }
         e.let_go()
         if !r.error.is_empty() { break }
@@ -124,12 +127,56 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
         if e.play is .Some(p) { r.ends.push([p.body.at.x, p.body.at.y, p.body.at.z, p.body.turn * 57.29578]) }
     }
     if move held is .Some(d) { gfx.Renderer.close(move d) }
+    let .Some(pipe) = move pipe else { return [] }
     let done = try std.sys.PipeChild.close(move pipe)
     if !r.error.is_empty() { return [] }
     if done.is_err() { r.error = "ffmpeg couldn't write the film"; return [] }
     let out = std.sys.Fs.read(path) ?? { r.error = "ffmpeg couldn't write the film"; return [] }
     let _ = try std.sys.Fs.remove(path)
     if out.is_empty() { r.error = "ffmpeg couldn't write the film" }
+    out
+}
+
+/// One whole frame, and what went wrong if anything did. The time leaves out her movement, as `Result.frame_ms` does.
+fn play(mut e: editor.Editor, mut own: gfx.Resources, mut held: Option<gfx.Renderer>, w: u32, h: u32, dt: f32) -> (str, f32) needs { gfx.Driver, gfx.Trace } {
+    gfx.Trace.start("Frame")
+    defer gfx.Trace.stop()
+    gfx.Trace.start("Move")
+    e.tick(dt)
+    for c in e.index.changes(e.world) {
+        match c {
+            .All(spots) => { let _ = own.crowd(engine.CUBES, spots.clone()) }
+            .One { slot, spot } => { let _ = own.respot(engine.CUBES, slot, [spot]) }
+        }
+    }
+    gfx.Trace.stop()
+    let start = std.perf.now_ns()
+    gfx.Trace.start("Build scene")
+    let f = view(e, w, h)
+    gfx.Trace.stop()
+    let .Some(f) = f else { return ("The scene was refused", 0.0) }
+    gfx.Trace.start("Draw")
+    let shown = gfx.show(mut held, .Fastest, f, mut own, w, h)
+    gfx.Trace.stop()
+    if shown != .Some(true) { return ("The renderer couldn't draw it", 0.0) }
+    gfx.Trace.start("Wait for the card to finish")
+    let done = if held is .Some(d) { d.wait() == .Complete } else { false }
+    gfx.Trace.stop()
+    if !done { return ("The renderer didn't finish the frame", 0.0) }
+    ("", (std.perf.now_ns() - start).to_f32() / 1000000.0)
+}
+fn add(mut parts: Vec<Part>, name: str, ms: f32) {
+    for i in 0..parts.len() { if parts[i].name == name { parts[i].ms += ms; return } }
+    parts.push(Part { name: name.clone(), ms })
+}
+/// What each part of a frame took. Parts with the same name in the same place count as one.
+fn timed(log: gfx.Log) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let names: Vec<str> = []
+    for s in log.spans {
+        names.push(if s.parent is .Some(i) { "${names[i]} > ${s.name}" } else { s.name.clone() })
+        add(mut out, names[names.len() - 1], s.ms)
+    }
     out
 }
 
