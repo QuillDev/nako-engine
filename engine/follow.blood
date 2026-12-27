@@ -38,6 +38,23 @@ pub fn Index.open(x: Index, w: World, models: [Loaded], from: V3, to: V3, room: 
     far
 }
 
+/// How far to each side it looks for what is about to get in the way, in metres, and in how many steps.
+const ASIDE: f32 = 2.4
+const LOOKS: u64 = 8
+/// How far back the camera should be on its way to. The nearer something is to the line of sight, the more it counts.
+fn Follow.soon(f: Follow, c: Camera, w: World, models: [Loaded], x: Index, most: f32) -> f32 {
+    let out = most
+    for side in [c.right(), c.right().times(-1.0), c.up()] {
+        for k in 1..LOOKS {
+            let share = k.to_f32() / LOOKS.to_f32()
+            let way = c.back().times(f.reach).add(side.times(ASIDE * share))
+            let far = x.open(w, models, f.at, f.at.add(way), ROOM) / way.length() * f.reach
+            out = std.f32.min(out, far + (f.reach - far) * share)
+        }
+    }
+    out
+}
+
 /// Call it once a frame, after the body moved. `head` is what the camera circles.
 pub fn Follow.tick(mut f: Follow, mut c: Camera, head: V3, w: World, models: [Loaded], x: Index, dt: f32) {
     c.pitch = std.f32.clamp(c.pitch, -0.4, 1.35)
@@ -51,8 +68,10 @@ pub fn Follow.tick(mut f: Follow, mut c: Camera, head: V3, w: World, models: [Lo
     f.at = head.add(lag.unit().times(x.open(w, models, head, f.at, ROOM)))
     c.target = f.at
     let most = x.open(w, models, f.at, f.at.add(c.back().times(f.reach)), ROOM)
-    // It comes closer at once and goes back gently.
-    f.far = if f.is_new || most < f.far { most } else { f.far + (most - f.far) * (1.0 - std.f32.exp(-6.0 * dt)) }
+    let soon = f.soon(c, w, models, x, most)
+    // It eases in before something gets in the way, and never stays behind it.
+    let rate = if soon < f.far { 12.0f32 } else { 6.0 }
+    f.far = if f.is_new { most } else { std.f32.min(most, f.far + (soon - f.far) * (1.0 - std.f32.exp(0.0 - rate * dt))) }
     f.is_new = false
     c.distance = std.f32.max(f.far, 0.05)
 }
