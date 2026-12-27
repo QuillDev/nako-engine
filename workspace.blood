@@ -1,11 +1,13 @@
 /// A small 3D engine and its editor.
 Workspace {
-    members: ["registry", "engine", "editor", "native", "measure", "web", "platform",
-        "nako-ui/ui", "nako-ui/kit/abi", "nako-ui/kit/doc", "nako-ui/kit/handoff", "nako-ui/kit/render_plan", "nako-ui/kit/tokens", "nako-ui/kit/authority", "nako-ui/kit/ui", "nako-ui/kit/web", "nako-ui/web",
-        "nako-ui/linux-host",
-        "renderer/host", "renderer/desktop", "renderer/input", "renderer/gfx", "renderer/paint", "renderer/presenter", "renderer/recovery", "renderer/vulkan", "renderer/webgl", "renderer/browser",
-        "renderer/win32", "renderer/win32_vulkan", "renderer/x11", "renderer/x11_input", "renderer/x11_text", "renderer/x11_vulkan",
-        "renderer/appkit", "renderer/metal",
+    members: ["registry", "engine", "editor", "native", "measure", "web", "nako-native/platform",
+        "nako-native/ui/ui", "nako-native/ui/kit/*", "nako-native/ui/web",
+        "nako-native/linux-host",
+        "nako-native/window/host", "nako-native/window/desktop", "nako-native/window/input",
+        "nako-native/renderer/gfx", "nako-native/renderer/paint", "nako-native/renderer/presenter", "nako-native/renderer/recovery",
+        "nako-native/renderer/vulkan", "nako-native/renderer/webgl", "nako-native/renderer/browser",
+        "nako-native/window/win32", "nako-native/window/win32_vulkan", "nako-native/window/x11", "nako-native/window/x11_input", "nako-native/window/x11_text", "nako-native/window/x11_vulkan",
+        "nako-native/window/appkit", "nako-native/renderer/metal",
     ]
     toolchain: "0.0.24"
 }

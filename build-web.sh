@@ -4,14 +4,14 @@ set -e
 cd "$(dirname "$0")"
 OUT=${1:?usage: build-web.sh OUT}
 BLOOD=${BLOOD:-$HOME/.blood/toolchains/v0.0.24/blood}
-kit=nako-ui/kit/web/js host=nako-ui/web
+kit=nako-native/ui/kit/web/js host=nako-native/ui/web
 mkdir -p "$OUT"
 rm -f "$OUT/app.wasm"
 "$BLOOD" build web --target wasm32-unknown-unknown --emit cdylib -o "$OUT/app.wasm"
-cp $kit/abi.js $kit/editor.js $kit/host.js $kit/trap.js $host/js/input.js $host/js/render.js $host/page/inter* $host/page/page.css web/page/* renderer/webgl/webgl.js "$OUT/"
+cp $kit/abi.js $kit/editor.js $kit/host.js $kit/trap.js $host/js/input.js $host/js/render.js $host/page/inter* $host/page/page.css web/page/* nako-native/renderer/webgl/webgl.js "$OUT/"
 cp $kit/render.js "$OUT/blood-render.js"
-cp nako-ui/kit/ui/linux/shaders.wgsl.inc "$OUT/ui.wgsl"
+cp nako-native/ui/kit/ui/linux/shaders.wgsl.inc "$OUT/ui.wgsl"
 cp $kit/window.js "$OUT/blood-window.js"
 cp $host/js/window.js "$OUT/nako-window.js"
-sh renderer/browser/copy.sh "$OUT/webgpu"
+sh nako-native/renderer/browser/copy.sh "$OUT/webgpu"
 cp assets/registry.json assets/*.vrm "$OUT/"
