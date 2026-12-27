@@ -233,7 +233,7 @@ priv fn sample(b: paint.Bitmap, u: f32, v: f32, channel: u64) -> f32 {
     if b.w == 0 || b.h == 0 || !std.f32.is_finite(u) || !std.f32.is_finite(v) { return 0.0 }
     let x = std.num.min((std.f32.rem_euclid(u, 1.0) * b.w.to_f32()).to_u64(), b.w - 1)
     let y = std.num.min((std.f32.rem_euclid(v, 1.0) * b.h.to_f32()).to_u64(), b.h - 1)
-    b.px[(y * b.w + x) * 4 + channel].to_f32() / 255.0
+    b.at(x, y)[channel].to_f32() / 255.0
 }
 
 pub fn Model.read(file: [u8]) -> Model fails { BadModel } {
@@ -245,6 +245,8 @@ pub fn Model.read(file: [u8]) -> Model fails { BadModel } {
         if index >= g.views.len() { fail bad("The file points at missing data") }
         let v = g.views[index]
         if v.offset > bin.len() || v.length > bin.len() - v.offset { fail bad("The file points outside itself") }
+        // A picture in blocks goes to the card as it is.
+        if paint.read_dds(bin[v.offset..v.offset + v.length]) is .Some(own) { pictures.push(own.clone()); continue }
         let p = image.decode(bin[v.offset..v.offset + v.length], image.Caps {}) ?? fail bad("One of the model's pictures can't be read")
         let image.Image { w, h, pixels } = p
         pictures.push(paint.Bitmap { w: w.to_u64(), h: h.to_u64(), px: move pixels })
