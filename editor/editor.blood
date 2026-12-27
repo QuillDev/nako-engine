@@ -25,6 +25,9 @@ struct Editor {
     /// Whether the window holds the pointer, so Escape gives it back first.
     is_held: bool = false
     play: Option<Play> = .None
+    /// What the host passes on to the game, wherever it runs, and how many times the scene has played.
+    orders: Vec<engine.Order> = []
+    runs: u64 = 0
     /// What to say instead of showing the scene.
     status: str = ""
     wants_save: bool = false

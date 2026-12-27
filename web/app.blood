@@ -38,6 +38,8 @@ pub linear struct App {
     about: str = ""
     /// Where the parts of a frame are written while it is measured, and when the last step ended.
     log: u64
+    /// The page has no thread to spare, so the game's steps run between frames.
+    game: Option<engine.Game> = .None
     stepped: f64 = 0.0
     /// Whether the last draw was put off because the graphics card is behind.
     is_late: bool = false
@@ -54,11 +56,21 @@ fn App.new(w: f32, h: f32) -> App {
     app
 }
 
-fn App.tick(mut s: App, now: u64) needs { gfx.Trace } {
+fn App.tick(mut s: App, now: u64) needs { gfx.Trace, gfx.Clock } {
     // A long pause counts as a short one, so nothing jumps.
     let dt = if s.last == 0 || now < s.last { 0.0 } else { std.f32.min((now - s.last).to_f32() / 1000000000.0, 0.05) }
     s.last = now
-    s.e.tick(dt)
+    let told = std.mem.take(mut s.e.orders)
+    for o in move told { engine.obey(mut s.game, move o) }
+    if s.game.take() is .Some(own) {
+        let g = move own
+        gfx.Trace.start("Game")
+        let steps = g.advance(now)
+        for m in move steps { s.e.saw(move m) }
+        gfx.Trace.stop()
+        s.game = .Some(move g)
+    }
+    s.e.tick(dt, now)
 }
 
 fn App.save(mut s: App) {

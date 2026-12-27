@@ -77,6 +77,9 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
     let log = gfx.Log.open()
     defer gfx.Log.close(log)
     let dt = 1.0 / job.fps.to_f32()
+    // The game steps by the film's own time, so the same steps always give the same film.
+    let game: Option<engine.Game> = .None
+    let now: u64 = 0
     let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
     for n in 0..job.steps.len() {
         let s = job.steps[n]
@@ -97,7 +100,8 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
             }
             e.camera.yaw += engine.radians(s.turn) / frames.to_f32()
             e.camera.pitch += engine.radians(s.tilt) / frames.to_f32()
-            let (why, ms) = provide { gfx.Clock.Native } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } { play(mut e, mut own, mut held, w, h, dt) } } }
+            now += 1_000_000_000 / job.fps.to_u64()
+            let (why, ms) = provide { gfx.Clock.Native } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } { play(mut e, mut game, mut own, mut held, w, h, dt, now) } } }
             if !why.is_empty() { r.error = move why; break }
             let parts = timed(gfx.Log.take(log))
             if held is .Some(d) {
@@ -138,11 +142,22 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
 }
 
 /// One whole frame, and what went wrong if anything did. The time leaves out her movement, as `Result.frame_ms` does.
-fn play(mut e: editor.Editor, mut own: gfx.Resources, mut held: Option<gfx.Renderer>, w: u32, h: u32, dt: f32) -> (str, f32) needs { gfx.Driver, gfx.Trace } {
+/// The editor steps the game on a thread of its own, so its steps are timed beside the frame and not as part of it.
+fn play(mut e: editor.Editor, mut game: Option<engine.Game>, mut own: gfx.Resources, mut held: Option<gfx.Renderer>, w: u32, h: u32, dt: f32, now: u64) -> (str, f32) needs { gfx.Driver, gfx.Trace, gfx.Clock } {
+    let told = std.mem.take(mut e.orders)
+    for o in move told { engine.obey(mut game, move o) }
+    if game.take() is .Some(ready) {
+        let g = move ready
+        gfx.Trace.start("Game")
+        let steps = g.advance(now)
+        for m in move steps { e.saw(move m) }
+        gfx.Trace.stop()
+        game = .Some(move g)
+    }
     gfx.Trace.start("Frame")
     defer gfx.Trace.stop()
     gfx.Trace.start("Move")
-    e.tick(dt)
+    e.tick(dt, now)
     for c in e.index.changes(e.world) {
         match c {
             .All(spots) => { let _ = own.crowd(engine.CUBES, spots.clone()) }
@@ -182,7 +197,7 @@ fn timed(log: gfx.Log) -> Vec<Part> {
 
 /// What the player sees, without the bar.
 fn view(e: editor.Editor, w: u32, h: u32) -> Option<gfx.Frame> needs { gfx.Trace } {
-    let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) && !p.actor.pose.joints.is_empty() { .Some((p.who, p.actor.pose.clone())) } else { .None }
+    let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) && !p.pose.joints.is_empty() { .Some((p.who, p.pose.clone())) } else { .None }
     let f = gfx.Frame.new(w, h, 1.0)
     if !f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting)) { return .None }
     let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([0.0, 0.0, w.to_f32(), h.to_f32()]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})

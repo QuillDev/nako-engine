@@ -5,7 +5,11 @@ namespace editor
 enum Drag { None, Orbit, Pan, Axis { axis: u64, x: f32, y: f32, from: engine.V3 }, Ground { grab: engine.V3, from: engine.V3 } }
 
 /// `at` and `turn` are where the walker goes back to. `held` is forward, back, left and right. `is_free` is whether the pointer was given back.
-struct Play { at: engine.V3, turn: f32, view: engine.Camera, who: u64, body: engine.Body, actor: engine.Actor, camera: engine.Follow, held: [bool; 4] = [false; 4], sprints: bool = false, walks: bool = false, is_free: bool = false, jumps: bool = false, right: f32 = 0.0, ahead: f32 = 0.0 }
+/// `before` and `after` are the game's last two steps. `body` and `pose` are what shows, somewhere between them. `jumps` counts presses.
+struct Play {
+    at: engine.V3, turn: f32, view: engine.Camera, who: u64, run: u64, body: engine.Body, pose: gfx.Pose = gfx.Pose {}, before: engine.Moment, after: engine.Moment, camera: engine.Follow
+    held: [bool; 4] = [false; 4], sprints: bool = false, walks: bool = false, is_free: bool = false, right: f32 = 0.0, ahead: f32 = 0.0, jumps: u64 = 0, input: engine.Input = engine.Input {}
+}
 
 const AXES: [u32; 3] = [0xef4444, 0x22c55e, 0x3b82f6]
 const GRAB: f32 = 9.0
@@ -17,9 +21,6 @@ fn Editor.player(e: Editor) -> Option<u64> {
     if e.index.models.is_empty() { .None } else { .Some(e.index.models[0]) }
 }
 
-/// Whether its own triangles stop her, not its box.
-fn Editor.is_shaped(e: Editor, i: u64) -> bool { if engine.find(e.models, e.world.objects[i].model) is .Some(m) { e.models[m].rig.is_none() } else { false } }
-
 fn Editor.toggle_play(mut e: Editor) {
     e.drag = .None
     e.typed = .None
@@ -28,11 +29,15 @@ fn Editor.toggle_play(mut e: Editor) {
         e.world.objects[p.who].turn = p.turn
         e.touch(p.who)
         e.camera = p.view
+        e.orders.push(.Stop)
         return
     }
     let .Some(who) = e.player() else { return }
-    let body = engine.Body { at: e.world.objects[who].at, turn: engine.radians(e.world.objects[who].turn), is_grounded: true }
-    e.play = .Some(Play { at: e.world.objects[who].at, turn: e.world.objects[who].turn, view: e.camera, who, body, actor: engine.Actor.new(body), camera: engine.Follow.new() })
+    let body = e.world.body(who)
+    e.runs += 1
+    let start = engine.Moment { run: e.runs, body }
+    e.orders.push(.Start { game: engine.Game.new(e.world, e.models, e.index, who, e.runs) })
+    e.play = .Some(Play { at: e.world.objects[who].at, turn: e.world.objects[who].turn, view: e.camera, who, run: e.runs, body, before: start.clone(), after: start, camera: engine.Follow.new() })
     // From behind her.
     e.camera.yaw = body.turn + std.f32.PI
     e.camera.pitch = 0.25
@@ -57,36 +62,39 @@ fn Editor.free_pointer(mut e: Editor, on: bool) { if e.play is .Some(p) { let ne
 
 fn push(yes: bool, no: bool) -> f32 { (if yes { 1.0 } else { 0.0 }) - (if no { 1.0 } else { 0.0 }) }
 
-fn Editor.tick(mut e: Editor, dt: f32) needs { gfx.Trace } {
+/// Call this with each step the game took, oldest first.
+fn Editor.saw(mut e: Editor, move m: engine.Moment) {
+    if e.play.take() is .Some(own) {
+        let p = move own
+        if m.run == p.run { p.before = std.mem.replace(mut p.after, move m) }
+        e.play = .Some(move p)
+    }
+}
+
+/// Call this once a frame, `dt` seconds after the last one. `now` is on the clock the game steps by, in nanoseconds.
+fn Editor.tick(mut e: Editor, dt: f32, now: u64) needs { gfx.Trace } {
     if dt <= 0.0 { return }
     let camera = e.camera
-    let .Some(p) = e.play else { return }
-    let next = p.clone()
-    gfx.Trace.start("Collide")
-    let own = e.index.boxes[p.who]
-    // Farther than it can get in one step.
-    let reach = 1.0 + std.f32.abs(p.body.fall) * dt
-    let room = engine.Aabb { min: own.min.sub(engine.v3(reach, reach, reach)), max: own.max.add(engine.v3(reach, reach, reach)) }
-    let solids = [e.index.boxes[i] for i in e.index.near(room) if i != p.who && e.world.objects[i].is_solid && !e.is_shaped(i)]
-    let tris = e.index.tris(e.world, e.models, room)
-    let push_by = camera.ahead().times(push(p.held[0], p.held[1]) + p.ahead).add(camera.right().times(push(p.held[3], p.held[2]) + p.right))
-    let fast = if p.sprints { engine.SPRINT } else if p.walks { engine.WALK } else { engine.RUN }
-    // A diagonal is no faster, and a thumb that leans less goes slower.
-    let way = push_by.times(fast / std.f32.max(push_by.length(), 1.0))
-    gfx.Trace.fact("Cubes near her", solids.len().to_f32())
-    gfx.Trace.fact("Triangles near her", tris.len().to_f32())
-    next.body.step(own, way, p.jumps, dt, solids, tris)
-    gfx.Trace.stop()
-    next.jumps = false
-    if next.body.at.y < -20.0 { next.body = engine.Body { at: p.at, turn: next.body.turn, is_grounded: true }; next.actor = engine.Actor.new(next.body) }
-    let who = p.who
-    e.world.objects[who].at = next.body.at
-    e.world.objects[who].turn = next.body.turn * 57.29578
-    gfx.Trace.start("Update places")
-    e.touch(who)
-    gfx.Trace.stop()
-    if engine.find(e.models, e.world.objects[who].model) is .Some(i) && e.models[i].rig is .Some(r) { gfx.Trace.start("Animate ${e.world.objects[who].name}"); next.actor.tick(r, next.body, dt); gfx.Trace.stop() }
-    e.play = .Some(move next)
+    if e.play.take() is .Some(own) {
+        let p = move own
+        let push_by = camera.ahead().times(push(p.held[0], p.held[1]) + p.ahead).add(camera.right().times(push(p.held[3], p.held[2]) + p.right))
+        let fast = if p.sprints { engine.SPRINT } else if p.walks { engine.WALK } else { engine.RUN }
+        // A diagonal is no faster, and a thumb that leans less goes slower.
+        let input = engine.Input { way: push_by.times(fast / std.f32.max(push_by.length(), 1.0)), jumps: p.jumps }
+        if input != p.input { p.input = input; e.orders.push(.Input { input }) }
+        gfx.Trace.start("Smooth steps")
+        gfx.Trace.fact("Last game step in ms", p.after.ms)
+        let gap = if p.after.at > p.before.at { p.after.at - p.before.at } else { 0 }
+        let past = if now > p.after.at { now - p.after.at } else { 0 }
+        let engine.Moment { body, pose, .. } = p.before.towards(p.after, if gap == 0 { 1.0 } else { past.to_f32() / gap.to_f32() })
+        p.body = body
+        p.pose = move pose
+        e.world.objects[p.who].at = body.at
+        e.world.objects[p.who].turn = body.turn * 57.29578
+        e.touch(p.who)
+        e.play = .Some(move p)
+        gfx.Trace.stop()
+    }
     gfx.Trace.start("Camera")
     e.follow(dt)
     gfx.Trace.stop()
@@ -97,7 +105,7 @@ fn Editor.hold(mut e: Editor, key: str, is_down: bool) -> bool {
     let .Some(p) = e.play else { return false }
     let next = p.clone()
     let way: u64 = match key { "w" | "ArrowUp" => 0, "s" | "ArrowDown" => 1, "a" | "ArrowLeft" => 2, "d" | "ArrowRight" => 3, " " => 4, "Shift" => 5, "c" => 6, _ => return false }
-    if way < 4 { next.held[way] = is_down } else if way == 5 { next.sprints = is_down } else if is_down && way == 4 { next.jumps = true } else if is_down { next.walks = !next.walks }
+    if way < 4 { next.held[way] = is_down } else if way == 5 { next.sprints = is_down } else if is_down && way == 4 { next.jumps += 1 } else if is_down { next.walks = !next.walks }
     e.play = .Some(move next)
     true
 }
@@ -246,7 +254,7 @@ fn Editor.frame(e: Editor, scale: f32) -> gfx.Frame needs { gfx.Trace } {
     let f = gfx.Frame.new(e.window.w.to_u32(), e.window.h.to_u32(), scale)
     f.clear(BACKGROUND)
     let v = e.view()
-    let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) && !p.actor.pose.joints.is_empty() { .Some((p.who, p.actor.pose.clone())) } else { .None }
+    let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) && !p.pose.joints.is_empty() { .Some((p.who, p.pose.clone())) } else { .None }
     let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
     if w > 0 && h > 0 && f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting)) {
         let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([v.x, v.y, v.w, v.h]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})

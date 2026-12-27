@@ -107,9 +107,9 @@ fn frame(e: editor.Editor, shell: ui.Window, scene: ui.Scene<editor.Msg>, scale:
 }
 
 /// One frame. None when it couldn't be made, and false when nothing was shown.
-fn step(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.Window, mut win: desktop.Window, dt: f32, scale: f32) -> Option<bool> needs { desktop.Host, gfx.Driver, gfx.Trace, std.Unsafe } {
+fn step(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.Window, mut win: desktop.Window, dt: f32, now: u64, scale: f32) -> Option<bool> needs { desktop.Host, gfx.Driver, gfx.Trace, std.Unsafe } {
     gfx.Trace.start("Move")
-    e.tick(dt)
+    e.tick(dt, now)
     gfx.Trace.stop()
     gfx.Trace.start("Panels")
     update(mut scene, mut e, mut shell)
@@ -145,7 +145,7 @@ fn reopen(path: str, mut e: editor.Editor, mut win: desktop.Window) -> bool need
     true
 }
 
-fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
+fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>, orders: std.sync.Channel<engine.Order>, moments: std.sync.Channel<engine.Moment>) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
     let e = editor.Editor {}
     if std.sys.Fs.exists(path) ?? false {
         let text = std.sys.Fs.read_text(path) ?? { std.sys.Stdio.eprintln("$path can't be opened"); return 1 }
@@ -227,9 +227,12 @@ fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Erra
         // A long pause counts as a short one, so nothing jumps.
         let dt = std.f32.min((now - last).to_f32() / 1000000000.0, 0.05)
         last = now
+        while moments.try_recv().ok() is .Some(m) { e.saw(m.clone()) }
         let shown = if e.is_measuring() {
-            provide { gfx.Clock.Native } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } { step(mut scene, mut e, mut shell, mut win, dt, scale) } } }
-        } else { provide { gfx.Trace.Off } { step(mut scene, mut e, mut shell, mut win, dt, scale) } }
+            provide { gfx.Clock.Native } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } { step(mut scene, mut e, mut shell, mut win, dt, now, scale) } } }
+        } else { provide { gfx.Trace.Off } { step(mut scene, mut e, mut shell, mut win, dt, now, scale) } }
+        let told = std.mem.take(mut e.orders)
+        for o in move told { let _ = orders.send(move o) }
         let .Some(shown) = shown else { return 3 }
         if e.is_measuring() && shown { e.measure(now.to_f64() / 1000000.0, gfx.Log.take(log), win.report(true)) }
         wait = shown && !e.is_busy && e.play.is_none() && !e.stats.is_on && !scene.wants_frame_now()
@@ -246,20 +249,27 @@ fn start(path: str) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, s
     let found = std.sync.Channel.new<Ready>(4)
     let errands = std.sync.Channel.new<Errand>(4)
     let done = std.sync.Channel.new<Outcome>(4)
+    let orders = std.sync.Channel.unbounded<engine.Order>()
+    let moments = std.sync.Channel.unbounded<engine.Moment>()
     let code = scope {
         let worker = fork { run_project(errands, done) }
         let watcher = fork { if !version.is_empty() { watch_updates(version, home, asks, found) } }
-        let code = run(path, found, errands, done)
+        let game = fork { engine.run_games(orders, moments) }
+        let code = run(path, found, errands, done, orders, moments)
+        orders.close()
         asks.close()
         errands.close()
         worker.join_ok()
         watcher.join_ok()
+        game.join_ok()
         code
     }
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move found)
     std.sync.Channel.release(move errands)
     std.sync.Channel.release(move done)
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move moments)
     if code != RESTART { return code }
     if nako.platform.restart() { 0 } else { 1 }
 }

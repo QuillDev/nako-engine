@@ -1,0 +1,24 @@
+namespace engine
+
+layer Still: gfx.Clock { fn now() -> f64 { 0.0 } }
+
+/// Runs one way for two seconds, looked at once every `frame` nanoseconds.
+priv fn run_for(frame: u64) -> (V3, u64) {
+    let w = World { objects: [Object { name: "Ground", at: v3(0.0, -1.0, 0.0), size: v3(60.0, 1.0, 60.0) }, Object { name: "Someone", at: V3 {} }] }
+    let g = Game.new(w, [], Index.new(w, []), 1, 7)
+    g.input = Input { way: v3(RUN, 0.0, 0.0), jumps: 1 }
+    let (now, steps, at) = (1u64, 0u64, V3 {})
+    while steps < 120 {
+        let some = provide { gfx.Trace.Off } { provide { Still } { g.advance(now) } }
+        for m in some { if steps < 120 { steps += 1; at = m.body.at } }
+        now += frame
+    }
+    (at, steps)
+}
+
+test "she ends up in the same place at any frame rate" {
+    let (fast, _) = run_for(2_000_000)
+    let (slow, _) = run_for(33_000_000)
+    assert fast.x > 6.0
+    assert fast == slow
+}
