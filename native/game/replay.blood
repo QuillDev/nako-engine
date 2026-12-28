@@ -1,0 +1,72 @@
+/// Replay the recorded views at their original sizes, without a window, simulation or audio device.
+namespace engine.native
+
+pub trait Replay {
+    /// Restore only the data used for drawing. Refuse incompatible or invalid snapshots.
+    fn restore(text: str) -> Option<Self>
+    fn render(s: Self, mut stage: Stage, w: u32, h: u32) -> Option<gfx.Frame>
+}
+
+pub fn replay<S: Replay>(source: str, path: str = "scene.json") -> u8 needs { gfx.Driver, std.sys.Fs, std.sys.Stdio } {
+    let text = std.sys.Fs.read_text(source) ?? { std.sys.Stdio.eprintln("Cannot read recording"); return 1 }
+    let take = std.json.decode<engine.Recording>(text) ?? { std.sys.Stdio.eprintln("Invalid recording"); return 1 }
+    if take.version != 3 || take.frames.is_empty() || take.frames.len() != take.views.len() || take.columns.len() != 9 || take.columns[7] != "width" || take.columns[8] != "height" {
+        std.sys.Stdio.eprintln("No compatible replay views in this recording")
+        return 1
+    }
+    let .Some((stage, data)) = load(path) else { return 2 }
+    let stage = move stage
+    stage.catalogue(data)
+    let Assets { meshes, pictures, cubes } = data
+    let own = gfx.Resources.new()
+    let slot = 0u64
+    for mesh in move meshes { if !own.mesh(slot, move mesh) { return 3 }; slot += 1 }
+    slot = 0
+    for (pic, fine) in move pictures { if !own.upload(slot, move pic, fine) { return 3 }; slot += 1 }
+    if !own.crowd(engine.CUBES, move cubes) { return 3 }
+    let device = gfx.Renderer.open(.Fastest) ?? return 4
+    defer gfx.Renderer.close(move device)
+    stage.trace = gfx.Log.open()
+    defer gfx.Log.close(stage.trace)
+    let recorder = Recorder {}
+    recorder.start(mut stage)
+    recorder.profile.limit_ms = 0.0
+    recorder.profile.own.host = "Offscreen replay"
+    recorder.profile.own.is_playing = false
+    // Warm up the renderer on the first view before starting the clock.
+    let _ = device.report(true)
+    for n in 0..=take.frames.len() {
+        let i = if n == 0 { 0u64 } else { n - 1 }
+        let row = take.frames[i]
+        if row.len() != 9 || !(row[7] >= 1.0 && row[7] <= 16384.0 && row[8] >= 1.0 && row[8] <= 16384.0 && row[7] * row[8] <= 33_177_600.0) { return 5 }
+        let (w, h) = (row[7].to_u32(), row[8].to_u32())
+        let .Some(view) = S.restore(take.views[i]) else { std.sys.Stdio.eprintln("Cannot restore frame $i"); return 5 }
+        let drawn = provide { gfx.Clock.Native } { provide { gfx.Trace.On(stage.trace) } { provide { gfx.Driver.Traced } {
+            draw_replay(view, mut stage, w, h, mut device, mut own)
+        } } }
+        if !drawn { return 6 }
+        if n == 0 && device.wait() != .Complete { return 7 }
+        let end = std.perf.now_ns().to_f64() / 1_000_000.0
+        let report = device.report(true)
+        recorder.frame(mut stage, end, gfx.Log.take(stage.trace), report, w, h)
+    }
+    if device.wait() != .Complete { return 7 }
+    recorder.profile.complete(device.report(false))
+    recorder.profile.own.views = std.mem.take(mut take.views)
+    let now = std.perf.now_ns()
+    recorder.save(now) ?? return 8
+    std.sys.Stdio.eprintln("Saved profiles/profile-$now.json")
+    0
+}
+
+fn draw_replay<S: Replay>(view: S, mut stage: Stage, w: u32, h: u32, mut device: gfx.Renderer, mut own: gfx.Resources) -> bool needs { gfx.Driver, gfx.Trace } {
+    gfx.Trace.start("Prepare")
+    let .Some(frame) = view.render(mut stage, w, h) else { return false }
+    stage.sounds.clear()
+    gfx.Trace.stop()
+    stage.inspect(frame)
+    gfx.Trace.start("Present")
+    let ok = gfx.present(mut device, frame, mut own, w, h) ?? false
+    gfx.Trace.stop()
+    ok
+}

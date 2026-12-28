@@ -14,7 +14,17 @@ A small 3D engine and interactive scene editor written in [Blood](https://github
 
 Standalone games prefer a high-performance GPU. For a debug build, call `engine.native.play(state, title, "scene.json", true)`. `F4` starts or saves a recording independently of `F3`. The game also saves on minimize, exit or after 60 seconds. Show `stage.profiler` in the game interface and wrap parts of the view with `stage.start(name)` and `stage.stop()` to include them in the export.
 
-Run `python3 tools/profile.py profiles/profile-<number>.json` from the working directory. CPU spans include time blocked in the driver. Simulation runs on another thread. GPU timings are from the last completed scene, not necessarily the frame being submitted. Don't add these times together.
+Run `python3 tools/profile.py FILE --hz 144` to see which frames missed your target and what took the most time. Add `--frame N` to inspect a single frame, starting at 1. The interval runs from the end of one presentation call to the end of the next. The first frame sets the clock. CPU spans include driver waits. Simulation and GPU work can overlap the display thread, and each timing includes its children. Don't add these times together.
+
+Version 3 recordings with `matched` set attach delayed GPU times and counts to the original submission. Missing results stay unknown (`-1`). Without submission IDs, including in version 2, the last result can describe an earlier frame. Model and shadow counts describe submitted mesh work, not per-model GPU time, and exclude crowds. With both F3 and F4 off, native games skip GPU profiling, draw counting and view capture.
+
+### Compare two builds
+
+To support replay, set `stage.recorded_view` in `Program.view` only when `stage.profiler == .Recording`. Save the state you actually draw, **after** interpolation, without inputs or private data. Implement `engine.native.Replay.restore` to validate and decode it, and `render` to draw it without interpolating again. In the debug entry point, handle `--replay FILE` by calling `engine.native.replay<Game>(source)` instead of `play`.
+
+From the game directory, run each debug build with `--replay profiles/profile-<number>.json` on the same recording. Keep assets and conditions the same. Each run warms up on the first view, then renders every saved view offscreen at its recorded size and writes a new file in `profiles/`. Repeat to check the spread. Run `python3 tools/profile.py BEFORE.json --compare AFTER.json` on two replay outputs. It checks the recorded views, sizes, renderer, reported card and sample count, and compares GPU times only where both runs have a result. Matching input and work counts don't prove the pictures are identical.
+
+Replay includes the game interface but not live F3 readings, simulation, audio playback or display pacing. The interval includes waits and replay bookkeeping. GPU timestamps exclude the offscreen copy where measured before readback. Use a live recording, not replay throughput, to investigate a hitch or frame rate on screen.
 
 ## Assets
 

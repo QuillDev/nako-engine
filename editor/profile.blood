@@ -13,7 +13,7 @@ fn Editor.record(mut e: Editor) {
     e.profile.phase = .Recording
 }
 
-/// Call this after each frame. `now` is when it began, in milliseconds.
+/// Call this after each frame. `now` is the frame clock in milliseconds.
 pub fn Editor.measure(mut e: Editor, now: f64, move log: gfx.Log, move report: gfx.Report) {
     if !e.stats.is_on { return }
     if e.profile.phase is .Recording && e.profile.own.window.is_empty() {

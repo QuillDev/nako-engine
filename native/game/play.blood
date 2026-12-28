@@ -85,6 +85,7 @@ fn Controls.event(mut c: Controls, win: desktop.Window, e: input.Event) -> bool 
 fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title: str, debug: bool, mut stage: Stage, move data: Assets, keys: std.sync.Channel<Controls>, screen: std.sync.Channel<Snapshot<S>>, audio: std.sync.Channel<engine.Noise>) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs } {
     let win = desktop.Window.open(title, 1280, 720) ?? return 2
     defer desktop.Window.close(move win)
+    if debug { stage.catalogue(data) }
     let Assets { meshes, pictures, cubes } = data
     let at = 0u64
     for m in move meshes { if !win.mesh(at, move m) { return 3 }; at += 1 }
@@ -102,6 +103,7 @@ fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title
     let wait = false
     let step = engine.Ticks.new(stage.world.ticks).step
     loop {
+        stage.start("Window events")
         while win.next(wait) is .Some(e) {
             wait = false
             if !controls.event(win, e) {
@@ -110,14 +112,18 @@ fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title
                 return 0
             }
         }
+        stage.stop()
+        stage.start("Controls")
         let _ = win.hold_pointer(!controls.paused)
         let (dx, dy) = win.pointer_drift()
         controls.dx = dx
         controls.dy = dy
         if controls.pressed.contains("F3") { stage.stats = engine.Stats { is_on: !stage.stats.is_on } }
+        stage.stop()
         if debug && controls.pressed.contains("F4") {
             if stage.profiler == .Recording { recorder.finish(mut stage, win) } else { recorder.start(mut stage) }
         }
+        stage.start("Exchange snapshots")
         let size = win.size()
         if size.is_none() { recorder.finish(mut stage, win) }
         controls.timing = stage.profiler == .Recording
@@ -134,6 +140,7 @@ fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title
             if new.tick_ns != 0 { ticks += 1; tick_ns += new.tick_ns }
             before = std.mem.replace(mut last, new.clone()).state
         }
+        stage.stop()
         let now = std.perf.now_ns()
         if (stage.profiler == .Saved || stage.profiler == .Failed) && now >= recorder.notice_until { stage.profiler = .Ready }
         let recording = stage.profiler == .Recording
@@ -147,20 +154,33 @@ fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title
             } } }
         } else { provide { gfx.Trace.Off } { draw(mut win, last.state, before, share, mut stage, w, h, audio, now) } }
         let .Some((shown, prepare)) = result else { recorder.finish(mut stage, win); return 4 }
-        if !shown { if recording { let _ = gfx.Log.take(log) }; continue }
+        if !shown {
+            if recording { let _ = gfx.Log.take(log); stage.recorded_view = ""; recorder.skipped += 1 }
+            continue
+        }
         if !recording && !stage.stats.is_on { continue }
         let end = std.perf.now_ns().to_f64() / 1_000_000.0
         if stage.stats.is_on && stage.stats.add(end, prepare.to_f64() / 1_000_000.0) { stage.stats.report = win.report(recording) }
-        if recording { recorder.measure(mut stage, win, end, gfx.Log.take(log), w, h) }
+        if recording {
+            recorder.measure(mut stage, win, end, gfx.Log.take(log), w, h)
+            // The bookkeeping after this submission is part of the next interval.
+            if stage.profiler == .Recording {
+                provide { gfx.Clock.Native } { provide { gfx.Trace.On(log) } { gfx.Trace.add("Collect profile", (gfx.Clock.now() - end).to_f32()) } }
+            }
+        }
     }
 }
 
 fn draw<S: Program>(mut win: desktop.Window, state: S, before: S, share: f32, mut stage: Stage, w: u32, h: u32, audio: std.sync.Channel<engine.Noise>, now: u64) -> Option<(bool, u64)> needs { desktop.Host, gfx.Driver, gfx.Trace, std.Unsafe } {
     gfx.Trace.start("Prepare")
     let frame = state.view(before, share, mut stage, w, h)?
+    gfx.Trace.start("Queue audio")
     let made = std.mem.take(mut stage.sounds)
     for n in move made { let _ = audio.send(move n) }
     gfx.Trace.stop()
+    gfx.Trace.stop()
+    frame.skip_report = !stage.stats.is_on && stage.profiler != .Recording
+    if stage.profiler == .Recording { stage.inspect(frame) }
     // Keep driver and display waits out of the F3 preparation figure.
     let prepare = if stage.stats.is_on { std.perf.now_ns() - now } else { 0u64 }
     gfx.Trace.start("Present")

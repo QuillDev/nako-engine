@@ -15,7 +15,7 @@ pub struct Timing { pub name: str, pub parent: Option<u64> = .None }
 /// `facts` has a place in `parts`, one in `fact_names` and a value, over and over.
 @derive(std.Json)
 pub struct Recording {
-    pub version: u32 = 2
+    pub version: u32 = 3
     pub host: str = ""
     pub renderer: str = ""
     pub card: str = ""
@@ -35,6 +35,13 @@ pub struct Recording {
     pub frames: Vec<Vec<f32>> = []
     pub spans: Vec<Vec<f32>> = []
     pub facts: Vec<Vec<f32>> = []
+    /// True when results are attached to their submission, not to the frame that read them.
+    pub matched: bool = false
+    /// Optional game-provided render states. No window events, keystrokes or sound.
+    @std.Json(omit_empty) pub views: Vec<str> = []
+    /// Repeated model index, regular calls and triangles, shadow calls and triangles.
+    @std.Json(omit_empty) pub model_names: Vec<str> = []
+    @std.Json(omit_empty) pub geometry: Vec<Vec<u64>> = []
 }
 
 @derive(Copy, Eq)
@@ -43,12 +50,14 @@ pub enum Capture { Off, Recording, Done }
 /// `sums` and `shown` go by part: what is being added up, and the average that shows. `inside` is the part the pie splits.
 pub struct Profile {
     pub phase: Capture = .Off
+    pub limit_ms: f64 = LONGEST_MS
     from: f64 = 0.0
     was: f64 = 0.0
     sums: Vec<f32> = []
     shown: Vec<f32> = []
     frames: u64 = 0
     facts: Vec<(u64, u64, f32)> = []
+    pending: Vec<(u64, u64)> = []
     inside: u64 = CPU
     own: Recording = Recording {}
 }
@@ -81,13 +90,9 @@ fn Profile.add(mut p: Profile, gap: f32, spans: [gfx.Span], facts: [gfx.Fact], r
         if s.parent.is_none() { cpu += s.ms }
         for n in [i.to_f32(), (s.at - p.from).to_f32(), s.ms] { row.push(n) }
     }
-    for one in report.passes {
-        let i = p.part(one.name, GPU)
-        p.sums[i] = p.sums[i] + one.ms
-        for n in [i.to_f32(), -1.0, one.ms] { row.push(n) }
-    }
+    if report.submitted == 0 || (p.phase != .Recording && p.pending.is_empty()) { p.passes(report, mut row) }
+    else if p.phase == .Done { p.complete(report) }
     p.sums[CPU] = p.sums[CPU] + gap
-    p.sums[GPU] = p.sums[GPU] + (report.gpu_ms ?? 0.0)
     p.frames += 1
     p.facts.clear()
     let known: Vec<f32> = []
@@ -101,6 +106,44 @@ fn Profile.add(mut p: Profile, gap: f32, spans: [gfx.Span], facts: [gfx.Fact], r
     if p.phase is .Recording { p.own.spans.push(move row); p.own.facts.push(move known) }
     cpu
 }
+
+fn Profile.passes(mut p: Profile, report: gfx.Report, mut row: Vec<f32>) {
+    p.sums[GPU] += report.gpu_ms ?? 0.0
+    for one in report.passes {
+        let i = p.part(one.name, GPU)
+        p.sums[i] += one.ms
+        for n in [i.to_f32(), -1.0, one.ms] { row.push(n) }
+        for v in 0..one.views.len() {
+            let k = p.part("View ${v + 1}", i)
+            p.sums[k] += one.views[v]
+            for n in [k.to_f32(), -1.0, one.views[v]] { row.push(n) }
+        }
+    }
+}
+
+fn Recording.result(mut r: Recording, frame: u64, report: gfx.Report) {
+    r.frames[frame][3] = report.gpu_ms ?? -1.0
+    r.frames[frame][4] = if report.calls is .Some(n) { n.to_f32() } else { -1.0 }
+    r.frames[frame][5] = if report.triangles is .Some(n) { n.to_f32() } else { -1.0 }
+    r.frames[frame][6] = if report.spots is .Some(n) { n.to_f32() } else { -1.0 }
+    r.samples = report.samples
+    if report.is_slowed { r.is_slowed = true }
+}
+
+/// Resolve a report once, even when read twice. Missing results stay unknown.
+pub fn Profile.complete(mut p: Profile, report: gfx.Report) {
+    if report.completed == 0 { return }
+    for (token, frame) in p.pending {
+        if token != report.completed { continue }
+        let row = std.mem.take(mut p.own.spans[frame])
+        p.passes(report, mut row)
+        p.own.spans[frame] = move row
+        p.own.result(frame, report)
+        break
+    }
+    p.pending.retain { pair => pair.0 > report.completed }
+}
+
 /// Shows the average of what was added since the last call.
 pub fn Profile.roll(mut p: Profile) {
     for i in 0..p.sums.len() { p.shown[i] = p.sums[i] / std.f32.max(1.0, p.frames.to_f32()); p.sums[i] = 0.0 }
@@ -139,15 +182,22 @@ pub fn Profile.measure(mut p: Profile, now: f64, move log: gfx.Log, report: gfx.
             p.own.card = report.card.clone()
             p.own.is_rough = report.is_rough
             p.own.samples = report.samples
+            p.own.matched = report.submitted != 0
             p.own.columns = [c.clone() for c in COLUMNS]
         }
-        if report.is_slowed { p.own.is_slowed = true }
-        p.own.frames.push([
-            (now - p.from).to_f32(), gap, cpu, report.gpu_ms ?? -1.0
-            if report.calls is .Some(n) { n.to_f32() } else { -1.0 }, if report.triangles is .Some(n) { n.to_f32() } else { -1.0 }, if report.spots is .Some(n) { n.to_f32() } else { -1.0 }
-            width, height,
-        ].to_vec())
-        if now - p.from >= LONGEST_MS { p.phase = .Done }
+        let index = p.own.frames.len()
+        p.own.frames.push([(now - p.from).to_f32(), gap, cpu, -1.0, -1.0, -1.0, -1.0, width, height].to_vec())
+        if report.submitted != 0 {
+            // Tokens restart when a lost device is replaced.
+            if !p.pending.is_empty() && report.submitted <= p.pending[p.pending.len() - 1].0 { p.pending.clear() }
+            p.pending.push((report.submitted, index))
+            p.complete(report)
+        } else {
+            p.pending.clear()
+            p.own.matched = false
+            p.own.result(index, report)
+        }
+        if p.limit_ms > 0.0 && now - p.from >= p.limit_ms { p.phase = .Done }
     }
     cpu
 }

@@ -11,6 +11,9 @@ pub struct Stage {
     pub stats: engine.Stats = engine.Stats {}
     pub profiler: Profiler = .Hidden
     trace: u64 = 0
+    geometry: Geometry = Geometry {}
+    /// Optional replay data supplied by the game, never controls or window events.
+    pub recorded_view: str = ""
 }
 
 /// Pair these around parts of a game view. They share the renderer's timeline while recording.
@@ -72,10 +75,18 @@ fn Stage.add(mut s: Stage, mut data: Assets, a: registry.Asset, file: [u8]) -> b
 /// The camera is also the listener. A game may put its interface over this frame.
 pub fn Stage.frame(mut s: Stage, c: engine.Camera, w: u32, h: u32) -> Option<gfx.Frame> {
     let f = gfx.Frame.new(w, h, 1.0)
-    if !f.scene(s.world.scene(s.index, s.models, c, w, h, 0, .None)) { return .None }
+    s.start("Visible scene and shadows")
+    let scene = s.world.scene(s.index, s.models, c, w, h, 0, .None)
+    s.stop()
+    s.start("Check scene")
+    let ok = f.scene(move scene)
+    s.stop()
+    if !ok { return .None }
     let area = std.simd.f32x4.from_array([0.0, 0.0, w.to_f32(), h.to_f32()])
     let uv = std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0])
     if !f.image(paint.Image { rect: area, uv }, gfx.SCENE, paint.Clip {}) { return .None }
+    s.start("Spatial audio")
     s.sounds.push(.Around { heard: s.world.heard(s.index, s.models, c.eye(), c.right()) })
+    s.stop()
     .Some(move f)
 }
