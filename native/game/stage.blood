@@ -7,6 +7,8 @@ pub struct Stage {
     pub index: engine.Index = engine.Index {}
     pub pictures: Map<str, u64> = Map.new<str, u64>()
     pub sounds: Vec<engine.Noise> = []
+    /// F3 toggles measurements on the display thread. A game can show them in its own interface.
+    pub stats: engine.Stats = engine.Stats {}
 }
 
 /// The same uploads for a window and an offscreen renderer.

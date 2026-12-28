@@ -36,7 +36,7 @@ struct Editor {
     /// What to say instead of showing the scene.
     status: str = ""
     wants_save: bool = false
-    stats: Stats = Stats {}
+    stats: engine.Stats = engine.Stats {}
     profile: Profile = Profile {}
     /// Whether the host should save the recording to a file.
     wants_recording: bool = false

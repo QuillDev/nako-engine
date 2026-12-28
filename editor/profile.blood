@@ -156,7 +156,7 @@ pub fn Editor.measure(mut e: Editor, now: f64, log: gfx.Log, move report: gfx.Re
         ].to_vec())
         if now - e.profile.from > LONGEST_MS { e.profile.phase = .Done }
     }
-    if e.stats.add(now, cpu.to_f64(), move report) { e.profile.roll() }
+    if e.stats.add(now, cpu.to_f64()) { e.stats.report = move report; e.profile.roll() }
 }
 fn Editor.describe(mut e: Editor, r: gfx.Report) {
     e.profile.own.renderer = renderer_name(r.backend)

@@ -71,7 +71,7 @@ fn Controls.event(mut c: Controls, win: desktop.Window, e: input.Event) -> bool 
             if word == "Escape" && phase == .Down {
                 if c.paused { return false }
                 c = Controls { paused: true }
-            } else if !c.paused { c.key(word, phase == .Down) }
+            } else if !c.paused || word == "F3" { c.key(word, phase == .Down) }
         }
         _ => ()
     }
@@ -101,16 +101,27 @@ fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title
         let (dx, dy) = win.pointer_drift()
         controls.dx = dx
         controls.dy = dy
+        if controls.pressed.contains("F3") { stage.stats = engine.Stats { is_on: !stage.stats.is_on } }
         let _ = keys.send(controls.clone())
         controls.consume()
-        let .Some((w, h)) = win.size() else { wait = true; continue }
+        let .Some((w, h)) = win.size() else {
+            if stage.stats.is_on { stage.stats = engine.Stats { is_on: true } }
+            wait = true
+            continue
+        }
         while screen.try_recv().ok() is .Some(new) { before = std.mem.replace(mut last, new.clone()).state }
         let now = std.perf.now_ns()
         let share = std.f32.min((std.num.max(now, last.time) - last.time).to_f32() / step.to_f32(), 1.0)
         let .Some(frame) = last.state.view(before, share, mut stage, w, h) else { return 4 }
         let made = std.mem.take(mut stage.sounds)
         for n in move made { let _ = audio.send(move n) }
-        let _ = win.present(frame)
+        // Time frame preparation separately from presentation, which may wait on the GPU.
+        let prepare = if stage.stats.is_on { std.perf.now_ns() - now } else { 0u64 }
+        let shown = win.present(frame)
+        if stage.stats.is_on && shown.is_some() {
+            let end = std.perf.now_ns().to_f64() / 1_000_000.0
+            if stage.stats.add(end, prepare.to_f64() / 1_000_000.0) { stage.stats.report = win.report() }
+        }
     }
 }
 
