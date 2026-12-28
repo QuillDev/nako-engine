@@ -6,9 +6,9 @@ const ROOM: f32 = 0.15
 /// Closer than this it would be inside her, so she isn't drawn.
 pub const INSIDE: f32 = 0.55
 
-/// `reach` is how far back the camera would like to be. `at` is where it looks, a little behind the body.
+/// `pace` is how fast `far` changes. `reach` is how far back the camera would like to be. `at` is where it looks, a little behind the body.
 @derive(Copy)
-pub struct Follow { reach: f32 = 4.5, at: V3, far: f32 = 0.0, is_new: bool = true }
+pub struct Follow { reach: f32 = 4.5, at: V3, far: f32 = 0.0, pace: f32 = 0.0, is_new: bool = true }
 pub fn Follow.new() -> Follow { Follow { at: V3 {} } }
 pub fn Follow.zoom(mut f: Follow, steps: f32) { f.reach = std.f32.clamp(f.reach * std.f32.pow(1.12, steps), 1.2, 9.0) }
 
@@ -38,21 +38,31 @@ pub fn Index.open(x: Index, w: World, models: [Loaded], from: V3, to: V3, room: 
     far
 }
 
-/// How far to each side it looks for what is about to get in the way, in metres, and in how many steps.
+/// How far to each side it looks for cubes that are about to get in the way, in metres, and in how many steps.
 const ASIDE: f32 = 2.4
 const LOOKS: u64 = 8
 /// How far back the camera should be on its way to. The nearer something is to the line of sight, the more it counts.
-fn Follow.soon(f: Follow, c: Camera, w: World, models: [Loaded], x: Index, most: f32) -> f32 {
+fn Follow.soon(f: Follow, c: Camera, w: World, x: Index, most: f32) -> f32 {
     let out = most
     for side in [c.right(), c.right().times(-1.0), c.up()] {
         for k in 1..LOOKS {
             let share = k.to_f32() / LOOKS.to_f32()
             let way = c.back().times(f.reach).add(side.times(ASIDE * share))
-            let far = x.open(w, models, f.at, f.at.add(way), ROOM) / way.length() * f.reach
+            let far = x.open(w, [], f.at, f.at.add(way), ROOM) / way.length() * f.reach
             out = std.f32.min(out, far + (f.reach - far) * share)
         }
     }
     out
+}
+
+/// Goes to a distance without ever changing pace at once. Coming closer is quicker, since a dissolved wall is in the way until then.
+fn Follow.ease(mut f: Follow, want: f32, dt: f32) {
+    let k = if want < f.far { 16.0f32 } else { 5.0 }
+    let off = f.far - want
+    let push = (f.pace + k * off) * dt
+    let left = std.f32.exp(0.0 - k * dt)
+    f.pace = (f.pace - k * push) * left
+    f.far = want + (off + push) * left
 }
 
 /// Call it once a frame, after the body moved. `head` is what the camera circles.
@@ -67,11 +77,12 @@ pub fn Follow.tick(mut f: Follow, mut c: Camera, head: V3, w: World, models: [Lo
     let lag = f.at.sub(head)
     f.at = head.add(lag.unit().times(x.open(w, models, head, f.at, ROOM)))
     c.target = f.at
-    let most = x.open(w, models, f.at, f.at.add(c.back().times(f.reach)), ROOM)
-    let soon = f.soon(c, w, models, x, most)
-    // It eases in before something gets in the way, and never stays behind it.
-    let rate = if soon < f.far { 12.0f32 } else { 6.0 }
-    f.far = if f.is_new { most } else { std.f32.min(most, f.far + (soon - f.far) * (1.0 - std.f32.exp(0.0 - rate * dt))) }
+    let back = f.at.add(c.back().times(f.reach))
+    // Cubes don't dissolve, so it never goes behind one and looks out for them early.
+    let most = x.open(w, [], f.at, back, ROOM)
+    let want = std.f32.min(f.soon(c, w, x, most), x.open(w, models, f.at, back, ROOM))
+    if f.is_new { f.far = want; f.pace = 0.0 } else { f.ease(want, dt) }
+    if f.far > most { f.far = most; f.pace = 0.0 }
     f.is_new = false
     c.distance = std.f32.max(f.far, 0.05)
 }

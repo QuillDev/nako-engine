@@ -17,6 +17,8 @@ fn swing(from: f32, to: f32) -> f32 {
     let d = to - from
     d - std.f32.round(d / (2.0 * std.f32.PI)) * 2.0 * std.f32.PI
 }
+/// From 0 to 1, starting and ending slowly.
+fn ease(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
 fn count(s: Step, fps: u32) -> u64 { std.f32.max(1.0, std.f32.round(s.seconds * fps.to_f32())).to_u64() }
 
 fn is_film(all: [u8]) -> bool {
@@ -80,6 +82,7 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
     // The game steps by the film's own time, so the same steps always give the same film.
     let game: Option<engine.Game> = .None
     let now: u64 = 0
+    let turning = 0.0f32
     let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
     for n in 0..job.steps.len() {
         let s = job.steps[n]
@@ -88,18 +91,24 @@ fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.
         for k in s.hold { let _ = e.hold(k, true) }
         e.zoom(s.zoom)
         let is_there = s.to.len() != 2
-        for _ in 0..frames {
+        for i in 0..frames {
             if s.to.len() == 2 {
                 let p = e.play ?? break
                 let (x, z) = (s.to[0] - p.body.at.x, s.to[1] - p.body.at.z)
                 if x * x + z * z < NEAR * NEAR { is_there = true; break }
                 let off = swing(e.camera.yaw, std.f32.atan2(0.0 - x, 0.0 - z))
-                e.camera.yaw += std.f32.clamp(off, 0.0 - SWING * dt, SWING * dt)
-                // She sets off once the camera nearly faces the place.
-                let _ = e.hold("w", std.f32.abs(off) < 0.6)
+                // It swings round the way a hand would, slowly at first and at the end.
+                let want = std.f32.clamp(off * 3.0, 0.0 - SWING, SWING)
+                turning += (want - turning) * (1.0 - std.f32.exp(-9.0 * dt))
+                e.camera.yaw += turning * dt
+                // She heads straight for the place, whichever way the camera looks.
+                let way = engine.v3(x, 0.0, z).unit()
+                e.lean(way.dot(e.camera.right()), way.dot(e.camera.ahead()))
             }
-            e.camera.yaw += engine.radians(s.turn) / frames.to_f32()
-            e.camera.pitch += engine.radians(s.tilt) / frames.to_f32()
+            let share = ease((i + 1).to_f32() / frames.to_f32()) - ease(i.to_f32() / frames.to_f32())
+            if s.to.len() != 2 { turning = 0.0 }
+            e.camera.yaw += engine.radians(s.turn) * share
+            e.camera.pitch += engine.radians(s.tilt) * share
             now += 1_000_000_000 / job.fps.to_u64()
             let (why, ms) = provide { gfx.Clock.Native } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } { play(mut e, mut game, mut own, mut held, w, h, dt, now) } } }
             if !why.is_empty() { r.error = move why; break }

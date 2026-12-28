@@ -95,6 +95,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
     let sun = if w.shadows { w.sun.unit() } else { v3(0.45, 0.8, 0.6).unit() }
     let people: Vec<(u64, u64)> = []
     let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(w.sky ?? background), w: width, h: height, bloom: w.bloom }
+    if acting is .Some(a) { let (e, t) = (camera.eye(), camera.target); out.through = .Some(gfx.Through { from: [e.x, e.y, e.z], to: [t.x, t.y, t.z], floor: w.objects[a.0].at.y }) }
     // Half a pixel is the smallest thing worth drawing.
     out.crowds.push(gfx.CrowdDraw { crowd: CUBES, details: [gfx.Detail { mesh: CUBE, least: 0.5 / height.to_f32() }], inst: gfx.MeshInst { model: IDENTITY, shade: [0.35, 0.35, 0.4, 1.0] }, closed: true, fills: true })
     let sight = out.sight()
