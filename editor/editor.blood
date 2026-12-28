@@ -53,7 +53,7 @@ pub enum Sync { Pull, Push, KeepMine, KeepTheirs }
 const BAR: f32 = 52.0
 const LEFT: f32 = 200.0
 const RIGHT: f32 = 248.0
-const COLORS: [u32; 8] = [0xa1a1aa, 0x3f3f46, 0xef4444, 0xf97316, 0xeab308, 0x22c55e, 0x3b82f6, 0xec4899]
+const COLORS: [(str, u32); 8] = [("Light grey", 0xa1a1aa), ("Dark grey", 0x3f3f46), ("Red", 0xef4444), ("Orange", 0xf97316), ("Yellow", 0xeab308), ("Green", 0x22c55e), ("Blue", 0x3b82f6), ("Pink", 0xec4899)]
 const FIELDS: [(str, str); 7] = [("at 0", "Position X"), ("at 1", "Position Y"), ("at 2", "Position Z"), ("size 0", "Size X"), ("size 1", "Size Y"), ("size 2", "Size Z"), ("turn 0", "Turn")]
 
 /// No room for the side panels.
@@ -234,9 +234,7 @@ fn Editor.draw_objects(mut e: Editor) {
         let own = col.next(32.0)
         let is_on = e.picked == .Some(i)
         let name = e.world.objects[i].name.clone()
-        if is_on { e.paper.block(own, nako.ui.HOVER, 8.0) }
-        e.paper.write(nako.ui.spot(own.x + 10.0, own.y, own.w - 20.0, own.h), e.paper.short(name, 14.0, nako.ui.REGULAR, own.w - 20.0), nako.ui.Type { size: 14.0 })
-        e.paper.press(own, name, 8.0, is_on, .Some(nako.ui.INK), .Pick { index: i })
+        e.paper.nav_item(own, nako.ui.NavItem { label: e.paper.short(name, 14.0, nako.ui.SEMIBOLD, own.w - 20.0), is_on, is_strong: false, pad: 10.0 }, .Pick { index: i })
     }
     e.paper.scroll_bars(e.window, e.scroll)
 }
@@ -259,12 +257,9 @@ fn Editor.draw_details(mut e: Editor) {
         if key.ends_with("2") { col.skip(8.0) }
     }
     if o.model.is_empty() {
-        let row = nako.ui.Row { at: col.next(22.0), gap: 6.2 }
-        for rgb in COLORS {
-            let own = row.next(22.0)
-            if o.color == rgb { e.paper.frame(own, rgb, nako.ui.INK, 11.0) } else { e.paper.block(own.middle(18.0, 18.0), rgb, 9.0) }
-            e.paper.press(own, "Color ${std.text.show(rgb)}", 11.0, o.color == rgb, .None, .Color { rgb })
-        }
+        let picked = COLORS.len()
+        for j in 0..COLORS.len() { if COLORS[j].1 == o.color { picked = j } }
+        e.paper.swatches(col.next(28.0), "Color", COLORS, picked, { (j: u64) -> Msg => .Color { rgb: COLORS[j].1 } })
         col.skip(8.0)
     }
     e.paper.button(col.next(34.0), nako.ui.Button { label: "Solid", is_on: o.is_solid }, .Solid)
