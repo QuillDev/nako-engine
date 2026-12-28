@@ -23,6 +23,8 @@ pub fn Play.new(w: World, index: Index, models: [Loaded], mut c: Camera, who: u6
     let p = Play { at: w.objects[who].at, turn: w.objects[who].turn, view: c, who, run, body, before: start.clone(), after: start, camera: Follow.new() }
     c.yaw = body.turn + std.f32.PI
     c.pitch = 0.25
+    // Wider than the editor's, so it can stay close in small rooms.
+    c.lens = 0.45
     p.follow(mut c, w, index, models, 0.0)
     p
 }

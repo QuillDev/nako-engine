@@ -11,7 +11,7 @@ pub fn Camera.suns(c: Camera, aspect: f32, way: V3) -> Vec<[f32; 16]> {
     let z = way.unit()
     let x = (if std.f32.abs(z.y) > 0.99 { v3(0.0, 0.0, 1.0) } else { v3(0.0, 1.0, 0.0) }).cross(z).unit()
     let y = z.cross(x)
-    let wide = HALF_VIEW * HALF_VIEW * (1.0 + aspect * aspect)
+    let wide = c.lens * c.lens * (1.0 + aspect * aspect)
     let from = 0.0f32
     let out: Vec<[f32; 16]> = []
     for to in REACH {
