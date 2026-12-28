@@ -95,7 +95,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
     let sun = if w.shadows { w.sun.unit() } else { v3(0.45, 0.8, 0.6).unit() }
     let people: Vec<(u64, u64)> = []
     let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(w.sky ?? background), w: width, h: height, bloom: w.bloom }
-    if acting is .Some(a) && camera.fade > 0.0 { let (e, t) = (camera.eye(), camera.target); out.through = .Some(gfx.Through { from: [e.x, e.y, e.z], to: [t.x, t.y, t.z], floor: w.objects[a.0].at.y, amount: camera.fade }) }
+    if acting is .Some(a) && camera.fade > 0.0 { let (e, t) = (camera.eye(), camera.seen); out.through = .Some(gfx.Through { from: [e.x, e.y, e.z], to: [t.x, t.y, t.z], floor: w.objects[a.0].at.y, amount: camera.fade }) }
     // Half a pixel is the smallest thing worth drawing.
     out.crowds.push(gfx.CrowdDraw { crowd: CUBES, details: [gfx.Detail { mesh: CUBE, least: 0.5 / height.to_f32() }], inst: gfx.MeshInst { model: IDENTITY, shade: [0.35, 0.35, 0.4, 1.0] }, closed: true, fills: true })
     let sight = out.sight()
@@ -105,7 +105,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
     for at in index.models {
         let o = w.objects[at]
         let .Some(i) = find(models, o.model) else { continue }
-        if acting is .Some(a) && a.0 == at && camera.distance < INSIDE { continue }
+        if acting is .Some(a) && a.0 == at && camera.ghost > 0.98 { continue }
         let b = index.boxes[at]
         let mid = b.min.add(b.max).times(0.5)
         // Hair, skirts and arms reach past the box, so it counts as twice the size.
@@ -172,6 +172,8 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                     inst.shade = [std.f32.max(camera.eye().y, 0.05), 0.0, 0.0, 1.0]
                 }
             }
+            // The renderer dissolves it by this much.
+            if m.look == .Toon { inst.glow[3] = if acting is .Some(a) && a.0 == at { camera.ghost } else { 0.0 } }
             let draw = gfx.MeshDraw {
                 mesh: one.mesh + k, picture: offset(m.picture, one.picture), shade_picture: offset(m.shade_picture, one.picture), outlined: m.outline > 0.0, pose, look: m.look, glow_picture: offset(m.glow_picture, one.picture), light_picture: offset(m.light_picture, one.picture)
                 inst

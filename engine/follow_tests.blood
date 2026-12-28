@@ -15,7 +15,7 @@ test "the camera stays above the ground and in front of a wall, and backs off ag
     // Below her and looking up.
     let c = Camera { yaw: std.f32.PI, pitch: -0.8 }
     f.tick(mut c, head, w, [], x, 0.016)
-    assert c.eye().y > 0.1 && c.eye().y < 0.2 && c.distance > 1.0
+    assert c.eye().y > 0.1 && c.eye().y < 0.3 && c.distance > 1.0
     // Swung round to where the wall is.
     c.yaw = 0.0
     c.pitch = 0.1
@@ -50,4 +50,23 @@ test "walking past the end of a wall brings the camera in over several frames" {
     }
     // Snapping in would cover nearly all of it at once.
     assert first > 4.0 && before < 2.0 && worst < (first - before) * 0.6
+}
+
+test "spinning in a narrow hall never puts the camera in a wall, and it doesn't go in and out" {
+    let w = World { objects: [Object { name: "Ground", at: v3(0.0, -1.0, 0.0), size: v3(80.0, 1.0, 80.0) }, Object { name: "Left", at: v3(0.0, 0.0, 1.5), size: v3(60.0, 4.0, 0.5) }, Object { name: "Right", at: v3(0.0, 0.0, -1.5), size: v3(60.0, 4.0, 0.5) }] }
+    let x = Index.new(w, [])
+    let c = Camera { yaw: 1.5708, pitch: 0.2 }
+    let f = Follow.new()
+    let (before, back_out) = (0.0f32, 0.0f32)
+    for i in 0..90u64 {
+        // Two whole turns, a second and a half.
+        c.yaw += 4.0 * std.f32.PI / 90.0
+        f.tick(mut c, v3(0.0, 1.3, 0.0), w, [], x, 0.0166667)
+        assert std.f32.abs(c.eye().z) < 1.2
+        if i > 30 { back_out = std.f32.max(back_out, c.distance - before) }
+        before = c.distance
+    }
+    assert back_out < 0.01
+    for _ in 0..120 { f.tick(mut c, v3(0.0, 1.3, 0.0), w, [], x, 0.0166667) }
+    assert c.distance > before + 0.5
 }

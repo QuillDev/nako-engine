@@ -1,9 +1,9 @@
 /// A camera that circles a point.
 namespace engine
 
-/// `lens` is the tangent of half the view from top to bottom. `fade` is how far what hides the player has dissolved.
+/// `lens` is the tangent of half the view from top to bottom. `fade` is how far what hides the player has dissolved, and `ghost` how far the player has, since the camera is so close. `seen` is the player's head.
 @derive(Copy)
-pub struct Camera { pub target: V3 = V3 { x: 0.0, y: 0.9, z: 0.0 }, pub yaw: f32 = 0.5, pub pitch: f32 = 0.3, pub distance: f32 = 5.0, pub lens: f32 = HALF_VIEW, pub fade: f32 = 0.0 }
+pub struct Camera { pub target: V3 = V3 { x: 0.0, y: 0.9, z: 0.0 }, pub yaw: f32 = 0.5, pub pitch: f32 = 0.3, pub distance: f32 = 5.0, pub lens: f32 = HALF_VIEW, pub fade: f32 = 0.0, pub ghost: f32 = 0.0, pub seen: V3 = V3 {} }
 
 @derive(Copy)
 pub struct Ray { pub from: V3, pub dir: V3 }

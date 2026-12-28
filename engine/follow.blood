@@ -3,12 +3,14 @@ namespace engine
 
 /// How much room the camera keeps around itself.
 const ROOM: f32 = 0.15
-/// Closer than this it would be inside her, so she isn't drawn.
+/// Closer than `INSIDE` it would be in her head, so she isn't drawn. She fades from `CLOSE` on.
 pub const INSIDE: f32 = 0.55
+const CLOSE: f32 = 0.85
 
+/// `was` is where her head was last and `going` how fast it moves, in metres a second. `by` is how far what it circles lies from her head, away from walls. `yaw` is where it looked last and `spin` how fast that turns, in radians a second. `calm` is how long nothing pushed it closer. `ghost` is how far she has faded.
 /// `room` is how far back suits the place it is in, and `fade` how far a wall in the way has dissolved. `pace` is how fast `far` changes. `reach` is how far back the camera would like to be. `at` is where it looks, a little behind the body.
 @derive(Copy)
-pub struct Follow { reach: f32 = 4.5, at: V3, far: f32 = 0.0, pace: f32 = 0.0, room: f32 = 0.0, fade: f32 = 0.0, is_new: bool = true }
+pub struct Follow { reach: f32 = 4.5, at: V3, far: f32 = 0.0, pace: f32 = 0.0, room: f32 = 0.0, fade: f32 = 0.0, yaw: f32 = 0.0, spin: f32 = 0.0, calm: f32 = 0.0, ghost: f32 = 0.0, by: V3 = V3 {}, was: V3 = V3 {}, going: V3 = V3 {}, is_new: bool = true }
 pub fn Follow.new() -> Follow { Follow { at: V3 {} } }
 pub fn Follow.zoom(mut f: Follow, steps: f32) { f.reach = std.f32.clamp(f.reach * std.f32.pow(1.12, steps), 1.2, 9.0) }
 
@@ -44,14 +46,45 @@ const WIDE: f32 = 0.3
 const ASIDE: f32 = 0.9
 const LOOKS: u64 = 7
 fn aside(way: V3, by: f32) -> V3 { let (s, k) = std.f32.sin_cos(by); v3(way.x * k + way.z * s, way.y, way.z * k - way.x * s) }
+/// How much room there should be around what the camera circles, in metres.
+const SPACE: f32 = 1.15
+/// The way from beside a wall to where there is room on both sides, or to the middle where there isn't enough.
+fn aired(at: V3, w: World, models: [Loaded], x: Index) -> V3 {
+    let to = at
+    for _ in 0..2u64 { for k in 0..4u64 {
+        let way = aside(v3(0.0, 0.0, 1.0), k.to_f32() * std.f32.PI * 0.25)
+        let (a, b) = (SPACE, SPACE)
+        // At three heights, or it would look in between the boards of a shelf.
+        for up in [0.0f32, 0.3, -0.3] {
+            let mid = to.add(v3(0.0, up, 0.0))
+            a = std.f32.min(a, x.open(w, models, mid, mid.add(way.times(SPACE)), 0.0))
+            b = std.f32.min(b, x.open(w, models, mid, mid.sub(way.times(SPACE)), 0.0))
+        }
+        to = to.add(way.times((a - b) * 0.5))
+    } }
+    to.sub(at)
+}
+/// How far back there is nothing in the way, also a little to each side, so it never ends up between two shelves.
+fn Follow.stop(f: Follow, c: Camera, w: World, models: [Loaded], x: Index, reach: f32) -> f32 {
+    let end = f.at.add(c.back().times(reach))
+    let out = x.open(w, models, f.at, end, ROOM)
+    for by in [c.right().times(ROOM), c.right().times(0.0 - ROOM), c.up().times(ROOM), c.up().times(0.0 - ROOM)] {
+        let to = end.add(by)
+        out = std.f32.min(out, x.open(w, models, f.at, to, ROOM) * reach / to.sub(f.at).length())
+    }
+    out
+}
 /// How far back the camera should be on its way to, at most `reach`. The nearer something is to the line of sight, the more it counts.
 fn Follow.soon(f: Follow, c: Camera, w: World, models: [Loaded], x: Index, reach: f32) -> f32 {
     let out = x.open(w, models, f.at, f.at.add(c.back().times(reach)), ROOM)
+    // In a turn it looks farther ahead, and what lies there counts sooner.
+    let haste = std.f32.clamp(std.f32.abs(f.spin) / 6.0, 0.0, 1.0)
     for k in 1..LOOKS {
-        let share = k.to_f32() / LOOKS.to_f32()
         for side in [ASIDE, 0.0 - ASIDE] {
-            let far = x.open(w, models, f.at, f.at.add(aside(c.back(), side * share).times(reach)), ROOM)
-            out = std.f32.min(out, far + (reach - far) * share * share * (3.0 - 2.0 * share))
+            let ahead = if side * f.spin > 0.0 { haste } else { 0.0 }
+            let share = k.to_f32() / LOOKS.to_f32()
+            let far = x.open(w, models, f.at, f.at.add(aside(c.back(), side * share * (1.0 + 0.8 * ahead)).times(reach)), ROOM)
+            out = std.f32.min(out, far + (reach - far) * share * share * (3.0 - 2.0 * share) * (1.0 - 0.9 * ahead))
         }
     }
     out
@@ -64,9 +97,14 @@ fn Follow.fits(f: Follow, w: World, models: [Loaded], x: Index) -> f32 {
     f.reach * (0.55 + 0.45 * share)
 }
 
+/// Turning faster than this keeps the camera close, in radians a second, and for this many seconds after.
+const TURNING: f32 = 4.0
+const CALM: f32 = 0.25
+/// How far ahead of her it looks, in seconds.
+const AHEAD: f32 = 0.15
 /// Goes to a distance without ever changing pace at once. Coming closer is quicker, since a dissolved wall is in the way until then.
 fn Follow.ease(mut f: Follow, want: f32, dt: f32) {
-    let k = if want < f.far { 14.0f32 } else { 4.0 }
+    let k = if want < f.far { 14.0f32 } else if f.far < CLOSE { 20.0 } else { 4.0 }
     let off = f.far - want
     let push = (f.pace + k * off) * dt
     let left = std.f32.exp(0.0 - k * dt)
@@ -79,32 +117,58 @@ pub fn Follow.tick(mut f: Follow, mut c: Camera, head: V3, w: World, models: [Lo
     c.pitch = std.f32.clamp(c.pitch, -0.4, 1.35)
     let soft = 1.0 - std.f32.exp(-16.0 * dt)
     let slow = 1.0 - std.f32.exp(-9.0 * dt)
+    if f.is_new || head.sub(f.was).length() > 3.0 { f.going = V3 {} }
+    else if dt > 0.0 { f.going = f.going.add(head.sub(f.was).times(1.0 / dt).sub(f.going).times(soft)) }
+    f.was = head
     // A fall or a step back to the start is no move to follow.
     if f.is_new || head.sub(f.at).length() > 3.0 { f.at = head }
     else { f.at = v3(f.at.x + (head.x - f.at.x) * soft, f.at.y + (head.y - f.at.y) * slow, f.at.z + (head.z - f.at.z) * soft) }
     // Lagging behind must not put it through a corner.
     let lag = f.at.sub(head)
     f.at = head.add(lag.unit().times(x.open(w, models, head, f.at, ROOM)))
+    let own = f.at
+    let by = aired(own, w, models, x)
+    f.by = if f.is_new { by } else { f.by.add(by.sub(f.by).times(1.0 - std.f32.exp(-7.0 * dt))) }
+    f.by = f.by.unit().times(x.open(w, models, own, own.add(f.by), ROOM))
+    // Everything below circles this. `own` stays the place to follow her from.
+    f.at = own.add(f.by)
     c.target = f.at
+    c.seen = own
     let fits = f.fits(w, models, x)
     // Slowly, so a doorway on the way changes nothing.
     f.room = if f.is_new { fits } else { f.room + (fits - f.room) * (1.0 - std.f32.exp(-1.8 * dt)) }
-    let want = f.soon(c, w, models, x, f.room)
-    if f.is_new { f.far = want; f.pace = 0.0 } else { f.ease(want, dt) }
-    // Cubes don't dissolve, so it never goes behind one.
-    let most = x.open(w, [], f.at, f.at.add(c.back().times(f.reach)), ROOM)
-    if f.far > most { f.far = most; f.pace = 0.0 }
+    if dt > 0.0 && !f.is_new { f.spin += (nearest_angle(c.yaw - f.yaw) / dt - f.spin) * (1.0 - std.f32.exp(-30.0 * dt)) }
+    f.yaw = c.yaw
+    let most = f.stop(c, w, models, x, f.room)
+    // What is only about to get in the way never brings it closer than `CLOSE`.
+    let near_by = f.soon(c, w, models, x, f.room)
+    // Also from where she is about to be, so running past a corner brings it in early.
+    let next = f
+    let step = f.going.times(AHEAD)
+    next.at = f.at.add(step.unit().times(x.open(w, models, f.at, f.at.add(step), ROOM)))
+    near_by = std.f32.min(near_by, next.soon(c, w, models, x, f.room))
+    let want = std.f32.min(std.f32.max(near_by, CLOSE), most)
+    // It stays close until a turn is over, or it would go in and out at every wall it passes.
+    f.calm = if want < f.far - 0.02 || std.f32.abs(f.spin) > TURNING { 0.0 } else { f.calm + dt }
+    if f.is_new { f.far = want; f.pace = 0.0 } else { f.ease(if f.calm < CALM { std.f32.min(want, std.f32.max(f.far, CLOSE)) } else { want }, dt) }
+    if f.far < 0.05 { f.far = 0.05; f.pace = 0.0 }
+    // Never through a wall, even if that takes a jump.
+    if f.far > most { f.far = most; f.pace = std.f32.min(f.pace, 0.0) }
+    let near = std.f32.clamp((CLOSE - f.at.add(c.back().times(f.far)).sub(own).length()) / (CLOSE - INSIDE), 0.0, 1.0)
+    f.ghost = if f.is_new { near } else { f.ghost + (near - f.ghost) * (1.0 - std.f32.exp(-30.0 * dt)) }
+    c.ghost = if f.ghost < 0.01 { 0.0 } else { f.ghost }
     let is_hidden = false
     let eye = f.at.add(c.back().times(f.far))
     for side in [0.0f32, WIDE, 0.0 - WIDE] {
-        let part = f.at.add(c.right().times(side))
+        let part = own.add(c.right().times(side))
         // Beside a wall there is no room for this part of her.
-        if x.open(w, models, f.at, part, 0.0) < std.f32.abs(side) - 0.01 { continue }
+        if x.open(w, models, own, part, 0.0) < std.f32.abs(side) - 0.01 { continue }
         if x.open(w, models, part, eye, 0.0) < eye.sub(part).length() - 0.02 { is_hidden = true }
     }
     f.fade += ((if is_hidden { 1.0 } else { 0.0 }) - f.fade) * (1.0 - std.f32.exp((if is_hidden { -16.0 } else { -6.0 }) * dt))
     if f.fade < 0.01 { f.fade = 0.0 }
     c.fade = f.fade
+    f.at = own
     f.is_new = false
     c.distance = std.f32.max(f.far, 0.05)
 }
