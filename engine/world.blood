@@ -11,6 +11,11 @@ pub struct Object {
     pub size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
     /// Degrees around Y. Only models turn.
     pub turn: f32 = 0.0
+    /// Local rotation in radians, applied before `turn`.
+    pub tilt: V3 = V3 {}
+    pub casts_shadow: bool = true
+    /// Sky geometry has its own colours, without distance haze or shadows.
+    pub sky: bool = false
     pub color: u32 = 0xa1a1aau32
     pub is_solid: bool = true
 }
@@ -32,6 +37,8 @@ pub struct World {
     pub lamps: Vec<Lamp> = []
     /// Whether things that bring no light of their own cast shadows from the sun.
     pub shadows: bool = false
+    /// With sun shadows, let the nearest lamps light surfaces without baked lighting.
+    pub surface_lamps: bool = false
     pub sounds: Vec<Sound> = []
     pub steps: Vec<Steps> = []
     /// How many steps the game takes a second.
@@ -51,9 +58,14 @@ pub fn Object.bounds(o: Object, shape: Option<Aabb>) -> Aabb {
     Aabb { min: v3(o.at.x - half_x, o.at.y + low, o.at.z - half_z), max: v3(o.at.x + half_x, o.at.y + high, o.at.z + half_z) }
 }
 
+pub fn Object.rotation(o: Object) -> [f32; 4] {
+    if o.tilt == (V3 {}) { return turn_y(o.turn) }
+    turn_after(turn_y(o.turn), turn_xyz(o.tilt))
+}
+
 /// The box around a model's own box where the object stands and as it is turned.
 pub fn Object.around(o: Object, own: Aabb) -> Aabb {
-    let place = transform(o.at, turn_y(o.turn), o.size)
+    let place = transform(o.at, o.rotation(), o.size)
     let first = apply(place, own.min)
     let out = Aabb { min: first, max: first }
     for k in 1..8u64 {

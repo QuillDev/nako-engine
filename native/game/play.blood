@@ -1,0 +1,140 @@
+/// A game supplies just the state that changes with each tick. The window, sound and game run independently.
+namespace engine.native
+
+pub struct Controls {
+    pub down: Set<str> = Set.new<str>()
+    pub pressed: Set<str> = Set.new<str>()
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    pub paused: bool = false
+}
+pub fn Controls.key(mut c: Controls, word: str, on: bool) {
+    if on { if c.down.insert(word.clone()) { let _ = c.pressed.insert(word.clone()) } }
+    else { let _ = c.down.remove(word) }
+}
+fn Controls.consume(mut c: Controls) { c.pressed = Set.new<str>(); c.dx = 0.0; c.dy = 0.0 }
+
+pub trait Program {
+    fn tick(mut state: Self, controls: Controls, dt: f32, mut sounds: Vec<engine.Noise>) from {}
+    fn view(state: Self, before: Self, share: f32, mut stage: Stage, w: u32, h: u32) -> Option<gfx.Frame>
+}
+
+struct Snapshot<S> { state: S, time: u64 }
+
+fn simulate<S: Program + std.Portable + std.Clone + std.Storable>(move s: S, rate: u32, input: std.sync.Channel<Controls>, screen: std.sync.Channel<Snapshot<S>>, audio: std.sync.Channel<engine.Noise>) {
+    let timer = engine.Ticks.new(rate)
+    let keys = Controls {}
+    loop {
+        let now = std.perf.now_ns()
+        let n = timer.due(now)
+        for i in 0..n {
+            let sounds: Vec<engine.Noise> = []
+            s.tick(keys, timer.seconds(), mut sounds)
+            for n in move sounds { let _ = audio.send(move n) }
+            keys.consume()
+            let _ = screen.try_send(Snapshot { state: s.clone(), time: now + timer.wait(now) - (n - i) * timer.step })
+        }
+        let next = input.recv_timeout(timer.wait(std.perf.now_ns())).ok()
+        if input.is_closed() { return }
+        if move next is .Some(f) {
+            if f.paused { keys = Controls { paused: true }; continue }
+            keys.down = f.down.clone()
+            keys.paused = false
+            keys.dx += f.dx
+            keys.dy += f.dy
+            for k in f.pressed.items_view() { let _ = keys.pressed.insert(k.clone()) }
+        }
+    }
+}
+
+fn key_name(key: input.Key) -> str {
+    match key {
+        .Tab => "Tab", .Enter => "Enter", .Escape => "Escape", .Space => " "
+        .Backspace => "Backspace", .Delete => "Delete", .Home => "Home", .End => "End"
+        .PageUp => "PageUp", .PageDown => "PageDown", .Function(n) => "F$n"
+        .Left => "ArrowLeft", .Right => "ArrowRight", .Up => "ArrowUp", .Down => "ArrowDown"
+    }
+}
+
+fn Controls.event(mut c: Controls, win: desktop.Window, e: input.Event) -> bool needs { desktop.Host } {
+    match e {
+        .Close => return false
+        .Focus { active: false } => { c = Controls { paused: true } }
+        .Pointer { phase, button, .. } => {
+            if phase == .Down && c.paused { c.paused = false; return true }
+            if phase == .Down || phase == .Up { c.key(if button == (if std.os.target() is .MacOs { 0 } else { 1 }) { "Mouse1" } else { "Mouse2" }, phase == .Down) }
+        }
+        .Key { phase, .. } => {
+            if win.shift(e) is .Some(on) { c.key("Shift", on); return true }
+            if phase != .Down && phase != .Up { return true }
+            let word = if win.key(e) is .Some(k) { key_name(k) } else if win.shortcut(e) is .Some(ch) { std.text.from_scalar(ch) } else { return true }
+            if word == "Escape" && phase == .Down {
+                if c.paused { return false }
+                c = Controls { paused: true }
+            } else if !c.paused { c.key(word, phase == .Down) }
+        }
+        _ => ()
+    }
+    true
+}
+
+fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title: str, mut stage: Stage, move data: Assets, keys: std.sync.Channel<Controls>, screen: std.sync.Channel<Snapshot<S>>, audio: std.sync.Channel<engine.Noise>) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe } {
+    let win = desktop.Window.open(title, 1280, 720) ?? return 2
+    defer desktop.Window.close(move win)
+    let Assets { meshes, pictures, cubes } = data
+    let at = 0u64
+    for m in move meshes { if !win.mesh(at, move m) { return 3 }; at += 1 }
+    at = 0
+    for (pic, fine) in move pictures { if !win.upload(at, move pic, fine) { return 3 }; at += 1 }
+    if !win.crowd(engine.CUBES, move cubes) { return 3 }
+    let before = start.clone()
+    let last = Snapshot { state: start.clone(), time: 0 }
+    let controls = Controls {}
+    let wait = false
+    let step = engine.Ticks.new(stage.world.ticks).step
+    loop {
+        while win.next(wait) is .Some(e) {
+            wait = false
+            if !controls.event(win, e) { let _ = win.hold_pointer(false); return 0 }
+        }
+        let _ = win.hold_pointer(!controls.paused)
+        let (dx, dy) = win.pointer_drift()
+        controls.dx = dx
+        controls.dy = dy
+        let _ = keys.send(controls.clone())
+        controls.consume()
+        let .Some((w, h)) = win.size() else { wait = true; continue }
+        while screen.try_recv().ok() is .Some(new) { before = std.mem.replace(mut last, new.clone()).state }
+        let now = std.perf.now_ns()
+        let share = std.f32.min((std.num.max(now, last.time) - last.time).to_f32() / step.to_f32(), 1.0)
+        let .Some(frame) = last.state.view(before, share, mut stage, w, h) else { return 4 }
+        let made = std.mem.take(mut stage.sounds)
+        for n in move made { let _ = audio.send(move n) }
+        let _ = win.present(frame)
+    }
+}
+
+pub bundle Host = { desktop.Host, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse }
+
+pub fn play<S: Program + std.Portable + std.Clone + std.Storable>(state: S, title: str, path: str = "scene.json") -> u8 needs { Host, gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let .Some((stage, data)) = load(path) else { std.sys.Stdio.eprintln("Cannot load $path"); return 1 }
+    let stage = move stage
+    let rate = stage.world.ticks
+    let keys = std.sync.Channel.unbounded<Controls>()
+    let screen = std.sync.Channel.new<Snapshot<S>>(32)
+    let audio = std.sync.Channel.unbounded<engine.Noise>()
+    let result = scope {
+        let game = fork { simulate(state.clone(), rate, keys, screen, audio) }
+        let sound = fork { run_sound(audio) }
+        let code = display(state, title, mut stage, move data, keys, screen, audio)
+        keys.close()
+        game.join_ok()
+        audio.close()
+        sound.join_ok()
+        code
+    }
+    std.sync.Channel.release(move audio)
+    std.sync.Channel.release(move keys)
+    std.sync.Channel.release(move screen)
+    result
+}

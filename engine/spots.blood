@@ -11,7 +11,7 @@ const CLOSEST: u64 = 8
 
 /// A light at a place. A white wall `d` metres away that faces it shows `color / (d * d + size * size)`.
 @derive(std.Json, Copy)
-pub struct Lamp { at: V3 = V3 {}, size: f32 = 0.1, color: V3 = V3 {} }
+pub struct Lamp { pub at: V3 = V3 {}, pub size: f32 = 0.1, pub color: V3 = V3 {} }
 
 /// What falls on someone. The ways have length one, or nothing where no light comes from.
 @derive(Copy)

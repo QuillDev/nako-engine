@@ -111,7 +111,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
         // Hair, skirts and arms reach past the box, so it counts as twice the size.
         if !sight.has(gfx.Ball { at: [mid.x, mid.y, mid.z], r: b.max.sub(b.min).length() }) { continue }
         let one = models[i]
-        let place = transform(o.at, turn_y(o.turn), o.size)
+        let place = transform(o.at, o.rotation(), o.size)
         let pose: Option<u64> = .None
         if one.rig.is_some() {
             if acting is .Some(a) && a.0 == at { out.poses.push(a.1.clone()); pose = .Some(out.poses.len() - 1) }
@@ -137,7 +137,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
             }
         }
         // The parts in view, the nearest first, so what they cover costs less. A person's parts move with the joints and keep their order.
-        let spot = gfx.Spot { at: [o.at.x, o.at.y, o.at.z], turn: turn_y(o.turn), size: [o.size.x, o.size.y, o.size.z] }
+        let spot = gfx.Spot { at: [o.at.x, o.at.y, o.at.z], turn: o.rotation(), size: [o.size.x, o.size.y, o.size.z] }
         let eye = camera.eye()
         let parts: Vec<(u32, u64)> = Vec.with_capacity(one.materials.len())
         for k in 0..one.materials.len() {
@@ -167,6 +167,11 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                 inst.toon = [way.x, way.y, way.z, if m.light_picture.is_some() { m.light } else { 0.0 }]
                 inst.edge = [haze[0], haze[1], haze[2], w.thick]
                 for c in 0..3u64 { inst.color[c] = m.color[c] * w.light; inst.shade[c] = m.color[c] * w.dark; inst.glow[c] = m.glow[c] * w.glow }
+                if o.sky {
+                    inst.edge[3] = 0.0
+                } else if w.surface_lamps && m.look == .Surface && m.light_picture.is_none() {
+                    inst.rim = [m.color[0], m.color[1], m.color[2], 1.0]
+                }
                 if m.look == .Wet {
                     inst.glow = [1.0 / width.to_f32(), 1.0 / height.to_f32(), m.wet, 0.0]
                     inst.shade = [std.f32.max(camera.eye().y, 0.05), 0.0, 0.0, 1.0]
@@ -185,6 +190,9 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
         }
     }
     if w.shadows {
+        if w.surface_lamps && out.lamps.is_empty() {
+            out.lamps = [gfx.Lamp { at: [l.at.x, l.at.y, l.at.z], size: l.size, color: [l.color.x, l.color.y, l.color.z] } for l in strongest(w.lamps, camera.eye())]
+        }
         out.suns = camera.suns(width.to_f32() / height.to_f32(), w.sun)
         out.casters = w.casters(index, models, out.suns, people)
     }

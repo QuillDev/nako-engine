@@ -71,7 +71,8 @@ pub fn Index.tris(x: Index, w: World, models: [Loaded], area: Aabb, along: Optio
         let o = w.objects[i]
         if !o.is_solid || !touches(x.boxes[i], area) || o.size.x == 0.0 || o.size.y == 0.0 || o.size.z == 0.0 { continue }
         let .Some(m) = find(models, o.model) else { continue }
-        let (q, back) = (turn_y(o.turn), turn_y(0.0 - o.turn))
+        let q = o.rotation()
+        let back = turn_back(q)
         // The box as the model sees it.
         let own = Aabb { min: v3(std.f32.MAX, std.f32.MAX, std.f32.MAX), max: v3(0.0 - std.f32.MAX, 0.0 - std.f32.MAX, 0.0 - std.f32.MAX) }
         for k in 0..8u64 {

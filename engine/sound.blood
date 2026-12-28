@@ -65,6 +65,11 @@ fn loudness(ear: V3, right: V3, at: V3, reach: f32, loud: f32) -> Level {
     Level { left: power * c, right: power * s }
 }
 
+/// Play one sound, at a place or everywhere when its reach is zero.
+pub fn Sound.once(s: Sound, c: Camera) -> Noise {
+    .Once { heard: Heard { key: 0, clip: s.sound.clone(), level: loudness(c.eye(), c.right(), s.at, s.reach, s.loud) } }
+}
+
 /// Every sound of the scene that reaches an ear.
 pub fn World.heard(w: World, index: Index, models: [Loaded], ear: V3, right: V3) -> Vec<Heard> {
     let out: Vec<Heard> = []

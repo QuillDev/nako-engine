@@ -1,0 +1,69 @@
+/// A scene and its assets in a standalone game.
+namespace engine.native
+
+pub struct Stage {
+    pub world: engine.World
+    pub models: Vec<engine.Loaded> = []
+    pub index: engine.Index = engine.Index {}
+    pub pictures: Map<str, u64> = Map.new<str, u64>()
+    pub sounds: Vec<engine.Noise> = []
+}
+
+/// The same uploads for a window and an offscreen renderer.
+pub struct Assets {
+    pub meshes: Vec<gfx.Mesh> = []
+    pub pictures: Vec<(paint.Bitmap, bool)> = []
+    pub cubes: Vec<gfx.Spot> = []
+}
+
+pub fn load(path: str) -> Option<(Stage, Assets)> needs { std.sys.Fs, std.sys.Stdio } {
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    let world = engine.World.load(text) ?? return .None
+    let list = std.sys.Fs.read_text("assets/registry.json") ?? return .None
+    let (assets, bad) = registry.Registry.load(list) ?? return .None
+    if !bad.is_empty() { std.sys.Stdio.eprintln("Invalid asset: ${bad[0]}"); return .None }
+    let s = Stage { world: move world }
+    let data = Assets { meshes: [engine.cube(), engine.patch()] }
+    for a in assets.assets {
+        let file = std.sys.Fs.read("assets/${a.file}") ?? { std.sys.Stdio.eprintln("Missing ${a.file}"); return .None }
+        if !s.add(mut data, a, file) { std.sys.Stdio.eprintln("Cannot read ${a.file}"); return .None }
+    }
+    s.index = engine.Index.new(s.world, s.models)
+    for change in s.index.changes(s.world) { if change is .All(spots) { data.cubes = spots.clone() } }
+    .Some((move s, move data))
+}
+
+fn Stage.add(mut s: Stage, mut data: Assets, a: registry.Asset, file: [u8]) -> bool needs { std.sys.Stdio } {
+    match a.kind {
+        .Model => {
+            let model = engine.Model.read(file) catch { engine.BadModel { why } => { std.sys.Stdio.eprintln(why); return false } }
+            let .Some((one, meshes, pictures)) = engine.Model.place(move model, a.id, data.meshes.len(), data.pictures.len()) else { return false }
+            for mesh in move meshes { data.meshes.push(move mesh) }
+            for picture in move pictures { data.pictures.push((move picture, one.rig.is_none())) }
+            s.models.push(move one)
+        }
+        .Texture => {
+            if data.pictures.len() >= gfx.PICTURES { return false }
+            let image.Image { w, h, pixels } = image.decode(file, image.Caps {}) ?? return false
+            s.pictures.insert(a.id.clone(), data.pictures.len())
+            data.pictures.push((paint.Bitmap { w: w.to_u64(), h: h.to_u64(), px: move pixels }, false))
+        }
+        .Sound => {
+            let .Some(clip) = engine.Clip.read(a.id, file) else { return false }
+            s.sounds.push(.Clip { clip: move clip })
+        }
+        _ => return false
+    }
+    true
+}
+
+/// The camera is also the listener. A game may put its interface over this frame.
+pub fn Stage.frame(mut s: Stage, c: engine.Camera, w: u32, h: u32) -> Option<gfx.Frame> {
+    let f = gfx.Frame.new(w, h, 1.0)
+    if !f.scene(s.world.scene(s.index, s.models, c, w, h, 0, .None)) { return .None }
+    let area = std.simd.f32x4.from_array([0.0, 0.0, w.to_f32(), h.to_f32()])
+    let uv = std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0])
+    if !f.image(paint.Image { rect: area, uv }, gfx.SCENE, paint.Clip {}) { return .None }
+    s.sounds.push(.Around { heard: s.world.heard(s.index, s.models, c.eye(), c.right()) })
+    .Some(move f)
+}

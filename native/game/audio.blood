@@ -1,0 +1,26 @@
+namespace engine.native
+
+/// Samples in each piece the mixer makes, ten milliseconds of them.
+const PIECE: u64 = 480
+/// Plays what the scene sounds like until `noises` closes. The speakers are only open while there is something to hear.
+pub fn run_sound(noises: std.sync.Channel<engine.Noise>) needs { nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse } {
+    let m = engine.Mixer.new()
+    let out: Option<nako.platform.Output> = .None
+    loop {
+        if m.is_silent() {
+            if out is .Some(o) { let own = o; own.close(); out = .None }
+            let first = noises.recv() ?? return
+            m.obey(move first)
+        }
+        while noises.try_recv().ok() is .Some(n) { m.obey(n.clone()) }
+        if noises.is_closed() { break }
+        if out.is_none() { out = nako.platform.Output.open() }
+        let pcm = m.mix(PIECE)
+        let went = if out is .Some(o) { let own = o; let ok = own.write(pcm); out = .Some(own); ok } else { false }
+        if went { continue }
+        // Without speakers it looks for some again a little later.
+        if out is .Some(o) { let own = o; own.close(); out = .None }
+        if noises.recv_timeout(1_000_000_000).ok() is .Some(n) { m.obey(n.clone()) }
+    }
+    if out is .Some(o) { let own = o; own.close() }
+}

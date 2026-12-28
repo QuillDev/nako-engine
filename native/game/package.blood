@@ -1,0 +1,15 @@
+/// Runs a standalone game, without the editor.
+Package {
+    name: "engine.native"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "engine", allow_ffi: true }
+        Dep { name: "registry" }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "desktop", allow_ffi: true }
+        Dep { name: "nako.platform", allow_ffi: true }
+        Dep { name: "input" }
+        Dep { name: "gfx" }
+        Dep { name: "paint" }
+    ]
+}
