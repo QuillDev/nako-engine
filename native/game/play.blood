@@ -7,6 +7,7 @@ pub struct Controls {
     pub dx: f32 = 0.0
     pub dy: f32 = 0.0
     pub paused: bool = false
+    timing: bool = false
 }
 pub fn Controls.key(mut c: Controls, word: str, on: bool) {
     if on { if c.down.insert(word.clone()) { let _ = c.pressed.insert(word.clone()) } }
@@ -19,7 +20,7 @@ pub trait Program {
     fn view(state: Self, before: Self, share: f32, mut stage: Stage, w: u32, h: u32) -> Option<gfx.Frame>
 }
 
-struct Snapshot<S> { state: S, time: u64 }
+struct Snapshot<S> { state: S, time: u64, tick_ns: u64 = 0 }
 
 fn simulate<S: Program + std.Portable + std.Clone + std.Storable>(move s: S, rate: u32, input: std.sync.Channel<Controls>, screen: std.sync.Channel<Snapshot<S>>, audio: std.sync.Channel<engine.Noise>) {
     let timer = engine.Ticks.new(rate)
@@ -29,17 +30,20 @@ fn simulate<S: Program + std.Portable + std.Clone + std.Storable>(move s: S, rat
         let n = timer.due(now)
         for i in 0..n {
             let sounds: Vec<engine.Noise> = []
+            let start = if keys.timing { std.perf.now_ns() } else { 0u64 }
             s.tick(keys, timer.seconds(), mut sounds)
+            let tick_ns = if keys.timing { std.perf.now_ns() - start } else { 0u64 }
             for n in move sounds { let _ = audio.send(move n) }
             keys.consume()
-            let _ = screen.try_send(Snapshot { state: s.clone(), time: now + timer.wait(now) - (n - i) * timer.step })
+            let _ = screen.try_send(Snapshot { state: s.clone(), tick_ns, time: now + timer.wait(now) - (n - i) * timer.step })
         }
         let next = input.recv_timeout(timer.wait(std.perf.now_ns())).ok()
         if input.is_closed() { return }
         if move next is .Some(f) {
-            if f.paused { keys = Controls { paused: true }; continue }
+            if f.paused { keys = Controls { paused: true, timing: f.timing }; continue }
             keys.down = f.down.clone()
             keys.paused = false
+            keys.timing = f.timing
             keys.dx += f.dx
             keys.dy += f.dy
             for k in f.pressed.items_view() { let _ = keys.pressed.insert(k.clone()) }
@@ -71,14 +75,14 @@ fn Controls.event(mut c: Controls, win: desktop.Window, e: input.Event) -> bool 
             if word == "Escape" && phase == .Down {
                 if c.paused { return false }
                 c = Controls { paused: true }
-            } else if !c.paused || word == "F3" { c.key(word, phase == .Down) }
+            } else if !c.paused || word == "F3" || word == "F4" { c.key(word, phase == .Down) }
         }
         _ => ()
     }
     true
 }
 
-fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title: str, mut stage: Stage, move data: Assets, keys: std.sync.Channel<Controls>, screen: std.sync.Channel<Snapshot<S>>, audio: std.sync.Channel<engine.Noise>) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe } {
+fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title: str, debug: bool, mut stage: Stage, move data: Assets, keys: std.sync.Channel<Controls>, screen: std.sync.Channel<Snapshot<S>>, audio: std.sync.Channel<engine.Noise>) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs } {
     let win = desktop.Window.open(title, 1280, 720) ?? return 2
     defer desktop.Window.close(move win)
     let Assets { meshes, pictures, cubes } = data
@@ -90,44 +94,84 @@ fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title
     let before = start.clone()
     let last = Snapshot { state: start.clone(), time: 0 }
     let controls = Controls {}
+    let recorder = Recorder {}
+    if debug { stage.profiler = .Ready }
+    let log = if debug { gfx.Log.open() } else { 0u64 }
+    stage.trace = log
+    defer { if debug { gfx.Log.close(log) } }
     let wait = false
     let step = engine.Ticks.new(stage.world.ticks).step
     loop {
         while win.next(wait) is .Some(e) {
             wait = false
-            if !controls.event(win, e) { let _ = win.hold_pointer(false); return 0 }
+            if !controls.event(win, e) {
+                let _ = win.hold_pointer(false)
+                recorder.finish(mut stage, win)
+                return 0
+            }
         }
         let _ = win.hold_pointer(!controls.paused)
         let (dx, dy) = win.pointer_drift()
         controls.dx = dx
         controls.dy = dy
         if controls.pressed.contains("F3") { stage.stats = engine.Stats { is_on: !stage.stats.is_on } }
+        if debug && controls.pressed.contains("F4") {
+            if stage.profiler == .Recording { recorder.finish(mut stage, win) } else { recorder.start(mut stage) }
+        }
+        let size = win.size()
+        if size.is_none() { recorder.finish(mut stage, win) }
+        controls.timing = stage.profiler == .Recording
         let _ = keys.send(controls.clone())
         controls.consume()
-        let .Some((w, h)) = win.size() else {
+        let .Some((w, h)) = size else {
             if stage.stats.is_on { stage.stats = engine.Stats { is_on: true } }
             wait = true
             continue
         }
-        while screen.try_recv().ok() is .Some(new) { before = std.mem.replace(mut last, new.clone()).state }
-        let now = std.perf.now_ns()
-        let share = std.f32.min((std.num.max(now, last.time) - last.time).to_f32() / step.to_f32(), 1.0)
-        let .Some(frame) = last.state.view(before, share, mut stage, w, h) else { return 4 }
-        let made = std.mem.take(mut stage.sounds)
-        for n in move made { let _ = audio.send(move n) }
-        // Time frame preparation separately from presentation, which may wait on the GPU.
-        let prepare = if stage.stats.is_on { std.perf.now_ns() - now } else { 0u64 }
-        let shown = win.present(frame)
-        if stage.stats.is_on && shown.is_some() {
-            let end = std.perf.now_ns().to_f64() / 1_000_000.0
-            if stage.stats.add(end, prepare.to_f64() / 1_000_000.0) { stage.stats.report = win.report() }
+        let ticks = 0u64
+        let tick_ns = 0u64
+        while screen.try_recv().ok() is .Some(new) {
+            if new.tick_ns != 0 { ticks += 1; tick_ns += new.tick_ns }
+            before = std.mem.replace(mut last, new.clone()).state
         }
+        let now = std.perf.now_ns()
+        if (stage.profiler == .Saved || stage.profiler == .Failed) && now >= recorder.notice_until { stage.profiler = .Ready }
+        let recording = stage.profiler == .Recording
+        let share = std.f32.min((std.num.max(now, last.time) - last.time).to_f32() / step.to_f32(), 1.0)
+        let result = if recording {
+            provide { gfx.Clock.Native } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } {
+                // The simulation runs concurrently. Report its cost without adding it to the display thread.
+                gfx.Trace.fact("Simulation ticks", ticks.to_f32())
+                gfx.Trace.fact("Simulation ms", tick_ns.to_f32() / 1_000_000.0)
+                draw(mut win, last.state, before, share, mut stage, w, h, audio, now)
+            } } }
+        } else { provide { gfx.Trace.Off } { draw(mut win, last.state, before, share, mut stage, w, h, audio, now) } }
+        let .Some((shown, prepare)) = result else { recorder.finish(mut stage, win); return 4 }
+        if !shown { if recording { let _ = gfx.Log.take(log) }; continue }
+        if !recording && !stage.stats.is_on { continue }
+        let end = std.perf.now_ns().to_f64() / 1_000_000.0
+        if stage.stats.is_on && stage.stats.add(end, prepare.to_f64() / 1_000_000.0) { stage.stats.report = win.report(recording) }
+        if recording { recorder.measure(mut stage, win, end, gfx.Log.take(log), w, h) }
     }
+}
+
+fn draw<S: Program>(mut win: desktop.Window, state: S, before: S, share: f32, mut stage: Stage, w: u32, h: u32, audio: std.sync.Channel<engine.Noise>, now: u64) -> Option<(bool, u64)> needs { desktop.Host, gfx.Driver, gfx.Trace, std.Unsafe } {
+    gfx.Trace.start("Prepare")
+    let frame = state.view(before, share, mut stage, w, h)?
+    let made = std.mem.take(mut stage.sounds)
+    for n in move made { let _ = audio.send(move n) }
+    gfx.Trace.stop()
+    // Keep driver and display waits out of the F3 preparation figure.
+    let prepare = if stage.stats.is_on { std.perf.now_ns() - now } else { 0u64 }
+    gfx.Trace.start("Present")
+    let shown = win.present(frame)
+    gfx.Trace.stop()
+    .Some((shown.is_some(), prepare))
 }
 
 pub bundle Host = { desktop.Host, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse }
 
-pub fn play<S: Program + std.Portable + std.Clone + std.Storable>(state: S, title: str, path: str = "scene.json") -> u8 needs { Host, gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+pub fn play<S: Program + std.Portable + std.Clone + std.Storable>(state: S, title: str, path: str = "scene.json", debug: bool = false) -> u8 needs { Host, gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     let .Some((stage, data)) = load(path) else { std.sys.Stdio.eprintln("Cannot load $path"); return 1 }
     let stage = move stage
     let rate = stage.world.ticks
@@ -137,7 +181,7 @@ pub fn play<S: Program + std.Portable + std.Clone + std.Storable>(state: S, titl
     let result = scope {
         let game = fork { simulate(state.clone(), rate, keys, screen, audio) }
         let sound = fork { run_sound(audio) }
-        let code = display(state, title, mut stage, move data, keys, screen, audio)
+        let code = provide { gfx.Driver.Performance } { display(state, title, debug, mut stage, move data, keys, screen, audio) }
         keys.close()
         game.join_ok()
         audio.close()

@@ -9,6 +9,16 @@ pub struct Stage {
     pub sounds: Vec<engine.Noise> = []
     /// F3 toggles measurements on the display thread. A game can show them in its own interface.
     pub stats: engine.Stats = engine.Stats {}
+    pub profiler: Profiler = .Hidden
+    trace: u64 = 0
+}
+
+/// Pair these around parts of a game view. They share the renderer's timeline while recording.
+pub fn Stage.start(s: Stage, name: str) {
+    if s.profiler == .Recording { provide { gfx.Clock.Native } { provide { gfx.Trace.On(s.trace) } { gfx.Trace.start(name) } } }
+}
+pub fn Stage.stop(s: Stage) {
+    if s.profiler == .Recording { provide { gfx.Clock.Native } { provide { gfx.Trace.On(s.trace) } { gfx.Trace.stop() } } }
 }
 
 /// The same uploads for a window and an offscreen renderer.

@@ -10,6 +10,12 @@ A small 3D engine and interactive scene editor written in [Blood](https://github
 - **Stress-test ready.** Open a generated 100,000-cube city in the browser build by adding `?city=100000` to the URL.
 - **A city to run around.** Add `?city=neo-tokyo` for a neon city model. Get it from the link under Credits and run `tools/city.py IN.glb assets/neo-tokyo.glb` before building.
 
+## Standalone game profiles
+
+Standalone games prefer a high-performance GPU. For a debug build, call `engine.native.play(state, title, "scene.json", true)`. `F4` starts or saves a recording independently of `F3`. The game also saves on minimize, exit or after 60 seconds. Show `stage.profiler` in the game interface and wrap parts of the view with `stage.start(name)` and `stage.stop()` to include them in the export.
+
+Run `python3 tools/profile.py profiles/profile-<number>.json` from the working directory. CPU spans include time blocked in the driver. Simulation runs on another thread. GPU timings are from the last completed scene, not necessarily the frame being submitted. Don't add these times together.
+
 ## Assets
 
 `assets/registry.json` lists every file a scene can use, with an id such as `character.nako.body`, a kind, a name and a file inside `assets`. Scenes name the id, never the file. Files load when a scene first uses them and are let go when nothing does.

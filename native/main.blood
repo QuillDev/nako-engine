@@ -154,6 +154,7 @@ fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Erra
     let wait = false
     let staged = ""
     loop {
+        let measuring = e.is_measuring()
         while win.next_with_modifiers(wait) is .Some((event, mods)) {
             wait = false
             if event is .Close { return 0 }
@@ -161,6 +162,7 @@ fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Erra
             // A field reads its text from the last layout, so each key needs its own.
             if event is .Key { .. } || event is .Text { .. } { provide { gfx.Trace.Off } { update(mut scene, mut e, mut shell) } }
         }
+        if measuring && !e.is_measuring() { let _ = win.report(false) }
         let .Some((w, h)) = win.size() else { wait = true; continue }
         let scale = win.scale()
         e.scale = scale

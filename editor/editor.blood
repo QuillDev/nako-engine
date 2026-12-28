@@ -37,7 +37,7 @@ struct Editor {
     status: str = ""
     wants_save: bool = false
     stats: engine.Stats = engine.Stats {}
-    profile: Profile = Profile {}
+    profile: engine.Profile = engine.Profile {}
     /// Whether the host should save the recording to a file.
     wants_recording: bool = false
     /// Pixels per point.

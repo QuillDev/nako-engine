@@ -1,4 +1,4 @@
-namespace editor
+namespace engine
 
 test "the pie splits a frame into its parts, and what nothing claims is waiting" {
     let p = Profile.new()

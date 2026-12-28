@@ -4,3 +4,4 @@ assets/*.vrm
 assets/*.glb
 *.log
 profile.json
+profiles/
