@@ -193,7 +193,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
         if w.surface_lamps && out.lamps.is_empty() {
             out.lamps = [gfx.Lamp { at: [l.at.x, l.at.y, l.at.z], size: l.size, color: [l.color.x, l.color.y, l.color.z] } for l in strongest(w.lamps, camera.eye())]
         }
-        out.suns = camera.suns(width.to_f32() / height.to_f32(), w.sun)
+        out.suns = camera.suns(width.to_f32() / height.to_f32(), w.sun, w.anchor_distant_shadows)
         out.casters = w.casters(index, models, out.suns, people)
     }
     // The farthest first, so nearer glass goes over it.
