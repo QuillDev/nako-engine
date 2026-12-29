@@ -145,7 +145,7 @@ fn choose(mut current: Project, mut e: editor.Editor, mut win: desktop.Window, h
     current = next
 }
 
-fn run(path: Option<str>, home: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>, orders: std.sync.Channel<engine.Order>, moments: std.sync.Channel<engine.Moment>, noises: std.sync.Channel<engine.Noise>) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, nako.desktop.Dialogs, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+fn run(path: Option<str>, home: str, found: std.sync.Channel<nako.update.Ready>, errands: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>, orders: std.sync.Channel<engine.Order>, moments: std.sync.Channel<engine.Moment>, noises: std.sync.Channel<engine.Noise>) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, nako.desktop.Dialogs, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let e = editor.Editor { has_sound: true, can_open: std.os.target() is .Windows || std.os.target() is .Linux }
     let win = desktop.Window.open("Nako Engine", 1280, 800) ?? { std.sys.Stdio.eprintln("The window couldn't open"); return 1 }
     defer desktop.Window.close(move win)
@@ -213,7 +213,7 @@ fn run(path: Option<str>, home: str, found: std.sync.Channel<Ready>, errands: st
         if found.try_recv() is .Ok(next) { e.update = next.version.clone(); staged = next.path.clone() }
         if e.wants_update {
             e.wants_update = false
-            if nako.platform.replace_program(staged) { return RESTART }
+            if nako.update.replace_program(staged, PROGRAM) { return RESTART }
             e.note = "Couldn't update"
         }
         if e.wants_import {
@@ -289,12 +289,12 @@ fn run(path: Option<str>, home: str, found: std.sync.Channel<Ready>, errands: st
 /// What `run` returns when the new build should take over.
 const RESTART: u8 = 75
 
-fn start(path: Option<str>) -> u8 needs { desktop.Host, nako.desktop.Dialogs, gfx.Driver, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks } {
+fn start(path: Option<str>) -> u8 needs { desktop.Host, nako.desktop.Dialogs, gfx.Driver, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.ProcSys, std.sys.Process, std.tasks.Tasks } {
     if path is .Some(mode) && (mode == "--play" || mode == "--check-project" || mode == "--trace") { return engine.native.project(mode) }
     let version = built_version()
     let home = std.path.join(nako.platform.config_root(), "NakoEngine")
     let asks = std.sync.Channel.new<Ask>(4)
-    let found = std.sync.Channel.new<Ready>(4)
+    let found = std.sync.Channel.new<nako.update.Ready>(4)
     let errands = std.sync.Channel.new<Errand>(4)
     let done = std.sync.Channel.new<Outcome>(4)
     let orders = std.sync.Channel.unbounded<engine.Order>()
@@ -324,12 +324,12 @@ fn start(path: Option<str>) -> u8 needs { desktop.Host, nako.desktop.Dialogs, gf
     std.sync.Channel.release(move moments)
     std.sync.Channel.release(move noises)
     if code != RESTART { return code }
-    if nako.platform.restart() { 0 } else { 1 }
+    nako.update.restart_program(PROGRAM)
 }
 
 pub fn main() -> u8 {
     provide { std.Unsafe } {
-        provide { desktop.Host, nako.desktop.Dialogs, std.sys.Host, std.tasks.PoolTasks, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse } {
+        provide { desktop.Host, nako.desktop.Dialogs, std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse } {
             let path = std.sys.Env.arg(0)
             // The one place that picks what draws.
             if std.os.target() is .MacOs { provide { metal.Renderer } { start(path) } } else { provide { vulkan.Renderer } { start(path) } }
