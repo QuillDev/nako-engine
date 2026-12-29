@@ -1,20 +1,20 @@
 namespace editor.native
 
 test "only a higher version counts as an update" {
-    assert is_newer("0.1.10", "0.1.9") && is_newer("0.2.0", "0.1.99") && is_newer("1.0.0", "0.9.9")
-    assert !is_newer("0.1.9", "0.1.10") && !is_newer("0.1.0", "0.1.0") && !is_newer("", "0.1.0")
+    assert nako.update.newer_numbers("0.1.10", "0.1.9") && nako.update.newer_numbers("0.2.0", "0.1.99") && nako.update.newer_numbers("1.0.0", "0.9.9")
+    assert !nako.update.newer_numbers("0.1.9", "0.1.10") && !nako.update.newer_numbers("0.1.0", "0.1.0") && !nako.update.newer_numbers("", "0.1.0")
 }
 
 /// Signed once by the minisign program with a throwaway key.
 test "an update must be signed by our key, as this app and this version" {
-    let key = "RWQm7meSq7MIJeQ5aFABWd0OR3MoK0nd+ggT920KaE9ABzn/r8rpUz0y"
+    let key = "untrusted comment: minisign public key\nRWQm7meSq7MIJeQ5aFABWd0OR3MoK0nd+ggT920KaE9ABzn/r8rpUz0y"
     let signature = "untrusted comment: x\nRUQm7meSq7MIJeqUcaYJ+ocLTKt7gedjqZhtRbd9u5jgxdYZbA0wq4KRwMSxJ0lhSFHUS4+JKtt/IhLQwJ/0Drfb3Sg/+Qht/wA=\ntrusted comment: NakoEngine.exe 0.2.0\nKi2B30wnXQzO8jyTDnnl6UIRvN8RiJ9ek+B+afMTx6/EfL6frHWjQSayKjSnRE5j2sfviWlFiT+CTKSxExTeCA==\n"
     let data = std.bytes.of_str("fixture")
-    assert is_signed(data, signature, "NakoEngine.exe 0.2.0", key)
-    assert is_signed(data, signature.replace("\n", "\r\n"), "NakoEngine.exe 0.2.0", key)
-    assert !is_signed(std.bytes.of_str("other"), signature, "NakoEngine.exe 0.2.0", key)
-    assert !is_signed(data, signature, "NakoEngine.exe 0.3.0", key)
-    assert !is_signed(data, signature.replace("NakoEngine.exe 0.2.0", "NakoEngine.exe 0.3.0"), "NakoEngine.exe 0.3.0", key)
-    assert !is_signed(data, signature, "NakoEngine.exe 0.2.0", KEY)
-    assert !is_signed(data, "", "NakoEngine.exe 0.2.0", key)
+    assert (try nako.update.verify(data, signature, key, "0.2.0", .Program(PROGRAM.clone()))).is_ok()
+    assert (try nako.update.verify(data, signature.replace("\n", "\r\n"), key, "0.2.0", .Program(PROGRAM.clone()))).is_ok()
+    assert (try nako.update.verify(std.bytes.of_str("other"), signature, key, "0.2.0", .Program(PROGRAM.clone()))).is_err()
+    assert (try nako.update.verify(data, signature, key, "0.3.0", .Program(PROGRAM.clone()))).is_err()
+    assert (try nako.update.verify(data, signature.replace("NakoEngine.exe 0.2.0", "NakoEngine.exe 0.3.0"), key, "0.3.0", .Program(PROGRAM.clone()))).is_err()
+    assert (try nako.update.verify(data, signature, KEY, "0.2.0", .Program(PROGRAM.clone()))).is_err()
+    assert (try nako.update.verify(data, "", key, "0.2.0", .Program(PROGRAM.clone()))).is_err()
 }
