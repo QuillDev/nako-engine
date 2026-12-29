@@ -4,19 +4,13 @@ set -e
 cd "$(dirname "$0")"
 OUT=${1:?usage: build-web.sh OUT}
 BLOOD=${BLOOD:-$HOME/.blood/toolchains/v0.0.24/blood}
-kit=nako-native/ui/kit/web/js host=nako-native/ui/web
 mkdir -p "$OUT"
 # Blood skips linking while its last output is there, so only a build that fails or is stopped removes it.
 trap 'rm -f "$OUT/app.wasm"' EXIT
 trap 'exit 1' HUP INT TERM
-"$BLOOD" build web --target wasm32-unknown-unknown --emit cdylib -o "$OUT/app.wasm"
+BLOOD="$BLOOD" nako-native/scripts/build-wasm.sh web "$OUT"
 trap - EXIT HUP INT TERM
-cp $kit/abi.js $kit/editor.js $kit/host.js $kit/trap.js $host/js/input.js $host/js/render.js $host/page/inter* $host/page/page.css web/page/* nako-native/renderer/webgl/webgl.js "$OUT/"
-cp $kit/render.js "$OUT/blood-render.js"
-cp nako-native/ui/kit/ui/linux/shaders.wgsl.inc "$OUT/ui.wgsl"
-cp $kit/window.js "$OUT/blood-window.js"
-cp $host/js/window.js "$OUT/nako-window.js"
-sh nako-native/renderer/browser/copy.sh "$OUT/webgpu"
+cp web/page/* nako-native/renderer/webgl/webgl.js "$OUT/"
 cp assets/registry.json "$OUT/"
 # Only copy models and textures the project lists, not stray files in the local assets folder.
 python3 - "$OUT" <<'PYTHON'

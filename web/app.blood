@@ -1,7 +1,7 @@
 /// The editor in a browser.
 namespace editor.web
 
-/// Events `page/input.js` adds to the ones in `nako.web`.
+/// Events `page/app.js` adds to the ones in `nako.web`.
 const RELEASE: u32 = 100
 const GRAB: u32 = 101
 const LEAN: u32 = 102
@@ -55,7 +55,7 @@ fn App.new(w: f32, h: f32) -> App {
     let resources = gfx.Resources.new()
     let _ = resources.mesh(engine.CUBE, engine.cube())
     let _ = resources.mesh(engine.PATCH, engine.patch())
-    let app = App { e: editor.Editor { world: editor.sample(), has_host_marks: true, window: nako.ui.spot(0.0, 0.0, w, h), waiting_for_list: true, opening: true }, resources: move resources, log: gfx.Log.open() }
+    let app = App { e: editor.Editor { world: editor.sample(), window: nako.ui.spot(0.0, 0.0, w, h), waiting_for_list: true, opening: true }, resources: move resources, log: gfx.Log.open() }
     app.e.sort_out()
     app
 }

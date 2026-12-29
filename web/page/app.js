@@ -7,7 +7,7 @@ const town = Object.hasOwn(TOWNS, asked ?? '') ? asked : null
 const encoder = new TextEncoder()
 let tell = () => 0, plays = () => false
 // A scene that plays steps once a frame by itself. A step for each move of a finger would only draw frames nobody sees.
-const wake = () => { if (document.documentElement.dataset.plays !== 'true') dispatchEvent(new Event('nako-wake')) }
+let wake = () => {}
 
 async function load(url) {
   const answer = await fetch(new URL(url, import.meta.url))
@@ -16,14 +16,11 @@ async function load(url) {
 }
 
 export const app = {
-  wasm: load('./app.wasm'),
   // A city opened with ?city=100000 or ?city=neo-tokyo is never kept over the saved scene.
   keep: town ? `nako-engine-${town}` : city ? 'nako-engine-city' : 'nako-engine',
-  start(e, handle, put) {
-    tell = (kind, a = 0, b = 0, c = 0, d = 0, text = '') => {
-      const bytes = encoder.encode(text)
-      return put(bytes, at => e.nako_event(handle, kind, 0, a, b, c, d, at, bytes.length))
-    }
+  start(e, handle, { put, tell: send }, redraw) {
+    wake = () => { if (document.documentElement.dataset.plays !== 'true') redraw() }
+    tell = (kind, ...args) => send(kind, 0, ...args)
     const say = text => { tell(KIND.status, 0, 0, 0, 0, text); wake() }
     plays = (x, y) => e.nako_plays_at(handle, x, y) > 0
     tell(KIND.about, 0, 0, 0, 0, JSON.stringify({ agent: navigator.userAgent, ratio: devicePixelRatio, screen: [screen.width, screen.height], cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory, webgpu: !!navigator.gpu, city: town ?? city }))
@@ -40,7 +37,7 @@ export const app = {
   },
 }
 
-// These run before Nako UI's own listeners, which are added when the window opens.
+// These run before the window's own listeners, which are added when the window opens.
 const typing = target => target instanceof HTMLInputElement
 addEventListener('keyup', v => { if (!typing(v.target) && tell(KIND.release, 0, 0, 0, 0, v.key)) { v.preventDefault(); wake() } }, true)
 addEventListener('blur', () => { tell(KIND.stop); wake() })
