@@ -13,15 +13,21 @@ fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.
             match phase {
                 .Down => {
                     if e.is_busy { return }
-                    if e.clash.is_empty() && !e.ask_save && e.menu == .Closed && e.over_scene(a, b) && !e.is_on_stats(a, b) {
+                    if button == left && e.menu == .Color && e.color.down(a, b) {
+                        scene.input(mut e, ui.Input.Focus { id: ui.NO_KEY })
+                    } else if e.clash.is_empty() && !e.ask_save && e.menu == .Closed && e.over_scene(a, b) && !e.is_on_stats(a, b) {
                         scene.input(mut e, ui.Input.Focus { id: ui.NO_KEY })
                         e.press(a, b, button == left, button == middle || button == left && m.shift)
                     } else if button == left { scene.input(mut e, ui.Input.Down { x: a, y: b }) }
                 }
-                .Up => { e.drag = .None; if button == left { scene.input(mut e, ui.Input.Up { x: a, y: b }) } }
-                .Move | .Enter => { e.choices.has_moved = true; if e.drag is .None { scene.input(mut e, ui.Input.Move { x: a, y: b }) } else { e.drag_to(a, b, was) } }
+                .Up => { e.drag = .None; if button == left { e.color.up(); scene.input(mut e, ui.Input.Up { x: a, y: b }) } }
+                .Move | .Enter => {
+                    if e.menu == .Color && e.color.move_to(a, b) { return }
+                    e.choices.has_moved = true
+                    if e.drag is .None { scene.input(mut e, ui.Input.Move { x: a, y: b }) } else { e.drag_to(a, b, was) }
+                }
                 .Leave => scene.input(mut e, ui.Input.Move { x: -1.0, y: -1.0 })
-                .Cancel => { e.drag = .None; scene.input(mut e, ui.Input.Cancel) }
+                .Cancel => { e.drag = .None; e.color.up(); scene.input(mut e, ui.Input.Cancel) }
                 .Other => ()
             }
         }
