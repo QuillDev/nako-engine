@@ -39,7 +39,7 @@ pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
 }
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
-    let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, image: l.image.clone(), text: l.text.clone() } for l in s.layers]
+    let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
     r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced }
     if !s.states.is_empty() { r.edit(s, s.states[0].set) }
     r.place(p)

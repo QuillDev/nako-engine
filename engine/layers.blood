@@ -95,6 +95,7 @@ pub fn Library.frame(b: Library, p: Project, r: Player, port: Viewport) -> Optio
             if box.h == 0.0 { box.h = pic.h.to_f32() }
             if !port.quad(mut f, pic.slot, box, clip, full, l.color) { return .None }
         }
+        if !b.tiled(port, mut f, l, b.grounds[r.scene][i], live.actors, pos.at, clip) { return .None }
         if l.view is .Some(v) {
             let scene = b.world(v, r, l.w.to_u32(), l.h.to_u32())?
             if !f.scene(move scene) || !port.quad(mut f, gfx.SCENE, rect, clip, full, l.color) { return .None }

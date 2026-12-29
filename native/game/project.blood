@@ -18,7 +18,7 @@ fn open_project(folder: str) -> (engine.Project, engine.Library, engine.Uploads)
             _ => fail engine.BadProject { why: "unsupported asset ${a.id}" }
         }
     }
-    b.bind(p)?
+    b.bind(p, mut data)?
     (move p, move b, move data)
 }
 
