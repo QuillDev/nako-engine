@@ -9,6 +9,8 @@ pub struct Library {
     pub pictures: Map<str, Picture> = Map.new<str, Picture>()
     models: Vec<Loaded> = [], motion: Vec<Animations> = [], casts: Vec<Option<Cast>> = []
     glyphs: Map<u32, u64> = Map.new<u32, u64>()
+    /// The baked tile grids of each scene's layers.
+    grounds: Vec<Vec<Vec<Picture>>> = []
 }
 
 pub fn Library.image(mut b: Library, mut data: Uploads, id: str, file: [u8]) fails { BadProject } {
@@ -82,8 +84,8 @@ fn Library.edits(b: Library, cast: Option<Cast>, edits: [Edit]) fails { BadProje
         }
     }
 }
-/// Resolve all reachable and unreachable scenes before play, including alternate events.
-pub fn Library.bind(mut b: Library, p: Project) fails { BadProject } {
+/// Resolve all reachable and unreachable scenes before play, including alternate events. Tile grids become pictures here, so upload `data` afterwards.
+pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadProject } {
     if p.font is .Some(f) {
         let sheet = b.pictures.lookup(f.image) ?? fail problem("missing font ${f.image}")
         for ch in f.chars.chars() {
@@ -98,7 +100,9 @@ pub fn Library.bind(mut b: Library, p: Project) fails { BadProject } {
     }
     for s in p.scenes {
         let cast: Option<Cast> = .None
+        let grounds: Vec<Vec<Picture>> = []
         for l in s.layers {
+            grounds.push(b.ground(mut data, l)?)
             b.content(l.id, l.image, l.text)?
             if l.view is .Some(v) { cast = .Some(b.cast(v)?) }
         }
@@ -108,5 +112,6 @@ pub fn Library.bind(mut b: Library, p: Project) fails { BadProject } {
             for e in a.events { b.edits(cast, e.set)? }
         }
         b.casts.push(move cast)
+        b.grounds.push(move grounds)
     }
 }

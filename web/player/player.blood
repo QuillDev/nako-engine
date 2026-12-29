@@ -31,7 +31,7 @@ fn open(bytes: [u8], reduced: bool) -> Option<Session> {
             _ => return .None
         }
     }
-    b.bind(p) ?? return .None
+    b.bind(p, mut data) ?? return .None
     let resources = gfx.Resources.new()
     let engine.Uploads { meshes, pictures } = data
     let slot = engine.PATCH + 1

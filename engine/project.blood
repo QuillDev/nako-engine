@@ -46,6 +46,7 @@ pub struct Layer {
     pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0
     pub image: str = "", pub text: str = "", pub color: u32 = 0xffffff
     pub view: Option<View> = .None
+    pub tiles: Option<TileMap> = .None, pub sprites: Vec<Sprite> = []
     pub hit: Vec<Area> = [], pub drag: Option<Drag> = .None
     /// Screen-space crop. `beside` docks a panel to either side of another layer at the given gap.
     pub crop: Option<Area> = .None, pub beside: str = "", pub gap: f32 = 0.0
@@ -105,6 +106,17 @@ pub fn Scene.layer(s: Scene, id: str) -> Option<u64> {
     .None
 }
 
+/// The layer the camera follows, or the one holding the sprite it follows.
+fn Scene.camera_layer(s: Scene) -> Option<u64> {
+    if s.sprite(s.camera.follow) is .Some((i, _)) { return .Some(i) }
+    s.layer(s.camera.follow)
+}
+/// The layer and place in it of a sprite. Sprite ids are unique in a scene and never match a layer's.
+pub fn Scene.sprite(s: Scene, id: str) -> Option<(u64, u64)> {
+    for i in 0..s.layers.len() { for j in 0..s.layers[i].sprites.len() { if s.layers[i].sprites[j].id == id { return .Some((i, j)) } } }
+    .None
+}
+
 fn Scene.check_edits(s: Scene, edits: [Edit]) fails { BadProject } {
     for e in edits {
         let i = s.layer(e.id) ?? fail problem("${s.id}: unknown layer ${e.id}")
@@ -144,7 +156,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
         let s = p.scenes[n]
         if s.id.is_empty() || p.scene(s.id) != .Some(n) { fail problem("empty or duplicate scene ${s.id}") }
         if !s.camera.follow.is_empty() {
-            let who = s.layer(s.camera.follow) ?? fail problem("${s.id}: unknown camera target ${s.camera.follow}")
+            let who = s.camera_layer() ?? fail problem("${s.id}: unknown camera target ${s.camera.follow}")
             if s.layers[who].screen { fail problem("${s.id}: camera cannot follow a screen layer") }
         }
         let live = false
@@ -158,6 +170,12 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
             if l.crop is .Some(c) && (c.ellipse || c.w <= 0.0 || c.h <= 0.0) { fail problem("${l.id}: invalid crop rectangle") }
             for r in l.hit { if r.w <= 0.0 || r.h <= 0.0 { fail problem("${l.id}: invalid hit area") } }
             if l.drag is .Some(d) && (d.left > d.right || d.top > d.bottom || d.threshold < 0.0 || d.loop_area < 0.0 || d.closure < 0.0 || d.closure > 1.0 || d.ease <= 0.0) { fail problem("${l.id}: invalid drag bounds") }
+            if l.tiles is .Some(m) { m.check(l.id)? }
+            for j in 0..l.sprites.len() {
+                let a = l.sprites[j]
+                if a.id.is_empty() || s.layer(a.id).is_some() || s.sprite(a.id) != .Some((i, j)) { fail problem("${l.id}: empty or duplicate sprite ${a.id}") }
+                a.check(l.id)?
+            }
             if l.view is .Some(v) {
                 if live || v.span < 0.0 || v.distance <= 0.05 || l.w < 1.0 || l.h < 1.0 || l.w > 16384.0 || l.h > 16384.0 || v.ease <= 0.0 || v.damping <= 0.0 || v.limit.x < 0.0 || v.limit.y < 0.0 || v.limit.z < 0.0 { fail problem("${l.id}: expected one valid world view") }
                 live = true
