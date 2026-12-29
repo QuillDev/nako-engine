@@ -84,3 +84,37 @@ test "validation points to a broken transition even outside the starting scene" 
     let result = try Project.load(text)
     assert result is .Err(e) && e.why.contains("missing")
 }
+
+test "two sizes of one panel keep their own art and separately clickable bottom right controls" {
+    let p = Project.load("""
+    {"width":100,"height":60,"start":"s","components":[
+      {"id":"row","layers":[{"id":"action","right":1,"bottom":2,"w":5,"h":5,"image":"a"}]},
+      {"id":"panel","layers":[{"id":"bar","component":"row","x":2,"right":2,"bottom":1,"h":10}]}],
+     "scenes":[{"id":"s","layers":[
+       {"id":"small","component":"panel","w":20,"h":20},
+       {"id":"large","component":"panel","x":30,"w":60,"h":50,"parts":[{"id":"bar.action","image":"b"}]}],
+       "events":[{"on":"Click","target":"large.bar.action","set":[{"id":"large","visible":false}]}]}]}
+    """) ?? { assert false; return }
+    let b = Library {}
+    b.pictures.insert("a", Picture { slot: 1, w: 5, h: 5 })
+    b.pictures.insert("b", Picture { slot: 2, w: 5, h: 5 })
+    b.bind(p) ?? { assert false; return }
+    let r = p.begin()
+    let port = p.viewport(100, 60)
+    let before = b.frame(p, r, port) ?? { assert false; return }
+    assert before.images().len() == 2 && before.steps()[1].slot == 2
+    assert std.simd.f32x4.to_array(before.images()[0].rect) == [12.0, 12.0, 5.0, 5.0]
+    assert std.simd.f32x4.to_array(before.images()[1].rect) == [82.0, 42.0, 5.0, 5.0]
+    r.send(p, Signal { phase: .Down, x: 86.0, y: 46.0 })
+    r.send(p, Signal { phase: .Up, x: 86.0, y: 46.0 })
+    let after = b.frame(p, r, port) ?? { assert false; return }
+    assert after.images().len() == 1 && after.steps()[0].slot == 1
+}
+
+test "a misspelled part cannot silently fall back to the default art" {
+    let result = try Project.load("""
+    {"width":100,"height":60,"start":"s","components":[{"id":"icon","layers":[{"id":"mark"}]}],
+     "scenes":[{"id":"s","layers":[{"id":"first","component":"icon","parts":[{"id":"marks","image":"a"}]}]}]}
+    """)
+    assert result is .Err(e) && e.why.contains("first.marks")
+}

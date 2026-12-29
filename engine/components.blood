@@ -1,0 +1,106 @@
+/// Component instances become ordinary scene layers at load time, before validation and binding.
+namespace engine
+
+@derive(std.Json)
+pub struct Component { pub id: str, pub layers: Vec<Layer> }
+
+@derive(std.Json)
+pub struct PartStyle {
+    pub id: str, pub image: Option<str> = .None, pub text: Option<str> = .None
+    pub color: Option<u32> = .None, pub visible: Option<bool> = .None
+}
+
+/// Definitions may use earlier definitions. Flatten once, leaving sizes relative until instantiated.
+fn expand(move layers: Vec<Layer>, kit: [Component], mut budget: u64) -> Vec<Layer> fails { BadProject } {
+    let out: Vec<Layer> = []
+    for l in move layers {
+        if l.component.is_empty() {
+            if !l.parts.is_empty() { fail problem("${l.id}: parts need a component") }
+            out.push(move l)
+            continue
+        }
+        let k = 0u64
+        while k < kit.len() && kit[k].id != l.component { k += 1 }
+        if k == kit.len() { fail problem("${l.id}: expected earlier component ${l.component}") }
+        let parts = kit[k].layers
+        if parts.len() > budget { fail problem("${l.id}: too many component layers") }
+        budget -= parts.len()
+        let id = l.id.clone()
+        let styles = std.mem.take(mut l.parts)
+        l.component = ""
+        out.push(move l)
+        let start = out.len()
+        for part in parts {
+            let child = part.clone()
+            child.id = "$id.${part.id}"
+            child.parent = if part.parent.is_empty() { id.clone() } else { "$id.${part.parent}" }
+            if !part.beside.is_empty() { child.beside = "$id.${part.beside}" }
+            out.push(move child)
+        }
+        for style in styles {
+            let name = "$id.${style.id}"
+            let i = start
+            while i < out.len() && out[i].id != name { i += 1 }
+            if i == out.len() { fail problem("unknown part $name") }
+            if style.image is .Some(s) { out[i].image = s.clone() }
+            if style.text is .Some(s) { out[i].text = s.clone() }
+            if style.color is .Some(c) { out[i].color = c }
+            if style.visible is .Some(v) { out[i].visible = v }
+        }
+    }
+    out
+}
+
+/// A fixed extent pins to the far edge. An omitted extent stretches between insets.
+fn fit(id: str, extent: f32, start: f32, size: f32, end: f32) -> (f32, f32) fails { BadProject } {
+    if extent <= 0.0 || size == 0.0 && extent <= start + end { fail problem("$id: no space between insets") }
+    if size == 0.0 { (start, extent - start - end) } else { (extent - end - size, size) }
+}
+
+fn Project.compose(mut p: Project) fails { BadProject } {
+    // Limit the total copies made by fan-out, not the number of plain layers.
+    let budget = 4096u64
+    let kit: Vec<Component> = []
+    let definitions = std.mem.take(mut p.components)
+    for c in move definitions {
+        if c.id.is_empty() { fail problem("empty component id") }
+        for earlier in kit { if earlier.id == c.id { fail problem("duplicate component ${c.id}") } }
+        c.layers = expand(std.mem.take(mut c.layers), kit, mut budget)?
+        let ids = Set.new<str>()
+        for part in c.layers {
+            for id in [part.parent.clone(), part.beside.clone()] {
+                if !id.is_empty() && !ids.contains(id) { fail problem("${c.id}: expected earlier part $id") }
+            }
+            if part.id.is_empty() || !ids.insert(part.id.clone()) { fail problem("${c.id}: empty or duplicate part ${part.id}") }
+        }
+        kit.push(move c)
+    }
+    for s in mut p.scenes {
+        s.layers = expand(std.mem.take(mut s.layers), kit, mut budget)?
+        s.pin()?
+    }
+}
+
+fn Scene.pin(mut s: Scene) fails { BadProject } {
+    for i in 0..s.layers.len() {
+        if s.layers[i].right.is_none() && s.layers[i].bottom.is_none() { continue }
+        let j = s.layer(s.layers[i].parent) ?? i
+        if j >= i { fail problem("${s.layers[i].id}: insets need an earlier parent") }
+        let w = s.layers[j].w
+        let h = s.layers[j].h
+        s.layers[i].pin(w, h)?
+    }
+}
+
+fn Layer.pin(mut l: Layer, width: f32, height: f32) fails { BadProject } {
+    if l.right is .Some(end) {
+        let (x, w) = fit(l.id, width, l.x, l.w, end)?
+        l.x = x
+        l.w = w
+    }
+    if l.bottom is .Some(end) {
+        let (y, h) = fit(l.id, height, l.y, l.h, end)?
+        l.y = y
+        l.h = h
+    }
+}
