@@ -36,6 +36,9 @@ pub linear struct App {
     last: u64 = 0
     /// Files the page still has to fetch.
     fetches: Vec<registry.Asset> = []
+    /// A preview fetch has its own ticket, even when the scene needs the same file.
+    ticket: u64 = 0
+    pending: Option<registry.Asset> = .None
     about: str = ""
     /// Where the parts of a frame are written while it is measured, and when the last step ended.
     log: u64
@@ -90,8 +93,20 @@ fn App.run_errand(mut s: App) {
         for i in 0..f.pictures { let _ = s.resources.forget(f.picture + i) }
     }
     for a in todo.load { s.fetches.push(a.clone()) }
+    if s.pending.is_none() && s.e.next_preview() is .Some(asset) {
+        s.ticket += 1
+        s.pending = .Some(asset.clone())
+        s.fetches.push(registry.Asset { id: "preview:${s.ticket}", ..asset.clone() })
+    }
 }
 fn App.arrive(mut s: App, id: str, file: [u8]) {
+    if id.starts_with("preview:") {
+        if id != "preview:${s.ticket}" { return }
+        let .Some(a) = s.pending.take() else { return }
+        let picture = editor.preview(a.kind, file)
+        if s.e.shelf.store(a.id, picture) is .Some(slot) && move picture is .Some(b) { let _ = s.resources.upload(slot, move b) }
+        return
+    }
     let .Some(got) = s.e.arrive(id, file) else { return }
     let editor.Arrived { at, meshes, pictures, fine } = got
     let (mesh, picture) = (at.mesh, at.picture)
@@ -164,8 +179,11 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
         AIM => s.e.look(a, b)
         STOP => s.e.let_go()
         ABOUT => { s.about = text.clone() }
-        ASSETS => { let read: Option<Vec<str>> = try s.e.use_registry(text); if read.is_none() { s.e.status = "The list of assets can't be read" } }
-        LOST => s.e.lose(text, "A model couldn't load. Refresh to try again.")
+        ASSETS => {
+            let read: Option<Vec<str>> = try s.e.use_registry(text)
+            if read.is_none() { s.e.status = "The list of assets can't be read" } else { s.pending = .None }
+        }
+        LOST => if text.starts_with("preview:") { s.arrive(text, []) } else { s.e.lose(text, "A model couldn't load. Refresh to try again.") }
         STATUS => { s.e.status = text.clone() }
         nako.web.REMEMBERED => { let saved: Option<engine.World> = try engine.World.load(text); if move saved is .Some(w) { s.e.world = move w; s.e.pick(.None); s.e.sort_out() } }
         CITY => { s.e.world = engine.city(a.to_u64(), ""); s.e.pick(.None); s.e.sort_out() }

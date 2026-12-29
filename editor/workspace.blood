@@ -2,7 +2,7 @@
 namespace editor
 
 @derive(Copy, Eq)
-pub enum Mode { Edit, View, Scene, Inspector }
+pub enum Mode { Edit, View, Scene, Inspector, Assets }
 
 const GAP: f32 = 10.0
 const CONTROL: f32 = 34.0
@@ -24,6 +24,7 @@ fn inset(at: nako.ui.Spot, pad: f32) -> nako.ui.Spot { at.middle(at.w - pad * 2.
 fn Editor.is_narrow(e: Editor) -> bool { e.window.w < LEFT + RIGHT + 360.0 + GAP * 4.0 }
 fn Editor.mode_shown(e: Editor) -> Mode {
     if e.play.is_some() { return .View }
+    if e.mode == .Assets { return .Assets }
     if e.is_narrow() { return if e.mode == .Edit { Mode.View } else { e.mode } }
     if e.mode == .View { Mode.View } else { .Edit }
 }
@@ -61,11 +62,12 @@ fn Editor.title(mut e: Editor, at: nako.ui.Spot, title: str) {
 fn Editor.draw_panels(mut e: Editor) {
     let at = e.workspace()
     let mode = e.mode_shown()
+    if mode == .Assets { e.draw_assets(at); return }
     if mode == .Edit || e.is_narrow() && mode == .View { e.draw_picked() }
     if mode != .View && e.outline.dirty { e.outline.rebuild(e.world.objects) }
     if mode == .Edit || mode == .Scene {
         e.draw_objects(nako.ui.spot(at.x, at.y, if mode == .Edit { LEFT } else { at.w }, at.h))
-    } else if e.menu == .Create { e.menu = .Closed }
+    }
     if mode == .Edit || mode == .Inspector {
         let w = if mode == .Edit { RIGHT } else { at.w }
         e.draw_details(nako.ui.spot(at.x + at.w - w, at.y, w, at.h))
@@ -89,10 +91,10 @@ fn Editor.draw_bar(mut e: Editor) {
     if e.is_narrow() {
         let tabs = nako.ui.spot(GAP, BAR, bar.w, CONTROL)
         let mode = e.mode_shown()
-        e.paper.segments(tabs, nako.ui.Segments { label: "Workspace", words: ["Scene", "View", "Inspector"], picked: if mode == .Scene { 0 } else if mode == .View { 1 } else { 2 } }, [Msg.Workspace(.Scene), .Workspace(.View), .Workspace(.Inspector)])
+        e.paper.segments(tabs, nako.ui.Segments { label: "Workspace", words: ["Scene", "View", "Inspector", "Assets"], picked: if mode == .Scene { 0 } else if mode == .View { 1 } else if mode == .Inspector { 2 } else { 3 } }, [Msg.Workspace(.Scene), .Workspace(.View), .Workspace(.Inspector), .Workspace(.Assets)])
     } else {
-        let tabs = bar.middle(176.0, CONTROL)
-        e.paper.segments(tabs, nako.ui.Segments { label: "Workspace", words: ["Edit", "View"], picked: if e.mode == .View { 1 } else { 0 } }, [Msg.Workspace(.Edit), .Workspace(.View)])
+        let tabs = bar.middle(264.0, CONTROL)
+        e.paper.segments(tabs, nako.ui.Segments { label: "Workspace", words: ["Edit", "View", "Assets"], picked: if e.mode == .View { 1 } else if e.mode == .Assets { 2 } else { 0 } }, [Msg.Workspace(.Edit), .Workspace(.View), .Workspace(.Assets)])
         let right = tabs.x + tabs.w + GAP
         side = nako.ui.spot(right, row.at.y, end - right, CONTROL)
         row.at.w = tabs.x - GAP - row.at.x

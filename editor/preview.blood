@@ -1,0 +1,88 @@
+/// A still uses its own scene and the renderer's picture slots outside the ones used by models.
+namespace editor
+
+const SIDE: u32 = 288
+
+fn portrait(move model: engine.Model) -> Option<paint.Bitmap> {
+    let bounds = model.bounds
+    let span = bounds.max.sub(bounds.min).length()
+    if !std.f32.is_finite(span) || span <= 0.0 { return .None }
+    let (one, meshes, pictures) = engine.Model.place(move model, "subject", 0, 0, false)?
+    let camera = if one.rig.is_some() { engine.Camera { yaw: 0.16, pitch: 0.08 } } else { engine.Camera {} }
+    // Fit all eight corners with a small margin. Normalize first so even tiny props clear the near plane.
+    let scale = 2.0 / span
+    let half = bounds.max.sub(bounds.min).times(0.5 * scale)
+    camera.target = engine.V3 {}
+    camera.distance = 0.0
+    for x in [-half.x, half.x] { for y in [-half.y, half.y] { for z in [-half.z, half.z] {
+        let p = engine.v3(x, y, z)
+        let edge = std.f32.max(std.f32.abs(camera.right().dot(p)), std.f32.abs(camera.up().dot(p)))
+        camera.distance = std.f32.max(camera.distance, camera.back().dot(p) + edge * 1.16 / camera.lens)
+    } } }
+    let at = bounds.min.add(bounds.max).times(-0.5 * scale)
+    let world = engine.World { objects: [engine.Object { name: "", model: "subject", at, size: engine.v3(scale, scale, scale) }] }
+    let models = [move one]
+    let index = engine.Index.new(world, models)
+    let scene = world.scene(index, models, camera, SIDE, SIDE, BACKGROUND, .None)
+    .Some(scene.raster(meshes, pictures, []))
+}
+
+/// The same readers check imports and make pictures of files already in the library.
+pub fn preview(kind: registry.Kind, file: [u8]) -> Option<paint.Bitmap> {
+    if kind == .Texture {
+        let image.Image { w, h, pixels } = image.decode(file, image.Caps {}) ?? return .None
+        let picture = paint.Bitmap { w: w.to_u64(), h: h.to_u64(), px: move pixels }
+        if !picture.is_whole() { return .None }
+        while picture.w > SIDE.to_u64() || picture.h > SIDE.to_u64() { picture = gfx.smaller(picture) }
+        return .Some(move picture)
+    }
+    let model = engine.Model.read(file) ?? return .None
+    if engine.room([], model.parts.len(), model.pictures.len()).is_none() { return .None }
+    portrait(move model)
+}
+
+struct Still { id: str, w: f32, h: f32 }
+
+fn Shelf.find(s: Shelf, id: str) -> Option<u64> {
+    for i in 0..s.stills.len() { if s.stills[i].id == id { return .Some(i) } }
+    .None
+}
+fn Shelf.failed(s: Shelf, id: str) -> bool { if s.find(id) is .Some(i) { s.stills[i].w == 0.0 } else { false } }
+
+/// Ask for only one visible file at a time. Reuse slots as results scroll away.
+pub fn Editor.next_preview(e: Editor) -> Option<registry.Asset> {
+    for (id, _) in e.shelf.visible {
+        if e.shelf.find(id).is_none() { return e.library.registry.assets.get_cloned(e.library.registry.find(id)?) }
+    }
+    .None
+}
+
+pub fn Shelf.store(mut s: Shelf, id: str, picture: Option<paint.Bitmap>) -> Option<u64> {
+    let still = Still { id: id.clone(), w: 0.0, h: 0.0 }
+    if picture is .Some(b) { still.w = b.w.to_f32(); still.h = b.h.to_f32() }
+    if s.find(id) is .Some(i) { s.stills[i] = move still; return .Some(gfx.PICTURES + i) }
+    let i = s.stills.len()
+    if i < gfx.OUTSIDE { s.stills.push(move still) }
+    else {
+        let shown = [v.0.clone() for v in s.visible]
+        for j in 0..s.stills.len() { if !shown.contains(s.stills[j].id) { i = j; break } }
+        if i == s.stills.len() { return .None }
+        s.stills[i] = move still
+    }
+    .Some(gfx.PICTURES + i)
+}
+
+fn Shelf.place(s: Shelf, mut f: gfx.Frame) {
+    for (id, box) in s.visible {
+        let .Some(i) = s.find(id) else { continue }
+        let one = s.stills[i]
+        if one.w == 0.0 { continue }
+        let scale = std.f32.min(box.w / one.w, box.h / one.h)
+        let at = box.middle(one.w * scale, one.h * scale)
+        let cut = at.cut(s.area)
+        if cut.h <= 0.0 { continue }
+        let rect = std.simd.f32x4.from_array([cut.x, cut.y, cut.w, cut.h])
+        let uv = std.simd.f32x4.from_array([0.0, (cut.y - at.y) / at.h, 1.0, (cut.y + cut.h - at.y) / at.h])
+        let _ = f.image(paint.Image { rect, uv }, gfx.PICTURES + i, paint.Clip { rect, radii: std.simd.f32x4.splat(14.0) })
+    }
+}

@@ -1,0 +1,49 @@
+/// A filename gives an imported asset a display name, never a path in the project.
+namespace registry
+
+pub struct Import { kind: Kind, name: str, stem: str, extension: str }
+
+pub fn Import.from_file(file: str) -> Option<Import> {
+    let parts = file.split(".")
+    if parts.len() < 2 { return .None }
+    let ext = lower(parts[parts.len() - 1])
+    let kind: Kind = match ext {
+        "glb" | "vrm" => .Model
+        "png" | "jpg" | "jpeg" => .Texture
+        "wav" => .Sound
+        _ => return .None
+    }
+    let name = file[0..file.len() - ext.len() - 1].trim()
+    if name.is_empty() { return .None }
+    let word = lower(name)
+    let stem = ""
+    let gap = false
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        if !(b >= 97u8 && b <= 122u8 || b >= 48u8 && b <= 57u8) { gap = !stem.is_empty(); continue }
+        if gap { stem.push("-"); gap = false }
+        stem.push(word[i..i + 1])
+        if stem.len() >= 48 { break }
+    }
+    .Some(Import { kind, name, stem: if stem.is_empty() { "asset" } else { stem.clone() }, extension: ext })
+}
+
+/// Try successive numbers when a different asset already has this id or file.
+pub fn Import.asset(one: Import, number: u64) -> Asset {
+    let family = match one.kind { .Model => "model", .Texture => "texture", _ => "sound" }
+    let stem = if number == 1 { one.stem.clone() } else { "${one.stem}-$number" }
+    let name = if number == 1 { one.name.clone() } else { "${one.name} $number" }
+    Asset { id: "imported.$family.$stem", name, kind: one.kind, file: "$family-$stem.${one.extension}" }
+}
+
+/// Append without rewriting any of the project's existing entries or extra fields.
+pub fn Registry.with_asset(r: Registry, text: str, a: Asset) -> Option<str> {
+    let (on_disk, bad) = Registry.load(text) ?? return .None
+    if !bad.is_empty() || on_disk.assets != r.assets || r.problem(a).is_some() { return .None }
+    let list = std.json.Cursor.new(text).field("assets") ?? return .None
+    list.skip_value() ?? return .None
+    let end = list.offset() - 1
+    let comma = if r.assets.is_empty() { "" } else { "," }
+    let result = "${std.text.trim_end(text[0..end])}$comma\n    ${std.json.encode(a)}\n  ${text[end..text.len()].clone()}"
+    .Some(result)
+}

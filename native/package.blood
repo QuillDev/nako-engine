@@ -8,6 +8,8 @@ Package {
         Dep { name: "engine.native", allow_ffi: true }
         Dep { name: "engine", allow_ffi: true }
         Dep { name: "editor", allow_ffi: true }
+        Dep { name: "registry" }
+        Dep { name: "paint" }
         Dep { name: "linux_host", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "nako.ui", allow_ffi: true }

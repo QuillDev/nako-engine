@@ -246,8 +246,9 @@ pub fn nako_draw(at: u64, scale: f32, now: f64) -> u32 {
         if Page.has_webgpu() != 0 { provide { browser.Canvas } { provide { browser.Renderer } { o.draw(scale, now) } } }
         else {
             // The direct canvas path has no image clip. Give the canvas the same bounds as the scene.
-            let v = o.app.e.view()
-            Page.clip_scene(v.x, v.y, v.w, v.h, editor.CORNER, editor.SURROUND)
+            let library = o.app.e.mode_shown() == .Assets
+            let v = if library { o.app.e.shelf.area } else { o.app.e.view() }
+            Page.clip_scene(v.x, v.y, v.w, v.h, if library { 0.0 } else { editor.CORNER }, editor.SURROUND)
             provide { webgl.Gl } { provide { webgl.Renderer } { o.draw(scale, now) } }
         }
     }

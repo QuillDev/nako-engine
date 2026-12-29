@@ -34,7 +34,7 @@ pub fn cube() -> gfx.Mesh {
 priv fn corner(m: gfx.Mesh, i: u64) -> V3 { let p = m.points[m.indices[i].to_u64()].pos; v3(p[0], p[1], p[2]) }
 
 /// Splits a model into what the editor keeps and what goes to the renderer, or nothing when the slots run out.
-pub fn Model.place(move m: Model, name: str, mesh: u64, picture: u64) -> Option<(Loaded, Vec<gfx.Mesh>, Vec<paint.Bitmap>)> {
+pub fn Model.place(move m: Model, name: str, mesh: u64, picture: u64, collision: bool = true) -> Option<(Loaded, Vec<gfx.Mesh>, Vec<paint.Bitmap>)> {
     let Model { parts, pictures, bounds, rig, light, lamps } = m
     if mesh + parts.len() > gfx.MESHES || picture + pictures.len() > gfx.PICTURES { return .None }
     let one = Loaded { name: name.clone(), mesh, picture, pictures: pictures.len(), materials: [], bounds, still: if rig is .Some(r) { r.still() } else { gfx.Pose {} }, rig: move rig, light: move light, lamps: move lamps }
@@ -44,7 +44,7 @@ pub fn Model.place(move m: Model, name: str, mesh: u64, picture: u64) -> Option<
         let Part { mesh: shape, material } = p
         one.materials.push(material)
         one.balls.push(shape.ball())
-        if one.rig.is_none() {
+        if collision && one.rig.is_none() {
             for i in 0..shape.indices.len() / 3 { tris.push(Tri { a: corner(shape, i * 3), b: corner(shape, i * 3 + 1), c: corner(shape, i * 3 + 2) }) }
         }
         meshes.push(move shape)
