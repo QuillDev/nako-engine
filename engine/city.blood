@@ -3,9 +3,10 @@ namespace engine
 
 const PER: u64 = 100
 
-/// A loaded model of a city, with someone standing at `at` in it.
+/// A loaded model of a city, with an optional player standing at `at`.
 pub fn town(place: str, model: str, at: V3, turn: f32) -> World {
-    let w = World { objects: [Object { name: "City", model: place.clone() }, Object { name: "nako", model: model.clone(), at, turn }] }
+    let w = World { objects: [Object { name: "City", model: place.clone() }] }
+    if !model.is_empty() { w.objects.push(Object { name: "Player", model: model.clone(), at, turn }) }
     if place == "city.neo-tokyo.corner" {
         // Its light is baked, so only the air is set here.
         w.sky = .Some(0x273c49)
@@ -41,7 +42,7 @@ pub fn city(count: u64, model: str) -> World {
     let side = std.num.max(std.f32.ceil(std.f32.sqrt((count / PER).to_f32())).to_u64(), 1)
     let wide = side.to_f32() * 20.0
     out.push(Object { name: "Ground", at: v3(0.0, -0.2, 0.0), size: v3(wide, 0.2, wide), color: 0x3f3f46 })
-    if !model.is_empty() { out.push(Object { name: "nako", model: model.clone(), at: v3(if side % 2 == 0 { 0.0 } else { 10.0 }, 0.0, 0.0) }) }
+    if !model.is_empty() { out.push(Object { name: "Player", model: model.clone(), at: v3(if side % 2 == 0 { 0.0 } else { 10.0 }, 0.0, 0.0) }) }
     for i in 0..count / PER {
         let x = ((i % side).to_f32() - side.to_f32() * 0.5) * 20.0 + 10.0
         let z = ((i / side).to_f32() - side.to_f32() * 0.5) * 20.0 + 10.0

@@ -32,7 +32,7 @@ Replay includes the game interface but not live F3 readings, simulation, audio p
 
 ## Assets
 
-`assets/registry.json` lists every file a scene can use, with an id such as `character.nako.body`, a kind, a name and a file inside `assets`. Scenes name the id, never the file. Files load when a scene first uses them and are let go when nothing does.
+`assets/registry.json` lists every file a scene can use, with an id such as `character.hero.body`, a kind, a name and a file inside `assets`. Scenes name the id, never the file. Files load when a scene first uses them and are let go when nothing does.
 
 ## Try it
 
@@ -45,7 +45,7 @@ blood build editor.native.main -o build/editor
 build/editor scene.json
 ```
 
-For the browser build (requires WebGL 2 and `assets/nako.vrm`):
+For the browser build (requires Python 3 to package the registered models, and WebGPU or WebGL 2 to run):
 
 ```sh
 ./build-web.sh OUT
@@ -61,7 +61,9 @@ $from = Join-Path $env:TEMP ('nako-engine-' + [guid]::NewGuid()); git clone -q -
 
 ## Projects
 
-The editor opens the project in the folder it starts in: `scene.json`, and `assets` with its `registry.json`. Pull and Push sync that folder with the private `nako-project` repository through the PC's own git login. When both sides changed the same file, Pull asks whose to keep before it merges anything.
+On Windows or Linux, click **Open project** and select the project's `scene.json`. Linux uses Zenity. The editor remembers your selection. The first time, it looks in the folder it starts in (`Documents\Nako Engine` for the Windows shortcut). A scene path on the command line overrides the last selection.
+
+**Add model** lists models from `assets/registry.json` next to the scene. The starter scene needs no models. To sync a project, clone its repo first and open its `scene.json`. Pull and Push use that folder's own `origin` and `main` branch. When both sides changed the same file, Pull asks whose to keep before it merges anything.
 
 ## Credits
 

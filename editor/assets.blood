@@ -17,7 +17,7 @@ pub fn Editor.use_registry(mut e: Editor, text: str) -> Vec<str> fails { std.jso
 
 /// Call this before each frame. It does nothing until the scene's objects change.
 pub fn Editor.errand(mut e: Editor) -> Errand {
-    if e.is_checked || e.library.registry.assets.is_empty() { return Errand {} }
+    if e.is_checked { return Errand {} }
     let ids: Vec<str> = []
     for i in 0..e.world.objects.len() {
         if e.world.objects[i].model.is_empty() { continue }
@@ -82,14 +82,17 @@ pub fn Editor.lose(mut e: Editor, id: str, why: str) {
 pub fn Editor.reopen(mut e: Editor, move world: engine.World, list: str) -> Vec<engine.Slots> fails { std.json.Bad } {
     let (assets, _) = registry.Registry.load(list)?
     let free = [m.slots() for m in e.models]
+    for a in e.library.registry.assets {
+        if a.kind == .Sound && e.library.state(a.id) == .Some(.Ready) { e.noises.push(.Forget { id: a.id.clone() }) }
+    }
     e.models = []
     e.library = registry.Library { registry: move assets }
     e.world = move world
     e.pick(.None)
     e.drag = .None
+    e.changed = false
+    e.scroll = nako.ui.Scrolls {}
     e.status = ""
     e.sort_out()
     free
 }
-/// Whether the scene is still the one a new project starts with.
-pub fn Editor.is_untouched(e: Editor) -> bool { e.saved() == sample().save() }

@@ -1,7 +1,10 @@
 /// The editor's state and its panels.
 namespace editor
 
-pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Shapes, Shape(Option<engine.Collision>), Save, Play, Figures, Record, Keep, Inside { part: u64 }, Update, Pull, Push, KeepMine, KeepTheirs, Cancel }
+pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Menu(Menu), Shape(Option<engine.Collision>), Open, SaveFirst, Discard, Save, Play, Figures, Record, Keep, Inside { part: u64 }, Update, Pull, Push, KeepMine, KeepTheirs, Cancel }
+
+@derive(Copy, Eq)
+pub enum Menu { Closed, Shapes, Models }
 
 struct Editor {
     paper: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
@@ -10,8 +13,10 @@ struct Editor {
     pointer_x: f32 = -1.0
     pointer_y: f32 = -1.0
     scroll: nako.ui.Scrolls = nako.ui.Scrolls {}
-    shapes_open: bool = false
-    shapes: nako.ui.ListState = nako.ui.ListState {}
+    menu: Menu = .Closed
+    choices: nako.ui.ListState = nako.ui.ListState {}
+    search: str = ""
+    model_button: nako.ui.Spot = nako.ui.Spot {}
     typed: Option<nako.ui.Draft> = .None
     /// Whether the host draws paths and pictures itself.
     has_host_marks: bool = false
@@ -48,8 +53,13 @@ struct Editor {
     /// The version that is ready to install, and whether to install it now.
     update: str = ""
     wants_update: bool = false
-    /// Whether the scene lies in a project folder that Pull and Push can reach.
-    has_project: bool = false
+    /// Desktop project controls. The browser saves in the page instead.
+    project: str = ""
+    can_open: bool = false
+    can_sync: bool = false
+    changed: bool = false
+    ask_save: bool = false
+    wants_open: bool = false
     /// Pull or Push is running.
     is_busy: bool = false
     /// Files changed here and in the project. Pull waits for a choice while there are any.
@@ -95,11 +105,16 @@ fn limits(field: str) -> nako.ui.Limits {
 
 /// The object's place in the key keeps a field from carrying over to the next object.
 fn Editor.type_in(mut e: Editor, key: str, text: str) {
+    if key == "model search" {
+        e.search = text.clone()
+        e.choices = nako.ui.ListState { seeks: true }
+        return
+    }
     let .Some(i) = e.picked else { return }
     let label = if e.typed is .Some(d) { d.label.clone() } else { "" }
     let problem = ""
     let field = key.replace(" of $i", "")
-    if field == "name" { e.world.objects[i].name = text.clone() }
+    if field == "name" { e.world.objects[i].name = text.clone(); e.changed = true }
     else {
         let number = nako.ui.parse_typed(text, false)
         problem = nako.ui.problem_with(number, limits(field))
@@ -109,12 +124,13 @@ fn Editor.type_in(mut e: Editor, key: str, text: str) {
 }
 
 /// Call one of these after changing the world: `touch` for a single object, `sort_out` for anything else.
-fn Editor.touch(mut e: Editor, i: u64) { e.index.touch(e.world, e.models, i) }
+fn Editor.touch(mut e: Editor, i: u64) { e.index.touch(e.world, e.models, i); e.changed = true }
 fn Editor.sort_out(mut e: Editor) { e.index = engine.Index.new(e.world, e.models); e.is_checked = false }
 
-fn Editor.pick(mut e: Editor, i: Option<u64>) { e.picked = i; e.typed = .None; e.shapes_open = false }
+fn Editor.pick(mut e: Editor, i: Option<u64>) { e.picked = i; e.typed = .None; e.menu = .Closed }
 
 fn Editor.add(mut e: Editor, move o: engine.Object) {
+    e.changed = true
     e.world.objects.push(move o)
     e.sort_out()
     e.pick(.Some(e.world.objects.len() - 1))
@@ -135,16 +151,23 @@ fn Editor.on(mut e: Editor, msg: Msg) {
             o.at.x += e.index.boxes[i].max.x - e.index.boxes[i].min.x + 0.25
             e.add(move o)
         }
-        .Remove => if e.picked is .Some(i) { let _ = try e.world.objects.remove(i); e.sort_out(); e.pick(.None) }
-        .Shapes => {
-            e.shapes_open = !e.shapes_open
-            e.shapes = nako.ui.ListState { seeks: true }
+        .Remove => if e.picked is .Some(i) { let _ = try e.world.objects.remove(i); e.changed = true; e.sort_out(); e.pick(.None) }
+        .Menu(menu) => {
+            e.menu = menu
+            e.search = ""
+            e.choices = nako.ui.ListState { seeks: true }
         }
         .Shape(shape) => if e.picked is .Some(i) {
+            e.changed = true
             e.world.objects[i].is_solid = shape.is_some()
             if shape is .Some(chosen) { e.world.objects[i].collision = chosen }
-            e.shapes_open = false
+            e.menu = .Closed
         }
+        .Open => if e.can_open && !e.is_busy && e.play.is_none() {
+            if e.changed { e.ask_save = true } else { e.wants_open = true }
+        }
+        .SaveFirst => { e.ask_save = false; e.wants_save = true; e.wants_open = true }
+        .Discard => { e.ask_save = false; e.wants_open = true }
         .Save => { e.wants_save = true }
         .Play => e.toggle_play()
         .Inside { part } => { e.profile.inside = part }
@@ -156,7 +179,7 @@ fn Editor.on(mut e: Editor, msg: Msg) {
         .Push => e.sync(.Push)
         .KeepMine => e.sync(.KeepMine)
         .KeepTheirs => e.sync(.KeepTheirs)
-        .Cancel => { e.clash = [] }
+        .Cancel => { e.clash = []; e.ask_save = false }
     }
 }
 
@@ -179,7 +202,12 @@ fn Editor.compose(mut e: Editor) needs { gfx.Trace } {
     }
     if e.play.is_none() { e.draw_panels() }
     if e.stats.is_on { gfx.Trace.start("Profiler"); e.draw_stats(); gfx.Trace.stop() }
+    if e.menu == .Models { e.draw_models() }
     if !e.clash.is_empty() { e.draw_clash() }
+    if e.ask_save {
+        let body = e.paper.modal(e.window, nako.ui.Modal { title: "Save changes before switching?", body_h: 38.0 }, .Cancel)
+        e.paper.answers(body.x + body.w, body.y, 38.0, [(nako.ui.Button { label: "Cancel" }, .Cancel), (nako.ui.Button { label: "Don't save" }, .Discard), (nako.ui.Button { label: "Save", kind: .Main }, .SaveFirst)])
+    }
     gfx.Trace.stop()
 }
 
@@ -196,7 +224,7 @@ fn Editor.draw_clash(mut e: Editor) {
 
 fn Editor.draw_panels(mut e: Editor) {
     e.draw_picked()
-    if e.is_narrow() { e.shapes_open = false; return }
+    if e.is_narrow() { if e.menu == .Shapes { e.menu = .Closed }; return }
     e.draw_objects()
     e.draw_details()
     e.paper.problem_tip(e.window)
@@ -217,29 +245,44 @@ fn Editor.draw_bar(mut e: Editor) {
     if e.play.is_some() { return }
     let save = nako.ui.Button { label: "Save" }
     e.paper.button(row.last(e.paper.button_width(save, 16.0)), save, .Save)
-    if e.has_project {
+    if e.can_open {
+        let open = nako.ui.Button { label: "Open project", is_off: e.is_busy }
+        e.paper.button(row.next(e.paper.button_width(open, 16.0)), open, .Open)
+    }
+    if e.can_sync && row.rest().w >= 170.0 {
         let push = nako.ui.Button { label: "Push", is_off: e.is_busy }
         e.paper.button(row.last(e.paper.button_width(push, 16.0)), push, .Push)
         let pull = nako.ui.Button { label: "Pull", is_off: e.is_busy }
         e.paper.button(row.last(e.paper.button_width(pull, 16.0)), pull, .Pull)
     }
-    if !e.update.is_empty() {
+    if !e.update.is_empty() && row.rest().w >= 160.0 {
         let update = nako.ui.Button { label: "Update to ${e.update}" }
         e.paper.button(row.last(e.paper.button_width(update, 16.0)), update, .Update)
     }
-    if !e.note.is_empty() {
-        e.paper.write(row.last(e.paper.width(e.note, nako.ui.Type {}) + 8.0), e.note, nako.ui.Type { ink: nako.ui.GREY })
+    if row.rest().w >= 112.0 {
+        let cube = nako.ui.Button { label: "Add cube" }
+        e.paper.button(row.next(e.paper.button_width(cube, 16.0)), cube, .Add { model: "" })
     }
-    let cube = nako.ui.Button { label: "Add cube" }
-    e.paper.button(row.next(e.paper.button_width(cube, 16.0)), cube, .Add { model: "" })
-    for i in e.library.registry.search("", .Some(.Model)) {
-        let (id, name) = (e.library.registry.assets[i].id.clone(), e.library.registry.assets[i].name.clone())
-        let one = nako.ui.Button { label: "Add $name" }
-        let wide = e.paper.button_width(one, 16.0)
-        // Never over the buttons at the other end.
-        if wide > row.rest().w { break }
-        e.paper.button(row.next(wide), one, .Add { model: id })
-    }
+    if row.rest().w >= 136.0 && (e.library.registry.assets.any { a => a.kind == .Model }) {
+        e.model_button = row.next(132.0)
+        e.paper.dropdown(e.model_button, nako.ui.Dropdown { label: "Models", text: "Add model", is_open: e.menu == .Models }, .Menu(.Models))
+    } else if e.menu == .Models { e.menu = .Closed }
+    let rest = row.rest()
+    let name = if e.note.is_empty() { e.project.clone() } else if e.project.is_empty() { e.note.clone() } else { "${e.note}  |  ${e.project}" }
+    e.paper.write(rest, e.paper.short(name, 13.0, nako.ui.REGULAR, rest.w), nako.ui.Type { ink: nako.ui.GREY, align: .Center })
+}
+
+fn Editor.model_choices(e: Editor) -> Vec<nako.ui.Choice<Msg>> {
+    let list = e.library.registry.assets.view_of()
+    [nako.ui.Choice<Msg> { label: list[i].name.clone(), msg: .Add { model: list[i].id.clone() } } for i in e.library.registry.search(e.search, .Some(.Model))]
+}
+
+fn Editor.draw_models(mut e: Editor) {
+    let rows = e.model_choices()
+    let search = nako.ui.TextField { key: "model search", label: "Search models", text: e.search.clone(), hint: "Search models" }
+    e.scroll.areas = []
+    e.paper.cover(e.window, 0.0, .Menu(.Closed))
+    e.paper.dropdown_list(e.window, nako.ui.DropdownList { from: e.model_button, search: .Some(search) }, "models", rows, nako.ui.ListLook {}, mut e.choices, mut e.scroll)
 }
 
 fn Editor.draw_objects(mut e: Editor) {
@@ -287,16 +330,16 @@ fn Editor.draw_details(mut e: Editor) {
     let drop = nako.ui.spot(line.x + 80.0, line.y, line.w - 80.0, line.h)
     e.paper.write(line, "Collision", nako.ui.Type { size: 13.0, ink: nako.ui.GREY })
     let text = if o.is_solid { shape_name(o.shape(e.models)) } else { "Off" }
-    e.paper.dropdown(drop, nako.ui.Dropdown { label: "Collision", text, size: 13.0, is_open: e.shapes_open }, .Shapes)
+    e.paper.dropdown(drop, nako.ui.Dropdown { label: "Collision", text, size: 13.0, is_open: e.menu == .Shapes }, .Menu(.Shapes))
     col.skip(8.0)
     let row = nako.ui.Row { at: col.next(34.0) }
     let half = (RIGHT - 36.0) * 0.5
     e.paper.button(row.next(half), nako.ui.Button { label: "Duplicate" }, .Copy)
     e.paper.button(row.next(half), nako.ui.Button { label: "Delete" }, .Remove)
-    if e.shapes_open {
+    if e.menu == .Shapes {
         let choices = e.shape_choices(i)
-        e.paper.cover(e.window, 0.0, .Shapes)
-        e.paper.dropdown_list(e.window, nako.ui.DropdownList { from: drop, min_width: 160.0 }, "collision", choices, nako.ui.ListLook {}, mut e.shapes, mut e.scroll)
+        e.paper.cover(e.window, 0.0, .Menu(.Closed))
+        e.paper.dropdown_list(e.window, nako.ui.DropdownList { from: drop, min_width: 160.0 }, "collision", choices, nako.ui.ListLook {}, mut e.choices, mut e.scroll)
     }
 }
 
@@ -333,7 +376,6 @@ fn cube(name: str, at: engine.V3, size: engine.V3, color: u32) -> engine.Object 
 fn sample() -> engine.World {
     engine.World { objects: [
         cube("Floor", engine.v3(0.0, -0.2, 0.0), engine.v3(12.0, 0.2, 12.0), 0x3f3f46)
-        engine.Object { name: "nako", model: "character.nako.body" }
         cube("Step", engine.v3(1.8, 0.0, -0.6), engine.v3(1.2, 0.4, 1.2), 0xec4899)
         cube("Block", engine.v3(3.0, 0.0, -0.6), engine.v3(1.2, 0.8, 1.2), 0x3b82f6)
         cube("Wall", engine.v3(-1.0, 0.0, -2.6), engine.v3(4.0, 1.6, 0.4), 0xa1a1aa),

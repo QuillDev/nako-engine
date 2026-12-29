@@ -18,4 +18,15 @@ cp $kit/window.js "$OUT/blood-window.js"
 cp $host/js/window.js "$OUT/nako-window.js"
 sh nako-native/renderer/browser/copy.sh "$OUT/webgpu"
 cp assets/registry.json "$OUT/"
-for model in assets/*.vrm assets/*.glb; do [ ! -e "$model" ] || cp "$model" "$OUT/"; done
+# Only copy models the project lists, not stray files in the local assets folder.
+python3 - "$OUT" <<'PYTHON'
+import json, shutil, sys
+from pathlib import Path
+
+assets = Path("assets")
+registry = json.loads((assets / "registry.json").read_text(encoding="utf-8"))
+models = {a["file"] for a in registry["assets"] if a["kind"] == "Model"}
+for path in assets.iterdir():
+    if path.name in models and path.suffix in (".vrm", ".glb"):
+        shutil.copyfile(path, Path(sys.argv[1]) / path.name)
+PYTHON

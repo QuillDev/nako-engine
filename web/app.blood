@@ -133,17 +133,17 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
     let was = (s.e.pointer_x, s.e.pointer_y)
     match kind {
         nako.web.SIZE => { s.e.window = nako.ui.spot(0.0, 0.0, a, b) }
-        nako.web.WHEEL => { if s.e.view().has(a, b) { s.e.zoom(d / 100.0) } else { return if s.e.scroll.wheel(a, b, c, d) { 1 } else { 0 } } }
+        nako.web.WHEEL => { if s.e.menu == .Closed && s.e.view().has(a, b) { s.e.zoom(d / 100.0) } else { return if s.e.scroll.wheel(a, b, c, d) { 1 } else { 0 } } }
         nako.web.DOWN | GRAB => {
             s.e.pointer_x = a
             s.e.pointer_y = b
-            if s.e.shapes_open || !s.e.view().has(a, b) || s.e.is_on_stats(a, b) { return 0 }
+            if s.e.menu != .Closed || !s.e.view().has(a, b) || s.e.is_on_stats(a, b) { return 0 }
             s.e.press(a, b, kind == nako.web.DOWN, if kind == GRAB { c == 1.0 } else { mods & 2 != 0 })
             s.asks.push(nako.web.Ask { kind: "blur" })
             return 2
         }
         nako.web.MOVE => {
-            s.e.shapes.has_moved = true
+            s.e.choices.has_moved = true
             s.e.pointer_x = a
             s.e.pointer_y = b
             s.e.drag_to(a, b, was)
@@ -161,8 +161,8 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
         LOST => s.e.lose(text, "A model couldn't load. Refresh to try again.")
         STATUS => { s.e.status = text.clone() }
         nako.web.REMEMBERED => { let saved: Option<engine.World> = try engine.World.load(text); if move saved is .Some(w) { s.e.world = move w; s.e.pick(.None); s.e.sort_out() } }
-        CITY => { s.e.world = engine.city(a.to_u64(), "character.nako.body"); s.e.pick(.None); s.e.sort_out() }
-        TOWN => { s.e.world = engine.town(text, "character.nako.body", engine.v3(a, b, c), d); s.e.pick(.None); s.e.sort_out() }
+        CITY => { s.e.world = engine.city(a.to_u64(), ""); s.e.pick(.None); s.e.sort_out() }
+        TOWN => { s.e.world = engine.town(text, "", engine.v3(a, b, c), d); s.e.pick(.None); s.e.sort_out() }
         _ => return 0
     }
     1
