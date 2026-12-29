@@ -4,6 +4,7 @@ namespace editor
 struct Shelf {
     open: bool = false
     draft: Option<engine.Object> = .None
+    spin_ns: u64 = 0
     batch: Batch = Batch {}
     kind: registry.Kind = .Model
     query: str = ""

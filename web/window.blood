@@ -61,11 +61,16 @@ pub fn nako_asks(at: u64, mut out: [u8]) -> u32 {
     count.to_u32()
 }
 
+fn Open.animating(o: Open) -> bool {
+    o.app.e.play.is_some() || o.app.e.is_measuring() || o.surface.win.motion.pref is .Full && o.app.e.preview_state() == .Some(.Loading)
+}
+
 fn Open.step(mut o: Open, now: u64, kind: u32, mods: u32, a: i32, b: i32) -> ui.web.FrameHeader needs { gfx.Trace, gfx.Clock } {
     gfx.Trace.start("Move")
     o.app.tick(now)
     gfx.Trace.stop()
     gfx.Trace.start("Panels")
+    if o.surface.win.motion.pref is .Full { o.app.e.shelf.spin_ns = now }
     o.app.e.compose()
     o.surface.win.invalidate()
     let header = o.surface.step(mut o.app.e, now, kind, mods, a, b)
@@ -86,7 +91,7 @@ fn Open.step(mut o: Open, now: u64, kind: u32, mods: u32, a: i32, b: i32) -> ui.
         header = o.surface.step(mut o.app.e, now, 0u32, 0u32, 0, 0)
     }
     gfx.Trace.stop()
-    if o.app.e.play.is_some() || o.app.e.is_measuring() { header.wakeup = .Now }
+    if o.animating() { header.wakeup = .Now }
     header
 }
 
@@ -255,8 +260,8 @@ pub fn nako_draw(at: u64, scale: f32, now: f64) -> u32 {
     let plays = o.app.e.play.is_some()
     let keeps = o.app.e.wants_recording
     let fetches = !o.app.fetches.is_empty()
-    // While it plays or measures, the next step is on its way already. A second one would draw twice in a frame.
-    let is_late = o.app.is_late && !plays && !o.app.e.is_measuring()
+    // While animating, the next step is on its way already.
+    let is_late = o.app.is_late && !o.animating()
     std.hot.box_put(at, move o)
     (if plays { 1u32 } else { 0u32 }) | (if changed { 2u32 } else { 0u32 }) | (if keeps { 4u32 } else { 0u32 }) | (if is_late { 8u32 } else { 0u32 }) | (if fetches { 16u32 } else { 0u32 })
 }

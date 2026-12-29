@@ -156,6 +156,7 @@ fn Editor.press(mut e: Editor, x: f32, y: f32, is_left: bool, pans: bool) {
     if e.play.is_some() { e.free_pointer(false); e.drag = .Orbit; return }
     if pans { e.drag = .Pan; return }
     if is_left && e.shelf.draft is .Some(o) {
+        if e.preview_state() != .Some(.Ready) { return }
         let ray = e.ray(x, y)
         let level = if e.draft_box(o).hit(ray) is .Some(far) { ray.from.y + ray.dir.y * far } else { o.at.y }
         if on_level(ray, level) is .Some(grab) { e.drag = .Ground { grab, from: o.at } }

@@ -198,7 +198,7 @@ fn Editor.on(mut e: Editor, msg: Msg) {
             if e.shelf.find(o.model) is .Some(i) && e.shelf.stills[i].w == 0.0 { e.shelf.stills[i].pending = true }
             e.is_checked = false
         }
-        .Place => if e.ready() && e.shelf.draft.take() is .Some(o) {
+        .Place => if e.preview_state() == .Some(.Ready) && e.shelf.draft.take() is .Some(o) {
             e.drag = .None
             e.add(move o)
         }

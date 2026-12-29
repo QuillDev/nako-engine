@@ -28,23 +28,43 @@ fn Editor.close_drawer(mut e: Editor) {
     if !e.shelf.batch.running() && e.shelf.batch.failed == 0 { e.shelf.batch = Batch {} }
     e.typed = .None
 }
-fn Editor.ready(e: Editor) -> bool {
-    let .Some(o) = e.shelf.draft else { return false }
-    o.model.is_empty() || e.library.state(o.model) == .Some(.Ready)
+
+// The first frame can precede the host's request for the file.
+fn Editor.preview_state(e: Editor) -> Option<registry.State> {
+    let .Some(o) = e.shelf.draft else { return .None }
+    if o.model.is_empty() { return .Some(.Ready) }
+    .Some(e.library.state(o.model) ?? .Loading)
 }
+
+// Button icons work on both hosts, including browsers without canvas spinners.
+fn loading_icon(now: u64) -> str {
+    let turn = (now % 950_000_000).to_f32() / 950_000_000.0
+    let (s, c) = std.f32.sin_cos(turn * std.f32.TAU)
+    let (x, y) = (s * 9.5, c * 9.5)
+    "M${point(12.0 + x)} ${point(12.0 - y)}A9.5 9.5 0 1 1 ${point(12.0 - y)} ${point(12.0 - x)}"
+}
+
 fn Editor.decision(mut e: Editor, at: nako.ui.Spot, compact: bool) {
     let .Some(o) = e.shelf.draft else { return }
+    let .Some(state) = e.preview_state() else { return }
     let row = nako.ui.Row { at, gap: 8.0 }
-    let failed = e.library.state(o.model) == .Some(.Failed)
-    let primary = nako.ui.Button { label: if failed { "Try again" } else { "Place here" }, icon: if failed { "" } else { "M5 12l5 5L20 7" }, kind: .Main, is_off: !failed && !e.ready() }
+    let primary = match state {
+        .Loading => nako.ui.Button { label: "Loading…", icon: loading_icon(e.shelf.spin_ns), kind: .Main, is_off: true }
+        .Ready => nako.ui.Button { label: "Place here", icon: "M5 12l5 5L20 7", kind: .Main }
+        .Failed => nako.ui.Button { label: "Try again", kind: .Main }
+    }
     let cancel = nako.ui.Button { label: "Cancel" }
     e.paper.button(row.last(e.paper.button_width(cancel, 14.0)), cancel, .Dismiss)
-    e.paper.button(if compact { row.last(e.paper.button_width(primary, 14.0)) } else { row.rest() }, primary, if failed { Msg.Retry } else { Msg.Place })
-    if compact { e.paper.write(row.rest(), e.paper.short(o.name, 14.0, nako.ui.SEMIBOLD, row.rest().w), nako.ui.Type { size: 14.0, face: nako.ui.SEMIBOLD }) }
+    e.paper.button(if compact { row.last(e.paper.button_width(primary, 14.0)) } else { row.rest() }, primary, if state == .Failed { Msg.Retry } else { Msg.Place })
+    if compact { e.preview_name(row.rest(), o, 14.0, .Left) }
+}
+fn Editor.preview_name(mut e: Editor, at: nako.ui.Spot, o: engine.Object, size: f32, align: ui.TextAlign) {
+    let name = if e.preview_state() == .Some(.Failed) { "Couldn't load ${o.name}" } else { o.name.clone() }
+    e.paper.write(at, e.paper.short(name, size, nako.ui.SEMIBOLD, at.w), nako.ui.Type { size, face: nako.ui.SEMIBOLD, align })
 }
 fn Editor.draw_preview(mut e: Editor, panel: nako.ui.Spot) {
     let .Some(o) = e.shelf.draft else { return }
-    let (id, name) = (o.model.clone(), o.name.clone())
+    let id = o.model.clone()
     let at = inset(panel, GAP)
     let side = std.f32.clamp(at.h - 142.0, 0.0, 208.0)
     let col = nako.ui.Column { at, gap: GAP }
@@ -56,7 +76,7 @@ fn Editor.draw_preview(mut e: Editor, panel: nako.ui.Spot) {
     e.picture_panel(panel, picture)
     e.title(title, "Preview")
     if side >= 36.0 { e.thumbnail(id, picture, panel) }
-    e.paper.write(content.next(CONTROL), e.paper.short(name, 18.0, nako.ui.SEMIBOLD, at.w), nako.ui.Type { size: 18.0, face: nako.ui.SEMIBOLD, align: .Center })
+    e.preview_name(content.next(CONTROL), o, 18.0, .Center)
     if !e.compact_preview() { e.decision(buttons, false) }
 }
 
@@ -78,21 +98,13 @@ fn Editor.draft_box(e: Editor, o: engine.Object) -> engine.Aabb {
     if engine.find(e.models, o.model) is .Some(i) { o.around(e.models[i].bounds) } else { o.bounds(.None) }
 }
 fn Editor.draw_draft(mut e: Editor, o: engine.Object) {
-    let view = e.view()
+    if e.preview_state() != .Some(.Ready) { return }
     let b = e.draft_box(o)
     e.draw_box(b)
     let .Some((x, y)) = e.on_screen(b.min.add(b.max).times(0.5)) else { return }
-    // Put the handle or notice above the wireframe, including its strokes.
-    e.paper.open(view)
-    if e.ready() {
-        let at = nako.ui.spot(x - 15.0, y - 15.0, 30.0, 30.0)
-        e.paper.block(at, nako.ui.INK, 15.0)
-        e.paper.icon(at.middle(18.0, 18.0), "M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4", nako.ui.PAPER)
-    } else {
-        let failed = e.library.state(o.model) == .Some(.Failed)
-        let w = std.f32.min(260.0, view.w)
-        let left = std.f32.clamp(x - w / 2.0, view.x, view.x + view.w - w)
-        let top = std.f32.clamp(y - 70.0, view.y, view.y + std.f32.max(0.0, view.h - 40.0))
-        e.notice(nako.ui.spot(left, top, w, 40.0), if failed { "Couldn't load ${o.name}" } else { "Loading ${o.name}" }, !failed)
-    }
+    // Put the handle above the wireframe, including its strokes.
+    e.paper.open(e.view())
+    let at = nako.ui.spot(x - 15.0, y - 15.0, 30.0, 30.0)
+    e.paper.block(at, nako.ui.INK, 15.0)
+    e.paper.icon(at.middle(18.0, 18.0), "M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4", nako.ui.PAPER)
 }
