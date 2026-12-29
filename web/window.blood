@@ -78,14 +78,14 @@ fn Open.step(mut o: Open, now: u64, kind: u32, mods: u32, a: i32, b: i32) -> ui.
     }
     let _ = o.app.e.focused(label)
     // A press can change the scene, so what is shown always follows it.
-    if kind != 0 || o.app.label != label {
+    if kind != 0 || o.app.label != label || o.app.e.wants_save {
+        o.app.save()
         o.app.label = label
         o.app.e.compose()
         o.surface.win.invalidate()
         header = o.surface.step(mut o.app.e, now, 0u32, 0u32, 0, 0)
     }
     gfx.Trace.stop()
-    o.app.save()
     if o.app.e.play.is_some() || o.app.e.is_measuring() { header.wakeup = .Now }
     header
 }
@@ -244,7 +244,12 @@ pub fn nako_draw(at: u64, scale: f32, now: f64) -> u32 {
     let o = std.hot.box_take<Open>(at)
     let changed = provide { Page } {
         if Page.has_webgpu() != 0 { provide { browser.Canvas } { provide { browser.Renderer } { o.draw(scale, now) } } }
-        else { provide { webgl.Gl } { provide { webgl.Renderer } { o.draw(scale, now) } } }
+        else {
+            // The direct canvas path has no image clip. Give the canvas the same bounds as the scene.
+            let v = o.app.e.view()
+            Page.clip_scene(v.x, v.y, v.w, v.h, editor.CORNER, editor.SURROUND)
+            provide { webgl.Gl } { provide { webgl.Renderer } { o.draw(scale, now) } }
+        }
     }
     let plays = o.app.e.play.is_some()
     let keeps = o.app.e.wants_recording
@@ -274,7 +279,7 @@ pub fn nako_recording(at: u64, mut out: [u8]) -> u32 {
 @export("nako_plays_at")
 pub fn nako_plays_at(at: u64, x: f32, y: f32) -> u32 {
     let o = std.hot.box_take<Open>(at)
-    let yes = o.app.e.play.is_some() && o.app.e.view().has(x, y) && !o.app.e.is_on_stats(x, y)
+    let yes = o.app.e.play.is_some() && o.app.e.over_scene(x, y) && !o.app.e.is_on_stats(x, y)
     std.hot.box_put(at, move o)
     if yes { 1u32 } else { 0u32 }
 }

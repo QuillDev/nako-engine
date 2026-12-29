@@ -1,0 +1,160 @@
+/// Folders and filtering only change the order in the scene panel, never the world.
+namespace editor
+
+@derive(Copy)
+enum SceneRow { Folder(u64), Item(u64) }
+struct Outline {
+    query: str = ""
+    groups: Vec<str> = []
+    closed: Set<str> = Set.new<str>()
+    rows: Vec<SceneRow> = []
+    dirty: bool = true
+    seek: bool = false
+}
+
+fn Editor.set_group(mut e: Editor, i: u64, group: str) {
+    e.world.objects[i].group = group.clone()
+    e.changed = true
+    e.outline.dirty = true
+    e.reveal()
+}
+
+fn Editor.reveal(mut e: Editor) {
+    let .Some(i) = e.picked else { return }
+    if e.outline.closed.remove(e.world.objects[i].group) { e.outline.dirty = true }
+    if !e.outline.query.is_empty() { e.outline.query = ""; e.outline.dirty = true }
+    e.outline.seek = true
+}
+
+/// Cache the visible order so panning a large scene only visits the rows on screen.
+fn Outline.rebuild(mut tree: Outline, objects: [engine.Object]) {
+    let groups = Map.new<str, Vec<u64>>()
+    let want = nako.ui.lower_case(tree.query.trim())
+    tree.rows.clear()
+    for i in 0..objects.len() {
+        let o = objects[i]
+        let matches = want.is_empty() || nako.ui.lower_case(o.name).contains(want) || nako.ui.lower_case(o.group).contains(want) || nako.ui.lower_case(o.model).contains(want)
+        if o.group.is_empty() {
+            if matches { tree.rows.push(.Item(i)) }
+        } else {
+            let g = groups.ensure_str(o.group, [])
+            if matches { groups.push_at(g, i) }
+        }
+    }
+    tree.groups = [key.clone() for key in groups.keys_view()]
+    for members in groups.values_view() {
+        if members.is_empty() { continue }
+        tree.rows.push(.Folder(members[0]))
+        if want.is_empty() && tree.closed.contains(objects[members[0]].group) { continue }
+        for i in members { tree.rows.push(.Item(i)) }
+    }
+    tree.dirty = false
+}
+
+const STEP: f32 = 36.0
+fn Outline.follow(mut tree: Outline, picked: Option<u64>, at: nako.ui.Spot, mut scroll: nako.ui.Scrolls) {
+    tree.seek = false
+    let now = scroll.offset("objects").y
+    for r in 0..tree.rows.len() {
+        if tree.rows[r] is .Item(i) && picked == .Some(i) {
+            let top = r.to_f32() * STEP
+            if top < now || top + STEP > now + at.h { scroll.set("objects", nako.ui.Offset { y: std.f32.max(0.0, top - at.h / 2.0) }) }
+            return
+        }
+    }
+}
+
+fn Editor.draw_objects(mut e: Editor, panel: nako.ui.Spot) {
+    let col = e.panel(panel)
+    let head = nako.ui.Row { at: col.next(CONTROL) }
+    let add = nako.ui.Button { label: "Create", icon: "M5 12h14M12 5v14", size: 13.0, is_on: e.menu == .Create }
+    e.paper.button(head.last(e.paper.button_width(add, 14.0)), add, .Menu(.Create))
+    e.title(head.rest(), "Scene")
+    e.paper.text_field(col.next(CONTROL), nako.ui.TextField { key: "scene search", label: "Search scene", text: e.outline.query.clone(), hint: "Search scene", size: 13.0 })
+    let at = col.rest()
+    e.paper.open(at)
+    if e.outline.seek { e.outline.follow(e.picked, at, mut e.scroll) }
+    let n = e.outline.rows.len()
+    if n == 0 {
+        e.paper.write(col.next(CONTROL), if e.world.objects.is_empty() { "Empty scene" } else { "No matches" }, nako.ui.Type { ink: nako.ui.GREY, align: .Center })
+        return
+    }
+    let moved = e.scroll.area("objects", at, 0.0, n.to_f32() * STEP)
+    let first = std.num.min((moved.y / STEP).to_u64(), n)
+    for r in first..std.num.min(first + (at.h / STEP).to_u64() + 2, n) {
+        let own = nako.ui.spot(at.x, at.y + r.to_f32() * STEP - moved.y, at.w, CONTROL)
+        match e.outline.rows[r] {
+            .Folder(i) => {
+                let group = e.world.objects[i].group.clone()
+                let closed = e.outline.closed.contains(group) && e.outline.query.trim().is_empty()
+                let row = nako.ui.Row { at: own.middle(own.w - 16.0, own.h) }
+                e.paper.icon(row.next(16.0).middle(16.0, 16.0), if closed { RIGHT_ARROW } else { DOWN_ARROW }, nako.ui.GREY)
+                e.paper.icon(row.next(16.0).middle(16.0, 16.0), FOLDER, nako.ui.GREY)
+                e.paper.write(row.rest(), e.paper.short(group, 14.0, nako.ui.SEMIBOLD, row.rest().w), nako.ui.Type { size: 14.0, face: nako.ui.SEMIBOLD })
+                if e.outline.query.trim().is_empty() { e.paper.press(own, group, own.h / 2.0, false, .Some(nako.ui.INK), .Fold { group: group.clone() }) }
+            }
+            .Item(i) => {
+                let o = e.world.objects[i]
+                let pad = if o.group.is_empty() { 0.0f32 } else { 24.0f32 }
+                let name = if o.name.is_empty() { "Untitled" } else { o.name.clone() }
+                let label = e.paper.short(name, 14.0, nako.ui.SEMIBOLD, own.w - pad - 48.0)
+                let icon = if o.model.is_empty() { BOX } else { MODEL }
+                e.paper.nav_item(nako.ui.spot(own.x + pad, own.y, own.w - pad, own.h), nako.ui.NavItem { label, icon, is_on: e.picked == .Some(i), is_strong: false }, .Pick { index: i })
+            }
+        }
+    }
+}
+
+/// Registry ids start with the asset family. Keep each family together even if files were registered out of order.
+fn Editor.create_choices(e: Editor) -> Vec<nako.ui.Choice<Msg>> {
+    let groups = Map.new<str, Vec<u64>>()
+    let list = e.library.registry.assets.view_of()
+    let names = Set.new<str>()
+    let repeated = Set.new<str>()
+    for i in e.library.registry.search(e.search, .Some(.Model)) {
+        if !names.insert(list[i].name.clone()) { let _ = repeated.insert(list[i].name.clone()) }
+        let id = list[i].id.clone()
+        let end = id.find(".") ?? id.len()
+        groups.push_entry(id[0..end].clone().replace("-", " "), i)
+    }
+    let rows: Vec<nako.ui.Choice<Msg>> = []
+    let want = nako.ui.lower_case(e.search.trim())
+    if "cube".contains(want) || "primitives".contains(want) { rows.push(nako.ui.Choice<Msg> { label: "Cube", group: "Primitives", icon: BOX, msg: .Add { model: "" } }) }
+    for g in 0..groups.len() {
+        let family = groups.keys_view()[g].clone()
+        let group = "${std.text.upper(family[0..1].clone())}${family[1..family.len()].clone()}"
+        for i in groups.values_view()[g] {
+            let a = list[i]
+            let detail = if repeated.contains(a.name) { a.id.clone() } else { "" }
+            rows.push(nako.ui.Choice<Msg> { label: a.name.clone(), detail, group: group.clone(), icon: MODEL, msg: .Add { model: a.id.clone() } })
+        }
+    }
+    rows
+}
+
+fn Editor.menu_choices(e: Editor) -> Vec<nako.ui.Choice<Msg>> {
+    if e.menu == .Create { return e.create_choices() }
+    let .Some(i) = e.picked else { return [] }
+    if e.menu == .Shapes { return e.shape_choices(i) }
+    let group = e.world.objects[i].group
+    let rows = [nako.ui.Choice<Msg> { label: "Ungrouped", msg: .Group(""), is_current: group.is_empty() }].to_vec()
+    for name in e.outline.groups { rows.push(nako.ui.Choice<Msg> { label: name.clone(), icon: FOLDER, msg: .Group(name.clone()), is_current: name == group }) }
+    rows
+}
+
+fn Editor.draw_menu(mut e: Editor) {
+    let rows = e.menu_choices()
+    let look = nako.ui.ListLook {}
+    let from = e.dropdown
+    let panel = nako.ui.ListPanel<Msg> {}
+    if e.menu == .Create {
+        let w = std.f32.min(360.0, e.window.w - 2.0 * GAP)
+        from = nako.ui.spot(GAP, e.workspace().y + GAP, w, CONTROL)
+        panel.search = .Some(nako.ui.TextField { key: "create search", label: "Search objects and models", hint: "Search objects and models", text: e.search.clone(), has_frame: false })
+        panel.search_h = 44.0
+    }
+    let at = nako.ui.drop_spot(from, e.window, from.w, nako.ui.list_height(rows, look.row_h), panel.head(), 0.0)
+    e.scroll.areas = []
+    e.paper.cover(e.window, if e.menu == .Create { 0.2 } else { 0.0 }, .Menu(.Closed))
+    e.paper.list_panel(e.window, at, panel, "choices", rows, look, mut e.choices, mut e.scroll)
+}

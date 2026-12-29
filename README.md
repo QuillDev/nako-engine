@@ -61,9 +61,13 @@ $from = Join-Path $env:TEMP ('nako-engine-' + [guid]::NewGuid()); git clone -q -
 
 ## Projects
 
-On Windows or Linux, click **Open project** and select the project's `scene.json`. Linux uses Zenity. The editor remembers your selection. The first time, it looks in the folder it starts in (`Documents\Nako Engine` for the Windows shortcut). A scene path on the command line overrides the last selection.
+On Windows or Linux, click the folder at the top left and select the project's `scene.json`. Linux uses Zenity. The editor remembers your selection. The first time, it looks in the folder it starts in (`Documents\Nako Engine` for the Windows shortcut). A scene path on the command line overrides the last selection.
 
-**Add model** lists models from `assets/registry.json` next to the scene. The starter scene needs no models. To sync a project, clone its repo first and open its `scene.json`. Pull and Push use that folder's own `origin` and `main` branch. When both sides changed the same file, Pull asks whose to keep before it merges anything.
+In **Edit**, choose **Create** in the Scene panel. Search for a cube or a project model by name or asset id. The first part of each id in `assets/registry.json` groups the models in this menu. The starter scene needs no models.
+
+Select an object and type a name in **Group** or use the arrow to pick an existing folder. Folders organize the scene without moving objects. **View** gives the scene the whole workspace. On small screens, switch between **Scene**, **View** and **Inspector**.
+
+To sync a project, clone its repo first and open its `scene.json`. Pull and Push use that folder's own `origin` and `main` branch. When both sides changed the same file, Pull asks whose to keep before it merges anything.
 
 ## Credits
 

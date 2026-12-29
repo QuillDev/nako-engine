@@ -92,6 +92,8 @@ pub fn Editor.reopen(mut e: Editor, move world: engine.World, list: str) -> Vec<
     e.drag = .None
     e.changed = false
     e.scroll = nako.ui.Scrolls {}
+    e.outline = Outline {}
+    e.mode = .Edit
     e.status = ""
     e.sort_out()
     free
