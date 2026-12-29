@@ -65,11 +65,11 @@ pub fn Solid.near(s: Solid, area: Aabb) -> Vec<Tri> {
 }
 
 /// The solid triangles of every loaded model near a box, where they stand in the world. With `along`, only those that ray may meet.
-pub fn Index.tris(x: Index, w: World, models: [Loaded], area: Aabb, along: Option<Ray> = .None) -> Vec<Tri> {
+pub fn Index.tris(x: Index, w: World, models: [Loaded], area: Aabb, along: Option<Ray> = .None, skip: Option<u64> = .None) -> Vec<Tri> {
     let out: Vec<Tri> = []
     for i in x.models {
         let o = w.objects[i]
-        if !o.is_solid || !touches(x.boxes[i], area) || o.size.x == 0.0 || o.size.y == 0.0 || o.size.z == 0.0 { continue }
+        if skip == .Some(i) || !o.is_solid || (o.collision != .Auto && o.collision != .Mesh) || !touches(x.boxes[i], area) || o.size.x == 0.0 || o.size.y == 0.0 || o.size.z == 0.0 { continue }
         let .Some(m) = find(models, o.model) else { continue }
         let q = o.rotation()
         let back = turn_back(q)
@@ -126,7 +126,7 @@ fn Tri.closest(t: Tri, p: V3) -> V3 {
 }
 
 /// The nearest floor or ceiling a line up or down meets.
-fn level(tris: [Tri], from: V3, up: f32, far: f32) -> Option<f32> {
+fn level(tris: [Tri], from: V3, up: f32, far: f32, rounds: [Round] = []) -> Option<f32> {
     let best: Option<f32> = .None
     for t in tris {
         let b = t.box().grown(0.001)
@@ -134,12 +134,19 @@ fn level(tris: [Tri], from: V3, up: f32, far: f32) -> Option<f32> {
         let .Some(at) = t.hit(Ray { from, dir: v3(0.0, up, 0.0) }) else { continue }
         if at <= (best ?? far) { best = .Some(at) }
     }
+    for s in rounds {
+        let p = from.sub(s.center)
+        let left = s.radius * s.radius - p.x * p.x - p.z * p.z
+        if left < 0.0 { continue }
+        let at = (0.0 - up) * p.y - s.half - std.f32.sqrt(left)
+        if at >= 0.0 && at <= (best ?? far) { best = .Some(at) }
+    }
     best
 }
 
 /// Where a body `tall` and `r` wide each way ends up when it moves among triangles, and what stopped it.
 /// `holds` keeps it on the ground as that falls away under it.
-pub fn move_over(from: V3, by: V3, r: f32, tall: f32, holds: bool, tris: [Tri]) -> Slide {
+pub fn move_over(from: V3, by: V3, r: f32, tall: f32, holds: bool, tris: [Tri], rounds: [Round] = []) -> Slide {
     let at = from
     let steps = std.f32.ceil(std.f32.hypot(by.x, by.z) / (r * 0.5)).to_u64()
     for i in 0..std.num.max(steps, 1) {
@@ -152,25 +159,28 @@ pub fn move_over(from: V3, by: V3, r: f32, tall: f32, holds: bool, tris: [Tri]) 
         // Being pushed out of one can bring it closer to another, so a little farther than it reaches.
         let body = Aabb { min: v3(at.x, at.y, at.z), max: v3(at.x, at.y + std.f32.max(tall, low + r), at.z) }.grown(r * 3.0)
         let close = [t for t in tris if touches(t.box(), body)]
-        for _ in 0..2u64 { for t in close { for k in 0..count {
-            let p = v3(at.x, at.y + std.f32.min(low + k.to_f32() * r, std.f32.max(tall - r, low)), at.z)
-            let away = p.sub(t.closest(p))
-            let flat = std.f32.hypot(away.x, away.z)
-            if away.length() >= r || flat < 0.00001 { continue }
-            // Sideways only, just far enough to be clear of it.
-            let out = std.f32.sqrt(r * r - away.y * away.y) - flat
-            at.x += away.x / flat * out
-            at.z += away.z / flat * out
-        } } }
+        for _ in 0..2u64 {
+            for s in rounds { s.push(mut at, low, std.f32.max(tall - r, low), r) }
+            for t in close { for k in 0..count {
+                let p = v3(at.x, at.y + std.f32.min(low + k.to_f32() * r, std.f32.max(tall - r, low)), at.z)
+                let away = p.sub(t.closest(p))
+                let flat = std.f32.hypot(away.x, away.z)
+                if away.length() >= r || flat < 0.00001 { continue }
+                // Sideways only, just far enough to be clear of it.
+                let out = std.f32.sqrt(r * r - away.y * away.y) - flat
+                at.x += away.x / flat * out
+                at.z += away.z / flat * out
+            } }
+        }
         // Up the kerb before the next piece of the way.
-        if by.y <= 0.0 && level(tris, v3(at.x, at.y + STEP, at.z), -1.0, STEP) is .Some(far) { at.y += STEP - far }
+        if by.y <= 0.0 && level(tris, v3(at.x, at.y + STEP, at.z), -1.0, STEP, rounds) is .Some(far) { at.y += STEP - far }
     }
     let out = Slide { moved: V3 {}, blocked: [false; 3] }
     if by.y > 0.0 {
-        if level(tris, v3(at.x, at.y + tall * 0.5, at.z), 1.0, tall * 0.5 + by.y) is .Some(far) { at.y += std.f32.max(far - tall * 0.5, 0.0); out.blocked[1] = true } else { at.y += by.y }
+        if level(tris, v3(at.x, at.y + tall * 0.5, at.z), 1.0, tall * 0.5 + by.y, rounds) is .Some(far) { at.y += std.f32.max(far - tall * 0.5, 0.0); out.blocked[1] = true } else { at.y += by.y }
     } else {
         let drop = std.f32.max(0.0 - by.y, if holds { STEP } else { 0.0 })
-        if level(tris, v3(at.x, at.y + STEP, at.z), -1.0, STEP + drop) is .Some(far) { at.y += STEP - far; out.blocked[1] = true } else { at.y += by.y }
+        if level(tris, v3(at.x, at.y + STEP, at.z), -1.0, STEP + drop, rounds) is .Some(far) { at.y += STEP - far; out.blocked[1] = true } else { at.y += by.y }
     }
     out.moved = at.sub(from)
     out

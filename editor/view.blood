@@ -75,6 +75,15 @@ fn Editor.lean(mut e: Editor, right: f32, ahead: f32) {
 }
 /// Does what a key is for. False leaves it to a field or a button.
 fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
+    if e.shapes_open && e.picked is .Some(i) {
+        let rows = e.shape_choices(i)
+        match e.shapes.key(rows, key, false, true, false) {
+            .Pick { index } => e.on(rows[index].msg)
+            .Close => { e.shapes_open = false }
+            _ => ()
+        }
+        return true
+    }
     if key == "F3" { e.toggle_stats(); return true }
     if key == "F4" { e.record(); return true }
     if cmd {

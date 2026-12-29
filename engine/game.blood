@@ -15,9 +15,6 @@ pub fn Game.new(w: World, models: [Loaded], index: Index, who: u64, run: u64) ->
 /// How an object stands before the game starts.
 pub fn World.body(w: World, i: u64) -> Body { Body { at: w.objects[i].at, turn: radians(w.objects[i].turn), is_grounded: true } }
 
-/// Whether its own triangles stop someone, not its box.
-fn is_shaped(models: [Loaded], o: Object) -> bool { if find(models, o.model) is .Some(m) { models[m].rig.is_none() } else { false } }
-
 /// Takes every step that is due.
 pub fn Game.advance(mut g: Game, now: u64) -> Vec<Moment> needs { gfx.Trace, gfx.Clock } {
     let n = g.ticks.due(now)
@@ -37,11 +34,19 @@ fn Game.step(mut g: Game, dt: f32) needs { gfx.Trace } {
     // Farther than it can get in one step.
     let reach = 1.0 + std.f32.abs(g.body.fall) * dt
     let room = own.grown(reach)
-    let solids = [g.index.boxes[i] for i in g.index.near(room) if i != g.who && g.world.objects[i].is_solid && !is_shaped(g.models, g.world.objects[i])]
-    let tris = g.index.tris(g.world, g.models, room)
-    gfx.Trace.fact("Cubes near her", solids.len().to_f32())
+    let solids: Vec<Aabb> = []
+    let rounds: Vec<Round> = []
+    for i in g.index.near(room) {
+        let o = g.world.objects[i]
+        if i == g.who || !o.is_solid { continue }
+        let shape = o.shape(g.models)
+        if shape == .Box { solids.push(g.index.boxes[i]) }
+        if shape == .Sphere || shape == .Capsule { rounds.push(g.index.boxes[i].round(shape)) }
+    }
+    let tris = g.index.tris(g.world, g.models, room, .None, .Some(g.who))
+    gfx.Trace.fact("Shapes near her", (solids.len() + rounds.len()).to_f32())
     gfx.Trace.fact("Triangles near her", tris.len().to_f32())
-    g.body.step(own, g.input.way, g.input.jumps != g.jumped, dt, solids, tris)
+    g.body.step(own, g.input.way, g.input.jumps != g.jumped, dt, solids, tris, rounds)
     g.jumped = g.input.jumps
     gfx.Trace.stop()
     if g.body.at.y < -20.0 { g.body = g.start; g.actor = Actor.new(g.body) }

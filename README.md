@@ -10,6 +10,10 @@ A small 3D engine and interactive scene editor written in [Blood](https://github
 - **Stress-test ready.** Open a generated 100,000-cube city in the browser build by adding `?city=100000` to the URL.
 - **A city to run around.** Add `?city=neo-tokyo` for a neon city model. Get it from the link under Credits and run `tools/city.py IN.glb assets/neo-tokyo.glb` before building.
 
+## Collision
+
+Select an object and choose **Collision** in the inspector. **Off** lets the player and camera through. **Box** uses its world bounds. **Sphere** fits inside the bounds at their center. **Capsule** stretches that sphere vertically to the top and bottom. For loaded static models, **Model mesh** follows the triangles, including stairs and doorways. Each copy saves its own choice. Old scenes keep their solid setting and use the mesh for static models and boxes otherwise. The moving player still uses a simple walking body, not the animated mesh.
+
 ## Standalone game profiles
 
 Standalone games prefer a high-performance GPU. For a debug build, call `engine.native.play(state, title, "scene.json", true)`. `F4` starts or saves a recording independently of `F3`. The game also saves on minimize, exit or after 60 seconds. Show `stage.profiler` in the game interface and wrap parts of the view with `stage.start(name)` and `stage.stop()` to include them in the export.

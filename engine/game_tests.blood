@@ -22,3 +22,55 @@ test "she ends up in the same place at any frame rate" {
     assert fast.x > 6.0
     assert fast == slow
 }
+
+/// Where the walker is after a second and a half.
+priv fn after_walking(w: World, models: [Loaded], way: V3) -> Body {
+    let g = Game.new(w, models, Index.new(w, models), 1, 1)
+    g.input = Input { way }
+    let body = Body { at: V3 {} }
+    for i in 0..91u64 {
+        let some = provide { gfx.Trace.Off } { provide { Still } { g.advance(1 + i * 16_666_667) } }
+        for m in some { body = m.body }
+    }
+    body
+}
+
+test "each saved copy of a model blocks the walker and camera only where its shape reaches" {
+    let ahead = v3(0.0, 0.0, RUN)
+    let bounds = Aabb { min: v3(-2.0, 0.0, -0.5), max: v3(2.0, 5.0, 0.5) }
+    let lintel = Tri { a: v3(-2.0, 4.0, 0.0), b: v3(2.0, 4.0, 0.0), c: v3(0.0, 5.0, 0.0) }
+    let models = [Loaded { name: "arch", bounds, solid: Solid.new([lintel], bounds), mesh: 2, picture: 0, pictures: 0, materials: [] }]
+    let w = World { objects: [Object { name: "Floor", at: v3(0.0, -1.0, 0.0), size: v3(40.0, 1.0, 40.0) }, Object { name: "Walker", size: v3(0.5, 1.6, 0.5) }] }
+    // Distances at waist height, at the center, beside the center and through the lintel.
+    for (shape, waist, center, side, high) in [
+        (Collision.Auto, 6.0f32, 6.0f32, 6.0f32, 3.0f32)
+        (.Mesh, 6.0, 6.0, 6.0, 3.0)
+        (.Sphere, 6.0, 2.5, 6.0, 6.0)
+        (.Box, 2.5, 2.5, 2.5, 2.5)
+        (.Capsule, 2.5, 2.5, 6.0, 2.5)
+    ] {
+        w.objects.push(Object { name: "Gate", model: "arch", at: v3(0.0, 0.0, 3.0), collision: shape })
+        let saved = World.load(w.save())?
+        let z = after_walking(saved, models, ahead).at.z
+        let x = Index.new(saved, models)
+        if waist < 6.0 { assert z > 2.2 && z < 2.3 } else { assert z > 4.0 }
+        assert x.open(saved, models, v3(0.0, 1.0, 0.0), v3(0.0, 1.0, 6.0), 0.0) == waist
+        assert x.open(saved, models, v3(0.0, 2.5, 0.0), v3(0.0, 2.5, 6.0), 0.0) == center
+        assert x.open(saved, models, v3(1.0, 1.0, 0.0), v3(1.0, 1.0, 6.0), 0.0) == side
+        assert x.open(saved, models, v3(0.0, 4.2, 0.0), v3(0.0, 4.2, 6.0), 0.0) == high
+        w.objects[w.objects.len() - 1].is_solid = false
+    }
+    assert after_walking(w, models, ahead).at.z > 4.0
+}
+
+test "the walker and the camera land on the curved top, not the box around it" {
+    let w = World { objects: [Object { name: "Dome", at: v3(3.0, 0.0, 2.0), size: v3(2.0, 4.0, 2.0) }, Object { name: "Walker", at: v3(3.6, 6.0, 2.0) }] }
+    for (shape, top) in [(Collision.Sphere, 2.8f32), (.Capsule, 3.8)] {
+        w.objects[0].collision = shape
+        let index = Index.new(w, [])
+        let body = after_walking(w, [], V3 {})
+        assert body.is_grounded && std.f32.abs(body.at.y - top) < 0.001
+        let down = index.open(w, [], w.objects[1].at, v3(3.6, 0.0, 2.0), 0.0, .Some(1))
+        assert std.f32.abs(6.0 - down - top) < 0.001
+    }
+}
