@@ -1,20 +1,27 @@
-// Nako UI's window, with the renderer's calls and the scene drawn under it after each step.
-import { openWindow as open } from './nako-window.js'
-import { openBrowser } from './webgpu/browser.js'
+// The native window draws the editor over a separate scene canvas.
+import { createWindow } from './native.js'
+import { connect } from './messages.js'
+import { openBrowser } from './browser.js'
 import { webgl } from './webgl.js'
 import { save } from './save.js'
 import { app } from './app.js'
-export * from './blood-window.js'
 
 // Blood names the calls of both renderers, and only one of them gets the canvas.
-async function unused(bytes) {
-  const calls = WebAssembly.Module.imports(await WebAssembly.compile(bytes)).filter(({ name }) => /^(webgl|browser)_/.test(name))
+function unused(module) {
+  const calls = WebAssembly.Module.imports(module).filter(({ name }) => /^(webgl|browser)_/.test(name))
   return Object.fromEntries(calls.map(({ name }) => [name, () => { throw Error(`${name} has no canvas`) }]))
 }
 
-export async function openWindow(...args) {
-  let memory
-  const wake = () => dispatchEvent(new Event('nako-wake'))
+function onError(error) {
+  console.error(error)
+  const note = document.getElementById('error')
+  note.hidden = false
+  note.textContent = error.message
+}
+
+async function start() {
+  let memory, page
+  const wake = () => page?.wake()
   const canvas = document.getElementById('scene')
   const gpu = await openBrowser(canvas, () => memory, console.error, { needsGpu: true, restored: wake })
   const draws = gpu?.imports ?? webgl(canvas, () => memory, wake)
@@ -26,9 +33,16 @@ export async function openWindow(...args) {
     canvas.style.clipPath = clip
     document.documentElement.style.backgroundColor = `#${surround.toString(16).padStart(6, '0')}`
   }
-  const own = await open(...args, { ...await unused(args[0]), ...draws, nako_now: () => performance.now(), nako_has_webgpu: () => Number(!!gpu), nako_clip_scene: clipScene })
-  memory = own.exports.memory
-  const { exports: e, handle, step: run } = own
+  page = await createWindow({
+    canvas: document.getElementById('surface'), transparent: true, onError,
+    imports: module => ({ ...unused(module), ...draws, nako_now: () => performance.now(), nako_has_webgpu: () => Number(!!gpu), nako_clip_scene: clipScene }),
+  })
+  const e = page.wasm
+  memory = e.memory
+  const handle = e.native_open(innerWidth, innerHeight, Number(matchMedia('(prefers-reduced-motion: reduce)').matches))
+  if (!handle) { page.stop(); throw Error('The window could not open.') }
+  const messages = connect(page, handle, { keep: app.keep })
+  app.start(e, handle, messages, wake)
   function keep() {
     const length = e.nako_recording(handle, 0, 0) >>> 0, at = e.blood_alloc(length, 16) >>> 0
     e.nako_recording(handle, at, length)
@@ -50,7 +64,15 @@ export async function openWindow(...args) {
     if (state & 8) requestAnimationFrame(wake)
     if (state & 16) app.fetch(fetches())
   }
-  // The frame just returned points into Blood's memory, so the scene waits until it has been used.
-  own.step = (...args) => { const result = run(...args); queueMicrotask(draw); return result }
-  return own
+  page.run(() => {
+    if (document.hidden) return true
+    const state = e.native_turn(handle)
+    if (!state) return false
+    messages.serve()
+    if (state === 2) wake()
+    draw()
+    return true
+  })
 }
+
+start().catch(onError)
