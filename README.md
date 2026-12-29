@@ -1,10 +1,56 @@
-# nako-engine
+# Nako Engine
 
-A small 3D engine and interactive scene editor written in [Blood](https://github.com/anomalyco/blood) and drawn with [nako-renderer](https://github.com/QuillDev/nako-renderer). Load `.vrm` or `.glb` character and world models, edit scenes and play-test them natively or in the browser, and inspect live per-frame CPU and GPU timings right inside the viewport.
+Build 3D scenes on desktop or in the browser. Place GLB or VRM models, then switch to **Play** to walk through the scene. The engine and editor use [Blood](https://github.com/anomalyco/blood) and [nako-renderer](https://github.com/QuillDev/nako-renderer).
 
-## Why nako-engine
+[Install on Windows](#windows) · [Open a project](#projects) · [Build from source](#try-it)
 
-- **Native and browser targets.** Build a fast native desktop editor or export a WebGL 2 browser build from the same Blood codebase.
+![The Add drawer below a sample room, with a reading chair ready to place](https://github.com/user-attachments/assets/3dfbfcfb-68fa-4065-bd10-a40ffa9bf085)
+
+## Windows
+
+**Already installed?** Open the editor and save your scene. When **Update to 0.1.7** appears in the top bar, click it to restart with the new version. The editor uses Git to check the `windows` branch and verifies the download's signature before offering the update.
+
+**First install:** With Git installed, run this in PowerShell. It adds **Nako Engine** to the Start menu and opens the editor.
+
+```powershell
+$from = Join-Path $env:TEMP ('nako-engine-' + [guid]::NewGuid()); git clone -q --depth 1 -b windows https://github.com/QuillDev/nako-engine.git $from; if ($?) { iex (Get-Content -Raw "$from\install.ps1") }
+```
+
+## Projects
+
+On Windows or Linux, click the folder in the top left or press `Ctrl+O`. Choose the project's `scene.json`. The editor remembers that project. Linux uses Zenity for the file picker.
+
+On first launch, the editor looks for `scene.json` in its launch folder (`Documents\Nako Engine` for the Windows shortcut). If the file is missing, you start with a floor, a step, a block and a wall. Press `Ctrl+S` to save. A scene path on the command line overrides the last selection.
+
+### Place a model
+
+1. Open **Add** next to **Play**. Search **Models** by name or asset ID, or [import your own model](#assets).
+2. Select a model or choose **Cube** to try placement without a file. A thumbnail can appear while the button still says **Loading…**. The scene stays clear until the model is ready. If loading fails, choose **Try again**.
+3. When the model and its handle appear, drag the preview into position. Click **Place here** to add it to the scene, then **Save** to keep your changes.
+
+**Cancel** or `Esc` discards the preview, even while it's loading. Press `Esc` again to close the drawer. Saving before placement leaves the preview out of the scene.
+
+### Edit the scene
+
+Select an object to edit it in the inspector. Type a folder name in **Group** or use the arrow to pick an existing folder. Grouping doesn't move objects. For cubes, open **Appearance** and choose **Color** to pick a shade or enter a hex value.
+
+**View** hides the side panels. On small screens, switch between **Scene**, **View** and **Inspector**. To enable **Play**, place at least one model. Cubes alone won't enable it.
+
+### Sync a Git project
+
+Open `scene.json` at the root of a cloned project to see the sync controls in the bottom bar. **Save** only writes the scene locally. **Commit & sync** saves the scene, commits all project changes, pulls from `origin/main` and pushes the result.
+
+**Pull** and **Push** also commit local changes but transfer them in only one direction. If both sides changed a file, **Pull** and **Commit & sync** ask which version to keep. **Push** stops if you need to pull first.
+
+## Assets
+
+In the Windows or Linux editor, open **Add** and choose **Import files** (**Import** in narrow windows). Select one or more models (GLB or VRM with embedded textures), textures (PNG or JPEG) or sounds (16-bit WAV at 48 kHz). The editor checks each file, copies it into the project and registers it immediately. Importing doesn't place anything in your scene. The drawer shows progress for each file. If a file fails, **Try again** retries only the failed files.
+
+The drawer groups models by ID prefix. `assets/registry.json` lists every file a scene can use, with an ID such as `character.hero.body`, a kind, a name and a file inside `assets`. Scenes refer to the ID, not the file. Files load when a scene first uses them and are let go when nothing does.
+
+## Play and profile
+
+- **Native and browser targets.** Build the desktop editor or run it in a browser with WebGPU or WebGL 2.
 - **Edit and play in one window.** Orbit, pick, and move objects with handles, then jump straight into third-person play mode to walk, sprint, and jump around your scene.
 - **Built-in frame profiler.** Press `F3` to see live CPU and GPU frame breakdowns, or `F4` to record and inspect timings.
 - **Stress-test ready.** Open a generated 100,000-cube city in the browser build by adding `?city=100000` to the URL.
@@ -30,12 +76,6 @@ From the game directory, run each debug build with `--replay profiles/profile-<n
 
 Replay includes the game interface but not live F3 readings, simulation, audio playback or display pacing. The interval includes waits and replay bookkeeping. GPU timestamps exclude the offscreen copy where measured before readback. Use a live recording, not replay throughput, to investigate a hitch or frame rate on screen.
 
-## Assets
-
-In the Windows or Linux editor, open **Add** and choose **Import files**. Select one or more models (GLB or VRM with embedded textures), textures (PNG or JPEG) or sounds (16-bit WAV at 48 kHz). The editor checks each file, copies it into the project and registers it immediately. Importing doesn't place anything in your scene. If a file fails, **Try again** retries only the failed files.
-
-`assets/registry.json` lists every file a scene can use, with an id such as `character.hero.body`, a kind, a name and a file inside `assets`. Scenes name the id, never the file. Files load when a scene first uses them and are let go when nothing does.
-
 ## Try it
 
 Requires Blood 0.0.24.
@@ -53,23 +93,9 @@ For the browser build (requires Python 3 to package the registered models and te
 ./build-web.sh OUT
 ```
 
-## Windows
+### Windows builds
 
-Use `native/windows/build.sh VERSION OUT.exe` to test a branch. From a clean checkout of remote `main`, `native/windows/publish.sh VERSION` builds, signs and pushes the editor to the `windows` branch. Installed editors look there with the PC's own git login and offer the new version. The first install, in PowerShell:
-
-```powershell
-$from = Join-Path $env:TEMP ('nako-engine-' + [guid]::NewGuid()); git clone -q --depth 1 -b windows https://github.com/QuillDev/nako-engine.git $from; if ($?) { iex (Get-Content -Raw "$from\install.ps1") }
-```
-
-## Projects
-
-On Windows or Linux, click the folder at the top left and select the project's `scene.json`. Linux uses Zenity. The editor remembers your selection. The first time, it looks in the folder it starts in (`Documents\Nako Engine` for the Windows shortcut). A scene path on the command line overrides the last selection.
-
-Choose **Add** and search by name or asset id. Select a model or the cube, drag its preview into position, then choose **Place here**. Escape cancels the preview; press it again to close the drawer. The library keeps models with the same id prefix together. The starter scene needs no models.
-
-Select an object and type a name in **Group** or use the arrow to pick an existing folder. Folders organize the scene without moving objects. **View** gives the scene the whole workspace. On small screens, switch between **Scene**, **View** and **Inspector**.
-
-On desktop, open `scene.json` at the root of a cloned project. The bottom bar shows the save or sync status. **Commit & sync** saves the scene, commits the project's changes, pulls from `origin/main` and pushes the result. **Pull** and **Push** also commit local changes but only transfer in one direction. If both sides changed a file, Pull and Commit & sync ask which version to keep. Push stops if you need to pull first.
+Use `native/windows/build.sh VERSION OUT.exe` to test a branch. From a clean checkout of remote `main`, `native/windows/publish.sh VERSION` builds, signs and pushes the editor to the `windows` branch.
 
 ## Credits
 
