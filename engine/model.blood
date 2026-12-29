@@ -27,7 +27,7 @@ pub struct Material {
     /// Whether its picture has holes.
     pub is_cut: bool = false
 }
-/// `rig` is for a person. Anything else stays as the file has it.
+/// `rig` keeps the joints for models with motion. Anything else stays as the file has it.
 pub struct Model { pub parts: Vec<Part>, pub pictures: Vec<paint.Bitmap>, pub bounds: Aabb, pub rig: Option<Rig> = .None, pub light: Vec<Grid> = [], pub lamps: Vec<Lamp> = [] }
 
 @derive(std.Json)
@@ -48,7 +48,7 @@ struct Primitive { attributes: Attributes, indices: Option<u64> = .None, materia
 @derive(std.Json)
 struct MeshEntry { primitives: Vec<Primitive> = [] }
 @derive(std.Json)
-struct Node { children: Vec<u64> = [], translation: Vec<f32> = [], rotation: Vec<f32> = [], scale: Vec<f32> = [], matrix: Vec<f32> = [], mesh: Option<u64> = .None, skin: Option<u64> = .None }
+struct Node { name: str = "", children: Vec<u64> = [], translation: Vec<f32> = [], rotation: Vec<f32> = [], scale: Vec<f32> = [], matrix: Vec<f32> = [], mesh: Option<u64> = .None, skin: Option<u64> = .None }
 @derive(std.Json)
 struct Skin { joints: Vec<u64> = [], @std.Json(rename: "inverseBindMatrices") inverse: Option<u64> = .None }
 @derive(std.Json)
@@ -119,7 +119,7 @@ struct Gltf {
 priv fn bad(why: str) -> BadModel { BadModel { why: why.clone() } }
 
 /// The file's JSON and its binary part.
-priv fn chunks(file: [u8]) -> ([u8], [u8]) fails { BadModel } {
+fn chunks(file: [u8]) -> ([u8], [u8]) fails { BadModel } {
     if file.len() < 28 || std.bytes.load_u32_le(file, 0) != 0x46546c67 || std.bytes.load_u32_le(file, 4) != 2 { fail bad("This isn't a binary glTF 2 file") }
     let n = std.bytes.load_u32_le(file, 12).to_u64()
     if n > file.len() - 28 || std.bytes.load_u32_le(file, 16) != 0x4e4f534a { fail bad("The file is cut short") }
@@ -156,12 +156,17 @@ priv fn part(n: Numbers, bin: [u8], i: u64, k: u64) -> f32 {
     match n.component { 5121 => v.to_f32() / 255.0, 5123 => v.to_f32() / 65535.0, _ => std.f32.from_bits(v) }
 }
 
+fn Node.rest(n: Node) -> Local {
+    Local {
+        at: vector(n.translation, V3 {})
+        size: vector(n.scale, v3(1.0, 1.0, 1.0))
+        turn: if n.rotation.len() == 4 { [n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]] } else { NO_TURN }
+    }
+}
 priv fn local(n: Node) -> [f32; 16] {
     if n.matrix.len() == 16 { let m: [f32; 16] = [0.0; 16]; for i in 0..16u64 { m[i] = n.matrix[i] }; return m }
-    let at = if n.translation.len() == 3 { v3(n.translation[0], n.translation[1], n.translation[2]) } else { V3 {} }
-    let size = if n.scale.len() == 3 { v3(n.scale[0], n.scale[1], n.scale[2]) } else { v3(1.0, 1.0, 1.0) }
-    let q: [f32; 4] = if n.rotation.len() == 4 { [n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]] } else { [0.0, 0.0, 0.0, 1.0] }
-    transform(at, q, size)
+    let p = n.rest()
+    transform(p.at, p.turn, p.size)
 }
 
 /// Every node with its parent and where it rests, parents first.
@@ -238,7 +243,70 @@ priv fn sample(b: paint.Bitmap, u: f32, v: f32, channel: u64) -> f32 {
     b.at(x, y)[channel].to_f32() / 255.0
 }
 
+@derive(std.Json)
+struct Target { node: u64, path: str }
+@derive(std.Json)
+struct Channel { sampler: u64, target: Target }
+@derive(std.Json)
+struct Sampler { input: u64, output: u64, interpolation: str = "LINEAR" }
+@derive(std.Json)
+struct Sequence { name: str = "", samplers: Vec<Sampler>, channels: Vec<Channel> }
+@derive(std.Json)
+struct Timeline { animations: Vec<Sequence> = [] }
+
+priv fn read_animation(g: Gltf, bin: [u8], seq: Sequence, order: Vec<u64>) -> Animation fails { BadModel } {
+    if seq.channels.is_empty() { fail bad("The animation has no tracks") }
+    let used = Vec.filled(g.nodes.len(), [false; 3])
+    let clip = Animation { name: seq.name.clone() }
+    for c in seq.channels {
+        if c.sampler >= seq.samplers.len() || c.target.node >= g.nodes.len() || !g.nodes[c.target.node].matrix.is_empty() { fail bad("Invalid animation target") }
+        let path: Path = match c.target.path {
+            "translation" => .Translation, "rotation" => .Rotation, "scale" => .Scale
+            _ => fail bad("Only translation, rotation and scale tracks are supported")
+        }
+        let slot: u64 = match path { .Translation => 0, .Rotation => 1, .Scale => 2 }
+        if used[c.target.node][slot] { fail bad("Duplicate animation target") }
+        used[c.target.node][slot] = true
+        let s = seq.samplers[c.sampler]
+        if s.interpolation != "STEP" && s.interpolation != "LINEAR" { fail bad("Only step and linear animation tracks are supported") }
+        let times = numbers(g, bin, s.input)?
+        let values = numbers(g, bin, s.output)?
+        let wide: u64 = if path == .Rotation { 4 } else { 3 }
+        if times.wide != 1 || values.wide != wide || times.count != values.count || times.component != 5126 || values.component != 5126 { fail bad("Expected matching float animation keys") }
+        let track = Track { node: order[c.target.node], path, step: s.interpolation == "STEP", keys: Vec.with_capacity(times.count) }
+        let last = -1.0f32
+        for i in 0..times.count {
+            let time = part(times, bin, i, 0)
+            if !std.f32.is_finite(time) || time < 0.0 || time <= last { fail bad("Animation times must increase") }
+            last = time
+            let value = [0.0f32; 4]
+            for k in 0..wide {
+                value[k] = part(values, bin, i, k)
+                if !std.f32.is_finite(value[k]) { fail bad("Invalid animation value") }
+            }
+            if path == .Rotation {
+                let length = 0.0f32
+                for x in value { length += x * x }
+                if std.f32.abs(length - 1.0) > 0.001 { fail bad("Expected a unit quaternion") }
+            }
+            track.keys.push(Key { time, value })
+        }
+        clip.seconds = std.f32.max(clip.seconds, last)
+        clip.tracks.push(move track)
+    }
+    clip
+}
+
 pub fn Model.read(file: [u8]) -> Model fails { BadModel } {
+    let (model, _) = read_model(file, false)?
+    model
+}
+
+/// Opt in to the file's animation tracks instead of a static mesh or procedural walker.
+/// Supports glTF float translation, rotation and scale tracks with linear or step keys.
+pub fn Model.animated(file: [u8]) -> (Model, Animations) fails { BadModel } { read_model(file, true)? }
+
+priv fn read_model(file: [u8], animated: bool) -> (Model, Animations) fails { BadModel } {
     let (text, bin) = chunks(file)?
     let g = std.json.decode_bytes<Gltf>(text) ?? fail bad("The model's description can't be read")
     let pictures: Vec<paint.Bitmap> = []
@@ -253,11 +321,29 @@ pub fn Model.read(file: [u8]) -> Model fails { BadModel } {
         let image.Image { w, h, pixels } = p
         pictures.push(paint.Bitmap { w: w.to_u64(), h: h.to_u64(), px: move pixels })
     }
+    assemble(g, text, bin, move pictures, animated)?
+}
+
+fn assemble(g: Gltf, text: [u8], bin: [u8], move pictures: Vec<paint.Bitmap>, animated: bool) -> (Model, Animations) fails { BadModel } {
     let nodes = tree(g)?
     let order = Vec.filled(g.nodes.len(), 0u64)
     for i in 0..nodes.len() { order[nodes[i].0] = i }
-    let rig = read_rig(g, nodes, order)
-    // A person's joints, all in one list. Anything else is set in place here and has none.
+    let motion = Animations {}
+    let rig: Option<Rig> = if animated {
+        if nodes.len() != g.nodes.len() { fail bad("The model's parts don't form a tree") }
+        let timeline = std.json.decode_bytes<Timeline>(text) ?? fail bad("The model's animations can't be read")
+        if timeline.animations.is_empty() { fail bad("The model has no animations") }
+        for seq in timeline.animations { motion.clips.push(read_animation(g, bin, seq, order)?) }
+        for (i, parent, _) in nodes {
+            let n = g.nodes[i]
+            motion.names.push(n.name.clone())
+            motion.parents.push(parent)
+            motion.rest.push(n.rest())
+            motion.fixed.push(if n.matrix.len() == 16 { .Some(local(n)) } else { .None })
+        }
+        .Some(Rig { nodes: [RigNode { parent: n.1, at: place_of(n.2) } for n in nodes], joints: [], bones: Map.new<str, u64>() })
+    } else { read_rig(g, nodes, order) }
+    // Poses follow the mesh's joint order. Authored tracks use the original inverse bind matrices.
     let list: Vec<Joint> = []
     let out = Model { parts: [], pictures: [], bounds: Aabb { min: V3 {}, max: V3 {} } }
     for (i, _, place) in nodes {
@@ -269,17 +355,29 @@ pub fn Model.read(file: [u8]) -> Model fails { BadModel } {
             if s >= g.skins.len() { fail bad("The file points at missing data") }
             let inverse: Option<Numbers> = if g.skins[s].inverse is .Some(a) { .Some(numbers(g, bin, a)?) } else { .None }
             if inverse is .Some(n) && (n.wide != 16 || n.count < g.skins[s].joints.len()) { fail bad("The model's bones can't be read") }
+            if animated && g.skins[s].joints.is_empty() { fail bad("The skin has no joints") }
             for j in 0..g.skins[s].joints.len() {
                 let bone = g.skins[s].joints[j]
                 if bone >= order.len() { fail bad("The model's bones can't be read") }
                 let from = IDENTITY
                 if inverse is .Some(n) { for k in 0..16u64 { from[k] = part(n, bin, j, k) } }
                 joints.push(multiply(nodes[order[bone]].2, from))
+                if animated { motion.joints.push(Joint { node: order[bone], bind: from }) }
                 list.push(joint(order[bone], place_of(nodes[order[bone]].2), joints[j]))
             }
             // Meshes that share a skin share its joints.
-            for before in 0..first { if first + joints.len() == list.len() && same(list, before, first) { list = list[0..first].to_vec(); first = before; break } }
+            for before in 0..first {
+                if first + joints.len() != list.len() || !same(list, before, first) { continue }
+                if animated {
+                    if !same(motion.joints, before, first) { continue }
+                    motion.joints = motion.joints[0..first].to_vec()
+                }
+                list = list[0..first].to_vec()
+                first = before
+                break
+            }
         } else if rig.is_some() {
+            if animated { motion.joints.push(Joint { node: order[i], bind: IDENTITY }) }
             joints.push(place)
             list.push(joint(order[i], place_of(place), place))
         }
@@ -301,7 +399,7 @@ pub fn Model.read(file: [u8]) -> Model fails { BadModel } {
         out.light = s.grids.clone()
         out.lamps = s.lamps.clone()
     }
-    out
+    (move out, move motion)
 }
 
 priv fn joint(node: u64, at: V3, from: [f32; 16]) -> Joint {

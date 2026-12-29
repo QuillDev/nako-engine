@@ -1,0 +1,111 @@
+/// Authored glTF motion. A game chooses when to sample it and which poses to mix.
+namespace engine
+
+@derive(Copy)
+struct Local {
+    at: V3 = V3 {}
+    turn: [f32; 4] = NO_TURN
+    size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
+}
+@derive(Copy, Eq)
+enum Path { Translation, Rotation, Scale }
+@derive(Copy)
+struct Key { time: f32, value: [f32; 4] }
+struct Track { node: u64, path: Path, step: bool, keys: Vec<Key> }
+pub struct Animation { pub name: str, pub seconds: f32 = 0.0, tracks: Vec<Track> = [] }
+/// Node and joint order match the model read alongside these clips.
+pub struct Animations {
+    pub clips: Vec<Animation> = []
+    names: Vec<str> = []
+    parents: Vec<Option<u64>> = []
+    rest: Vec<Local> = []
+    fixed: Vec<Option<[f32; 16]>> = []
+    joints: Vec<Joint> = []
+}
+/// Seconds from the start. By default the first and last keys hold outside the clip.
+@derive(Copy, std.Json)
+pub struct Sample { pub clip: u64, pub time: f32, pub looping: bool = false }
+/// An extra turn in the parent's axes, around the node's own origin.
+@derive(Copy)
+pub struct Adjustment { pub node: u64, pub turn: [f32; 4] }
+
+pub fn Animations.node(a: Animations, name: str) -> Option<u64> {
+    for i in 0..a.names.len() { if a.names[i] == name { return .Some(i) } }
+    .None
+}
+
+/// Spherical interpolation along the shorter arc. Near zero the linear limit avoids dividing by zero.
+priv fn between(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+    let (u, v) = (1.0 - t, t)
+    if std.f32.abs(dot) < 0.9995 {
+        let angle = std.f32.acos(std.f32.abs(dot))
+        let sine = std.f32.sin(angle)
+        u = std.f32.sin(u * angle) / sine
+        v = std.f32.sin(v * angle) / sine
+    }
+    if dot < 0.0 { v = 0.0 - v }
+    let q = [0.0f32; 4]
+    let length = 0.0f32
+    for i in 0..4u64 { q[i] = a[i] * u + b[i] * v; length += q[i] * q[i] }
+    if length < 0.000001 { return NO_TURN }
+    let k = std.f32.sqrt(length)
+    [q[0] / k, q[1] / k, q[2] / k, q[3] / k]
+}
+
+fn Track.at(r: Track, time: f32) -> [f32; 4] {
+    let (lo, hi) = (0u64, r.keys.len())
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if time < r.keys[mid].time { hi = mid } else { lo = mid }
+    }
+    let a = r.keys[lo]
+    if r.step || time <= a.time || hi == r.keys.len() { return a.value }
+    let b = r.keys[hi]
+    let t = (time - a.time) / (b.time - a.time)
+    if r.path == .Rotation { return between(a.value, b.value, t) }
+    let v = a.value
+    for i in 0..3u64 { v[i] += (b.value[i] - a.value[i]) * t }
+    v
+}
+
+fn Animations.sample(a: Animations, s: Sample) -> Option<Vec<Local>> {
+    if s.clip >= a.clips.len() || !std.f32.is_finite(s.time) { return .None }
+    let clip = a.clips[s.clip]
+    let time = if s.looping && clip.seconds > 0.0 { std.f32.rem_euclid(s.time, clip.seconds) } else { s.time }
+    let out = a.rest.clone()
+    for r in clip.tracks {
+        let v = r.at(time)
+        match r.path {
+            .Translation => { out[r.node].at = v3(v[0], v[1], v[2]) }
+            .Rotation => { out[r.node].turn = v }
+            .Scale => { out[r.node].size = v3(v[0], v[1], v[2]) }
+        }
+    }
+    .Some(move out)
+}
+
+/// A pose for `World.scene`. Blend in local space before children inherit their parents' motion.
+pub fn Animations.pose(a: Animations, from: Sample, to: Option<Sample> = .None, mix: f32 = 0.0, turns: [Adjustment] = []) -> Option<gfx.Pose> {
+    let parts = a.sample(from)?
+    if to is .Some(s) {
+        if !std.f32.is_finite(mix) { return .None }
+        let other = a.sample(s)?
+        let t = std.f32.clamp(mix, 0.0, 1.0)
+        for i in 0..parts.len() {
+            let (x, y) = (parts[i], other[i])
+            parts[i] = Local { at: x.at.times(1.0 - t).add(y.at.times(t)), size: x.size.times(1.0 - t).add(y.size.times(t)), turn: between(x.turn, y.turn, t) }
+        }
+    }
+    for d in turns {
+        if d.node >= parts.len() || a.fixed[d.node].is_some() { return .None }
+        parts[d.node].turn = turn_after(d.turn, parts[d.node].turn)
+    }
+    let world: Vec<[f32; 16]> = Vec.with_capacity(parts.len())
+    for i in 0..parts.len() {
+        let p = parts[i]
+        let m = a.fixed[i] ?? transform(p.at, p.turn, p.size)
+        world.push(if a.parents[i] is .Some(parent) { multiply(world[parent], m) } else { m })
+    }
+    .Some(gfx.Pose { joints: [multiply(world[j.node], j.bind) for j in a.joints] })
+}
