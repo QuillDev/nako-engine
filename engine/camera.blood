@@ -3,7 +3,7 @@ namespace engine
 
 /// `lens` is the tangent of half the view from top to bottom. `fade` is how far what hides the player has dissolved, and `ghost` how far the player has, since the camera is so close. `seen` is the player's head.
 @derive(Copy)
-pub struct Camera { pub target: V3 = V3 { x: 0.0, y: 0.9, z: 0.0 }, pub yaw: f32 = 0.5, pub pitch: f32 = 0.3, pub distance: f32 = 5.0, pub lens: f32 = HALF_VIEW, pub fade: f32 = 0.0, pub ghost: f32 = 0.0, pub seen: V3 = V3 {} }
+pub struct Camera { pub target: V3 = V3 { x: 0.0, y: 0.9, z: 0.0 }, pub yaw: f32 = 0.5, pub pitch: f32 = 0.3, pub distance: f32 = 5.0, pub lens: f32 = HALF_VIEW, pub span: f32 = 0.0, pub fade: f32 = 0.0, pub ghost: f32 = 0.0, pub seen: V3 = V3 {} }
 
 @derive(Copy)
 pub struct Ray { pub from: V3, pub dir: V3 }
@@ -34,7 +34,7 @@ pub fn Camera.zoom(mut c: Camera, steps: f32) { c.distance = std.f32.clamp(c.dis
 fn Camera.near(c: Camera) -> f32 { std.f32.clamp(c.distance * 0.02, NEAR, 1.0) }
 /// `h` is the height of the view the pointer moves in.
 pub fn Camera.pan(mut c: Camera, dx: f32, dy: f32, h: f32) {
-    let k = 2.0 * c.lens * c.distance / h
+    let k = if c.span > 0.0 { c.span / h } else { 2.0 * c.lens * c.distance / h }
     c.target = c.target.sub(c.right().times(dx * k)).add(c.up().times(dy * k))
 }
 
@@ -42,6 +42,11 @@ pub fn Camera.view_proj(c: Camera, aspect: f32) -> [f32; 16] {
     let (r, u, b, e) = (c.right(), c.up(), c.back(), c.eye())
     let view = [r.x, u.x, b.x, 0.0, r.y, u.y, b.y, 0.0, r.z, u.z, b.z, 0.0, 0.0 - r.dot(e), 0.0 - u.dot(e), 0.0 - b.dot(e), 1.0]
     let near = c.near()
+    if c.span > 0.0 {
+        let scale = 2.0 / c.span
+        let z = 1.0 / (near - 2.0 * c.distance)
+        return multiply([scale / aspect, 0.0, 0.0, 0.0, 0.0, scale, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, near * z, 1.0], view)
+    }
     let k = FAR / (near - FAR)
     let lens = [1.0 / (c.lens * aspect), 0.0, 0.0, 0.0, 0.0, 1.0 / c.lens, 0.0, 0.0, 0.0, 0.0, k, -1.0, 0.0, 0.0, k * near, 0.0]
     multiply(lens, view)
@@ -52,11 +57,15 @@ pub fn Camera.project(c: Camera, p: V3, w: f32, h: f32) -> Option<(f32, f32)> {
     let d = p.sub(c.eye())
     let deep = 0.0 - d.dot(c.back())
     if deep < c.near() { return .None }
-    let k = h * 0.5 / (c.lens * deep)
+    let k = if c.span > 0.0 { h / c.span } else { h * 0.5 / (c.lens * deep) }
     .Some((w * 0.5 + d.dot(c.right()) * k, h * 0.5 - d.dot(c.up()) * k))
 }
 /// The line under a point of a view this size.
 pub fn Camera.ray(c: Camera, x: f32, y: f32, w: f32, h: f32) -> Ray {
+    if c.span > 0.0 {
+        let from = c.eye().add(c.right().times((x - w * 0.5) * c.span / h)).add(c.up().times((h * 0.5 - y) * c.span / h))
+        return Ray { from, dir: c.back().times(-1.0) }
+    }
     let k = 2.0 * c.lens / h
     let dir = c.right().times((x - w * 0.5) * k).add(c.up().times((h * 0.5 - y) * k)).sub(c.back())
     Ray { from: c.eye(), dir: dir.unit() }

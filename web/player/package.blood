@@ -1,0 +1,10 @@
+Package {
+    name: "engine.web"
+    ffi: Ffi { symbols: ["nako_*"] }
+    deps: [
+        Dep { name: "engine", allow_ffi: true }
+        Dep { name: "registry" }
+        Dep { name: "gfx" }
+        Dep { name: "webgl", allow_ffi: true }
+    ]
+}

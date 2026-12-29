@@ -1,0 +1,78 @@
+/// Hit tests and the frame use the same logical pixels, even while the camera moves.
+namespace engine
+
+@derive(Copy, Eq, std.Json)
+pub struct Point { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+@derive(Copy, std.Json)
+struct Entrance { slide: SlideIn, left: f32 }
+
+@derive(std.Json)
+pub struct Placement {
+    pub id: str, pub x: f32, pub y: f32, pub enabled: bool, pub visible: bool, pub image: str, pub text: str
+    @std.Json(omit_empty) entrance: Option<Entrance> = .None
+}
+
+@derive(Copy, std.Json)
+pub struct Position { pub at: Point, pub visible: bool, pub bottom: f32 }
+
+pub struct Layout { pub camera: Point, pub positions: Vec<Position> = [] }
+
+fn Area.has(a: Area, x: f32, y: f32) -> bool {
+    let (dx, dy) = (x - a.x, y - a.y)
+    if dx < 0.0 || dy < 0.0 || dx >= a.w || dy >= a.h { return false }
+    !a.ellipse || std.f32.hypot(dx * 2.0 / a.w - 1.0, dy * 2.0 / a.h - 1.0) < 1.0
+}
+fn Position.hit(p: Position, l: Layer, point: Point) -> bool {
+    if !p.visible || point.y >= p.bottom || l.crop is .Some(c) && !c.has(point.x, point.y) { return false }
+    let (x, y) = (point.x - p.at.x, point.y - p.at.y)
+    if l.hit.is_empty() { return x >= 0.0 && y >= 0.0 && x < l.w && y < l.h }
+    for a in l.hit { if a.has(x, y) { return true } }
+    false
+}
+
+/// The top left of the world in logical pixels. Follow centers a world layer plus the configured offset.
+pub fn Scene.offset(s: Scene, places: [Placement], w: f32, h: f32) -> Point {
+    let c = Point { x: s.camera.x, y: s.camera.y }
+    let .Some(i) = s.layer(s.camera.follow) else { return c }
+    c.x += (s.layers[i].w - w) * 0.5
+    c.y += (s.layers[i].h - h) * 0.5
+    let j = i
+    loop {
+        c.x += places[j].x
+        c.y += places[j].y
+        let .Some(parent) = s.layer(s.layers[j].parent) else { break }
+        j = parent
+    }
+    c
+}
+
+pub fn Scene.layout(s: Scene, places: [Placement], width: u32, height: u32) -> Layout {
+    let (w, h) = (width.to_f32(), height.to_f32())
+    let out = Layout { camera: s.offset(places, w, h) }
+    for i in 0..s.layers.len() {
+        let l = s.layers[i]
+        let p = places[i]
+        let a = Position { at: Point { x: p.x, y: p.y }, visible: p.visible, bottom: h }
+        if s.layer(l.parent) is .Some(j) {
+            let parent = out.positions[j]
+            a.at.x += parent.at.x
+            a.at.y += parent.at.y
+            a.visible = a.visible && parent.visible
+        } else if !l.screen {
+            a.at.x -= out.camera.x
+            a.at.y -= out.camera.y
+        }
+        if s.layer(l.beside) is .Some(j) {
+            let x = out.positions[j].at.x
+            let before = x - l.gap - l.w
+            a.at.x = std.f32.clamp(if before >= 0.0 { before } else { x + s.layers[j].w + l.gap }, 0.0, std.f32.max(0.0, w - l.w))
+        }
+        if p.entrance is .Some(t) {
+            if t.slide.reveal is .Some(reveal) { a.bottom = std.f32.round(a.at.y + reveal + (1.0 - t.left) * t.slide.expand) }
+            a.at.y += std.f32.round(t.slide.dy * t.left * t.left)
+        }
+        out.positions.push(a)
+    }
+    out
+}

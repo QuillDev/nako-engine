@@ -1,0 +1,86 @@
+namespace engine.web
+
+linear struct Session {
+    project: engine.Project, library: engine.Library, player: engine.Player
+    resources: gfx.Resources, renderer: Option<gfx.Renderer> = .None
+}
+
+/// The bundle contains length-prefixed project, registry, then assets in registry order.
+fn record(bytes: [u8], mut offset: u64) -> [u8] from { bytes } {
+    if bytes.len() - offset < 4 { return bytes[0..0] }
+    let n = std.bytes.load_u32_le(bytes, offset).to_u64()
+    offset += 4
+    if n > bytes.len() - offset { return bytes[0..0] }
+    offset += n
+    bytes[offset - n..offset]
+}
+fn open(bytes: [u8], reduced: bool) -> Option<Session> {
+    let offset = 0u64
+    let text = std.text.from_utf8_slice(record(bytes, mut offset)) ?? return .None
+    let p = engine.Project.load(text) ?? return .None
+    let list = std.text.from_utf8_slice(record(bytes, mut offset)) ?? return .None
+    let (registry, bad) = registry.Registry.load(list) ?? return .None
+    if !bad.is_empty() { return .None }
+    let b = engine.Library {}
+    let data = engine.Uploads {}
+    for a in registry.assets {
+        let file = record(bytes, mut offset)
+        match a.kind {
+            .Model => b.model(p, mut data, a.id, file) ?? return .None
+            .Texture => b.image(mut data, a.id, file) ?? return .None
+            _ => return .None
+        }
+    }
+    b.bind(p) ?? return .None
+    let resources = gfx.Resources.new()
+    let engine.Uploads { meshes, pictures } = data
+    let slot = engine.PATCH + 1
+    for m in move meshes { if !resources.mesh(slot, move m) { return .None }; slot += 1 }
+    slot = 0
+    for (pic, fine) in move pictures { if !resources.upload(slot, move pic, fine) { return .None }; slot += 1 }
+    let player = p.begin(reduced)
+    .Some(Session { project: move p, library: move b, player: move player, resources: move resources })
+}
+fn close(move s: Session) needs { webgl.Gl } {
+    let Session { renderer, .. } = s
+    if move renderer is .Some(r) { provide { webgl.Renderer } { gfx.Renderer.close(move r) } }
+}
+@export("nako_open")
+pub fn nako_open(bytes: [u8], reduced: u32) -> u64 {
+    let .Some(s) = open(bytes, reduced != 0) else { return 0 }
+    match std.hot.try_box_new<Session>(move s) { .Ok(at) => at, .Err(o) => { provide { webgl.Gl } { close(move o) }; 0 } }
+}
+@export("nako_close")
+pub fn nako_close(at: u64) { provide { webgl.Gl } { close(std.hot.box_into_inner<Session>(at)) } }
+
+@export("nako_input")
+pub fn nako_input(at: u64, bytes: [u8]) -> u32 {
+    let input = std.json.decode_bytes<engine.Signal>(bytes) ?? return 0
+    let s = std.hot.box_take<Session>(at)
+    s.player.send(s.project, input)
+    let cursor = s.player.grip(s.project)
+    std.hot.box_put(at, move s)
+    cursor
+}
+
+fn Session.draw(mut s: Session) -> bool needs { gfx.Driver } {
+    let p = s.project
+    let f = s.library.frame(p, s.player, p.viewport(p.width, p.height)) ?? return false
+    let shown = gfx.show(mut s.renderer, .Canvas, f, mut s.resources, p.width, p.height) ?? return false
+    s.player.dirty = !shown
+    true
+}
+/// 0 retries a failed submission, 1 sleeps until input, 2 requests another tick.
+@export("nako_step")
+pub fn nako_step(at: u64, dt: f32, reduced: u32, redraw: u32) -> u32 {
+    let s = std.hot.box_take<Session>(at)
+    s.player.reduced = reduced != 0
+    s.player.send(s.project, engine.Signal { phase: .Tick, seconds: dt })
+    let ok = true
+    if s.player.dirty || redraw != 0 {
+        provide { webgl.Gl } { provide { webgl.Renderer } { ok = s.draw() } }
+    }
+    let result: u32 = if !ok { 0 } else if s.player.dirty || s.player.active(s.project) { 2 } else { 1 }
+    std.hot.box_put(at, move s)
+    result
+}

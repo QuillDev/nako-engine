@@ -1,0 +1,47 @@
+# File-driven games
+
+Put `project.json` next to `assets/registry.json`. Use the existing registry format with `Texture` and `Model` assets. Layers and world objects refer to ids, not paths. Use `{"assets":[]}` for an input-only project. Keep the game and its assets in their own repository.
+
+```json
+{
+  "width": 320, "height": 180, "start": "a",
+  "scenes": [
+    {"id":"a", "layers":[{"id":"area", "w":80, "h":60}],
+     "events":[{"on":"Click", "target":"area", "scene":"b"}]},
+    {"id":"b", "layers":[], "events":[{"on":"KeyDown", "key":"Enter", "scene":"a"}]}
+  ]
+}
+```
+
+After the [native build](README.md#try-it):
+
+```sh
+build/editor --check-project DIR
+build/editor --trace DIR inputs.json
+build/editor --play DIR
+./build-player.sh DIR output.html
+```
+
+`--check-project` resolves ids, loads the registry, checks clip ranges and font coverage, then composes the first frame without opening a window. `--trace` also prints one JSON snapshot after each input, including the active scene and state, layer values and positions, camera, animation and turns. No renderer is started. Add `--reduced` to any native command for reduced motion. The browser package contains every registry entry, not just the starting scene. Only package trusted folders with assets meant to ship.
+
+For the example above, this `inputs.json` visits `a`, `b`, then `a`:
+
+```json
+[{"phase":"Down","x":10,"y":10},{"phase":"Up","x":10,"y":10},{"phase":"KeyDown","key":"Enter"}]
+```
+
+## Authoring
+
+[Project, Scene, Layer, Event and Edit](engine/project.blood) define the fields and defaults. Coordinates are top left, in logical pixels. Times are seconds. A scene has an ordered `layers` array, back to front. Omit content for an invisible hit region. Images default to natural size; specify `w,h` for hit testing or scaling. `parent` inherits visibility and position from an earlier layer. `enabled:false` turns off that layer's pointer handling without hiding it. `camera:{x,y,follow}` scrolls the world, optionally centering on a named layer. Put `screen:true` on a root to ignore scrolling. `crop` clips to a screen rectangle.
+
+For dialogue, layer a panel, portrait and `text` over a running world, or put them in a separate scene. Supply `font:{image,chars,columns,w,h,advance}`: a white transparent bitmap sheet of equal cells in `chars` order, left to right, then down. `color` is a decimal RGB integer. Use explicit newlines. The frame budget is 1024 images including glyphs.
+
+A layer with `view:{world,actor,...}` places a live 3D world at `x,y,w,h`. Use model objects, not editor cubes. There is one such view per scene, with one animated object named by `actor`. The sky is transparent unless specified. `span` selects orthographic height; zero uses perspective. `play:{clip,from,to}` selects a named GLB animation range. `looping` repeats it. `still` and `hold` select a reduced motion sample and duration. For pointer tracking, `look` names a layer whose center is the origin, `source` a draggable layer. `aim` and `sway` name nodes in the view, `basis` a joint for reorienting the axes, `gain` radians per pixel, `limit` maximum rotations. `blend` is a second sample time in the clip; `weight` controls how much to mix in on focus, hover or drag.
+
+## Events
+
+The first `states` entry runs its `set` on arrival. An event applies `set` edits in order, then enters `state` (preserve layers and playback) or `scene` (fresh layers and clocks). Only explicit links change scenes. Edits name a layer by `id`; missing fields stay unchanged. Use `x,y` to place or `dx,dy` to move, `text` for dialogue, `image` to swap assets, `visible` to reveal a group, `play` to start an animation. Local bindings take priority over scene bindings. For the same input and target the first matching binding wins.
+
+`Down` sends `Press` to the top interactive target or an untargeted background binding. `Up` on the same target sends `Click` unless dragged. `Move` updates `Hover` and `Leave`. Hits default to the layer bounds or use local rectangles in `hit`, with optional `ellipse:true`. A `drag` specifies left/top/right/bottom limits on the layer origin. `Drag` fires when movement first passes `threshold`, `Drop` on release. For a positive `loop_area` in square pixels, `Cross` fires once when the path encloses enough area and returns within `closure` times its length of the start. `Loop` overrides `Drop` on that release. `Exit` clears uncaptured pointers; `Cancel` also abandons capture.
+
+`KeyDown` and `KeyUp` match `key`. `Tick` advances `seconds` (up to 60 per input). `After` fires once after `seconds` from state or scene entry. `Hover` can wait until a minimum state age in seconds. `Finish` fires once at the end of non-looping playback. An idle player sleeps until the next input.

@@ -1,0 +1,175 @@
+/// A project is data. Scene order doesn't connect scenes: an event does.
+namespace engine
+
+@derive(std.Json)
+pub struct Project {
+    pub width: u32, pub height: u32, pub start: str
+    pub title: str = "Nako Engine"
+    pub scenes: Vec<Scene>
+    pub font: Option<BitmapFont> = .None
+}
+
+/// Equal cells, left to right then down. `chars` is in Unicode scalar order on the sheet.
+@derive(std.Json)
+pub struct BitmapFont { pub image: str, pub chars: str, pub columns: u32, pub w: u32, pub h: u32, pub advance: u32 }
+
+@derive(std.Json)
+pub struct Scene {
+    pub id: str
+    pub camera: Camera2 = Camera2 {}
+    pub layers: Vec<Layer>
+    pub events: Vec<Event> = []
+    /// The first state is entered on arrival. Scene events also work in every state.
+    pub states: Vec<State> = []
+}
+
+@derive(std.Json)
+pub struct Camera2 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub follow: str = "" }
+
+@derive(std.Json)
+pub struct State { pub id: str, pub set: Vec<Edit> = [], pub events: Vec<Event> = [] }
+
+@derive(Copy, std.Json)
+pub struct Area { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32, pub h: f32, pub ellipse: bool = false }
+
+@derive(Copy, std.Json)
+pub struct Drag {
+    pub left: f32, pub top: f32, pub right: f32, pub bottom: f32
+    pub threshold: f32 = 4.0, pub loop_area: f32 = 0.0, pub closure: f32 = 0.2
+    pub return_y: Option<f32> = .None, pub ease: f32 = 12.0
+}
+
+/// Layers paint in file order. A child follows the position and visibility of an earlier layer.
+@derive(std.Json)
+pub struct Layer {
+    pub id: str, pub parent: str = "", pub screen: bool = false, pub visible: bool = true, pub enabled: bool = true
+    pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0
+    pub image: str = "", pub text: str = "", pub color: u32 = 0xffffff
+    pub view: Option<View> = .None
+    pub hit: Vec<Area> = [], pub drag: Option<Drag> = .None
+    /// Screen-space crop. `beside` docks a panel to either side of another layer at the given gap.
+    pub crop: Option<Area> = .None, pub beside: str = "", pub gap: f32 = 0.0
+}
+
+/// One transparent, live world per scene. `span` is an orthographic view's height in metres; zero uses perspective.
+@derive(std.Json)
+pub struct View {
+    pub world: World, pub actor: str = ""
+    pub target: V3 = V3 {}, pub yaw: f32 = 0.0, pub pitch: f32 = 0.0
+    pub distance: f32 = 5.0, pub span: f32 = 0.0, pub smooth: bool = true
+    pub aim: str = "", pub basis: str = "", pub gain: V3 = V3 {}, pub limit: V3 = V3 {}
+    pub sway: str = "", pub impulse: V3 = V3 {}, pub ease: f32 = 12.0, pub damping: f32 = 8.0
+}
+
+/// Times are seconds within a named animation, except `hold` (real seconds in reduced motion).
+@derive(std.Json)
+pub struct Playback {
+    pub clip: str, pub from: f32 = 0.0, pub to: f32, pub speed: f32 = 1.0, pub looping: bool = false
+    pub still: Option<f32> = .None, pub hold: f32 = 0.0
+    pub look: str = "", pub source: str = "", pub blend: f32 = 0.0, pub weight: f32 = 0.0
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Trigger { Press, Click, Hover, Leave, Drag, Drop, Cross, Loop, KeyDown, KeyUp, After, Finish }
+
+@derive(std.Json)
+pub struct Event {
+    pub on: Trigger, pub target: str = "", pub key: str = "", pub seconds: f32 = 0.0
+    pub set: Vec<Edit> = [], pub state: str = "", pub scene: str = ""
+}
+
+@derive(Copy, std.Json)
+pub struct SlideIn { pub dy: f32, pub seconds: f32, pub reveal: Option<f32> = .None, pub expand: f32 = 0.0 }
+
+/// Missing fields leave the live layer alone. Text is literal, including newlines.
+@derive(std.Json)
+pub struct Edit {
+    pub id: str, pub enabled: Option<bool> = .None, pub visible: Option<bool> = .None, pub image: Option<str> = .None, pub text: Option<str> = .None
+    pub x: Option<f32> = .None, pub y: Option<f32> = .None, pub dx: f32 = 0.0, pub dy: f32 = 0.0
+    pub play: Option<Playback> = .None, pub slide: Option<SlideIn> = .None, pub focus: f32 = 0.0
+}
+
+pub struct BadProject { pub why: str }
+fn problem(why: str) -> BadProject { BadProject { why: why.clone() } }
+
+pub fn Project.scene(p: Project, id: str) -> Option<u64> {
+    for i in 0..p.scenes.len() { if p.scenes[i].id == id { return .Some(i) } }
+    .None
+}
+fn Scene.state(s: Scene, id: str) -> Option<u64> {
+    for i in 0..s.states.len() { if s.states[i].id == id { return .Some(i) } }
+    .None
+}
+pub fn Scene.layer(s: Scene, id: str) -> Option<u64> {
+    for i in 0..s.layers.len() { if s.layers[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn Scene.check_edits(s: Scene, edits: [Edit]) fails { BadProject } {
+    for e in edits {
+        let i = s.layer(e.id) ?? fail problem("${s.id}: unknown layer ${e.id}")
+        if e.slide is .Some(t) && t.seconds <= 0.0 { fail problem("${e.id}: slide needs a duration") }
+        if e.play is .Some(a) {
+            if s.layers[i].view.is_none() || a.clip.is_empty() || a.from < 0.0 || a.from > a.to || a.speed <= 0.0 || a.hold < 0.0 || a.blend < 0.0 || (a.still ?? 0.0) < 0.0 || a.weight < 0.0 || a.weight > 1.0 || a.looping && a.to == a.from {
+                fail problem("${e.id}: invalid playback ${a.clip}")
+            }
+            for id in [a.look.clone(), a.source.clone()] { if !id.is_empty() && s.layer(id).is_none() { fail problem("${e.id}: unknown tracking layer $id") } }
+        }
+    }
+}
+fn Project.check_events(p: Project, s: Scene, events: [Event]) fails { BadProject } {
+    for e in events {
+        if !e.scene.is_empty() && (p.scene(e.scene).is_none() || !e.state.is_empty()) { fail problem("${s.id}: invalid destination ${e.scene}") }
+        if !e.state.is_empty() && s.state(e.state).is_none() { fail problem("${s.id}: unknown state ${e.state}") }
+        if !e.target.is_empty() && s.layer(e.target).is_none() { fail problem("${s.id}: unknown target ${e.target}") }
+        let keyboard = e.on == .KeyDown || e.on == .KeyUp
+        if keyboard == e.key.is_empty() || (keyboard || e.on == .After) && !e.target.is_empty() { fail problem("${s.id}: invalid key or target") }
+        if e.seconds < 0.0 || e.seconds != 0.0 && e.on != .After && e.on != .Hover { fail problem("${s.id}: invalid delay") }
+        if e.on == .Click && e.target.is_empty() { fail problem("${s.id}: click needs a target") }
+        if e.on == .Finish || e.on == .Hover || e.on == .Leave || e.on == .Cross || e.on == .Loop || e.on == .Drop || e.on == .Drag {
+            let i = s.layer(e.target) ?? fail problem("${s.id}: event needs a target")
+            if e.on == .Finish && s.layers[i].view.is_none() { fail problem("${e.target}: no animation") }
+            if (e.on == .Cross || e.on == .Loop || e.on == .Drop || e.on == .Drag) && s.layers[i].drag.is_none() { fail problem("${e.target}: not draggable") }
+        }
+        s.check_edits(e.set)?
+    }
+}
+
+pub fn Project.load(text: str) -> Project fails { BadProject } {
+    let p = std.json.decode<Project>(text) catch { std.json.Bad { at, expected, .. } => fail problem("project byte $at: expected $expected") }
+    if p.width == 0 || p.width > 16384 || p.height == 0 || p.height > 16384 { fail problem("invalid project dimensions") }
+    if p.scene(p.start).is_none() { fail problem("unknown start scene ${p.start}") }
+    if p.font is .Some(f) && (f.columns == 0 || f.w == 0 || f.h == 0 || f.advance == 0 || f.chars.is_empty()) { fail problem("invalid bitmap font") }
+    for n in 0..p.scenes.len() {
+        let s = p.scenes[n]
+        if s.id.is_empty() || p.scene(s.id) != .Some(n) { fail problem("empty or duplicate scene ${s.id}") }
+        if !s.camera.follow.is_empty() {
+            let who = s.layer(s.camera.follow) ?? fail problem("${s.id}: unknown camera target ${s.camera.follow}")
+            if s.layers[who].screen { fail problem("${s.id}: camera cannot follow a screen layer") }
+        }
+        let live = false
+        for i in 0..s.layers.len() {
+            let l = s.layers[i]
+            if l.id.is_empty() || s.layer(l.id) != .Some(i) { fail problem("${s.id}: empty or duplicate layer ${l.id}") }
+            for id in [l.parent.clone(), l.beside.clone()] {
+                if !id.is_empty() && (s.layer(id) ?? i) >= i { fail problem("${l.id}: expected earlier layer $id") }
+            }
+            if l.w < 0.0 || l.h < 0.0 { fail problem("${l.id}: negative size") }
+            if l.crop is .Some(c) && (c.ellipse || c.w <= 0.0 || c.h <= 0.0) { fail problem("${l.id}: invalid crop rectangle") }
+            for r in l.hit { if r.w <= 0.0 || r.h <= 0.0 { fail problem("${l.id}: invalid hit area") } }
+            if l.drag is .Some(d) && (d.left > d.right || d.top > d.bottom || d.threshold < 0.0 || d.loop_area < 0.0 || d.closure < 0.0 || d.closure > 1.0 || d.ease <= 0.0) { fail problem("${l.id}: invalid drag bounds") }
+            if l.view is .Some(v) {
+                if live || v.span < 0.0 || v.distance <= 0.05 || l.w < 1.0 || l.h < 1.0 || l.w > 16384.0 || l.h > 16384.0 || v.ease <= 0.0 || v.damping <= 0.0 || v.limit.x < 0.0 || v.limit.y < 0.0 || v.limit.z < 0.0 { fail problem("${l.id}: expected one valid world view") }
+                live = true
+            }
+        }
+        p.check_events(s, s.events)?
+        for i in 0..s.states.len() {
+            let a = s.states[i]
+            if a.id.is_empty() || s.state(a.id) != .Some(i) { fail problem("${s.id}: empty or duplicate state ${a.id}") }
+            s.check_edits(a.set)?
+            p.check_events(s, a.events)?
+        }
+    }
+    p
+}

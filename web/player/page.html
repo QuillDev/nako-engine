@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>@title@</title>
+<style>
+  body { margin: 0; background: black; color: white; height: 100dvh; display: grid; place-items: center; overflow: hidden }
+  canvas { width: min(100vw, @width@ * 100dvh / @height@); image-rendering: pixelated; touch-action: none; cursor: pointer }
+</style>
+<canvas width="@width@" height="@height@" aria-label="@title@"></canvas>
+<script type="module">
+@renderer@
+@player@
+</script>
+</html>

@@ -1,0 +1,115 @@
+/// A standalone project never starts an editor, watcher, audio thread or walking game.
+namespace engine.native
+
+fn open_project(folder: str) -> (engine.Project, engine.Library, engine.Uploads) needs { std.sys.Fs } fails { engine.BadProject } {
+    let text = std.sys.Fs.read_text(std.path.join(folder, "project.json")) ?? fail engine.BadProject { why: "cannot read project.json" }
+    let p = engine.Project.load(text)?
+    let assets = std.path.join(folder, "assets")
+    let list = std.sys.Fs.read_text(std.path.join(assets, "registry.json")) ?? fail engine.BadProject { why: "cannot read assets/registry.json" }
+    let (registry, bad) = registry.Registry.load(list) ?? fail engine.BadProject { why: "invalid assets/registry.json" }
+    if !bad.is_empty() { fail engine.BadProject { why: "invalid asset ${bad[0]}" } }
+    let b = engine.Library {}
+    let data = engine.Uploads {}
+    for a in registry.assets {
+        let file = std.sys.Fs.read(std.path.join(assets, a.file)) ?? fail engine.BadProject { why: "cannot read ${a.file}" }
+        match a.kind {
+            .Model => b.model(p, mut data, a.id, file)?
+            .Texture => b.image(mut data, a.id, file)?
+            _ => fail engine.BadProject { why: "unsupported asset ${a.id}" }
+        }
+    }
+    b.bind(p)?
+    (move p, move b, move data)
+}
+
+@derive(std.Json)
+struct Report {
+    scene: str, state: str, camera: engine.Point, layers: Vec<engine.Placement>, positions: Vec<engine.Position>
+    animation: Option<engine.Playing>, reaction: engine.Reaction
+}
+fn report(p: engine.Project, b: engine.Library, r: engine.Player) -> bool needs { std.sys.Stdio } {
+    if b.frame(p, r, p.viewport(p.width, p.height)).is_none() { std.sys.Stdio.eprintln("cannot compose scene"); return false }
+    let s = p.scenes[r.scene]
+    let line = std.json.encode(Report { scene: s.id.clone(), state: if s.states.is_empty() { "" } else { s.states[r.state].id.clone() }, camera: r.layout.camera, layers: r.places.clone(), positions: r.layout.positions.clone(), animation: r.playing.clone(), reaction: r.reaction })
+    std.sys.Stdio.write_out("$line\n") ?? return false
+    true
+}
+fn trace_project(p: engine.Project, b: engine.Library, path: str, reduced: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let r = p.begin(reduced)
+    if !report(p, b, r) { return 1 }
+    let text = std.sys.Fs.read_text(path) ?? { std.sys.Stdio.eprintln("cannot read $path"); return 1 }
+    let inputs = std.json.decode<Vec<engine.Signal>>(text) ?? { std.sys.Stdio.eprintln("invalid input trace"); return 1 }
+    for e in inputs {
+        r.send(p, e)
+        if !report(p, b, r) { return 1 }
+    }
+    0
+}
+fn signal(win: desktop.Window, e: input.Event, port: engine.Viewport) -> Option<engine.Signal> needs { desktop.Host } {
+    match e {
+        .Pointer { phase, button, x, y, .. } => {
+            let left: u32 = if std.os.target() is .MacOs { 0 } else { 1 }
+            if (phase == .Down || phase == .Up) && button != left { return .None }
+            let kind: engine.Phase = match phase { .Down => .Down, .Up => .Up, .Move | .Enter => .Move, .Leave => .Exit, .Cancel => .Cancel, _ => return .None }
+            .Some(engine.Signal { phase: kind, x: (x.to_f32() - port.x) / port.scale, y: (y.to_f32() - port.y) / port.scale })
+        }
+        .Key { phase, .. } => {
+            if phase != .Down && phase != .Up { return .None }
+            let key = if win.shift(e).is_some() { "Shift" } else if win.key(e) is .Some(k) { key_name(k) } else { std.text.from_scalar(win.shortcut(e)?) }
+            .Some(engine.Signal { phase: if phase == .Down { .KeyDown } else { .KeyUp }, key: move key })
+        }
+        _ => .None
+    }
+}
+fn play_project(p: engine.Project, b: engine.Library, move data: engine.Uploads, reduced: bool) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Clock } {
+    let win = desktop.Window.open(p.title, p.width, p.height) ?? return 2
+    defer desktop.Window.close(move win)
+    let engine.Uploads { meshes, pictures } = data
+    let slot = engine.PATCH + 1
+    for m in move meshes { if !win.mesh(slot, move m) { return 3 }; slot += 1 }
+    slot = 0
+    for (pic, fine) in move pictures { if !win.upload(slot, move pic, fine) { return 3 }; slot += 1 }
+    let r = p.begin(reduced)
+    let port = p.viewport(p.width, p.height)
+    let paused = false
+    let wait = false
+    let last = std.perf.now_ns()
+    loop {
+        while win.next(wait) is .Some(e) {
+            if wait { last = std.perf.now_ns() }
+            wait = false
+            match e {
+                .Close => return 0
+                .Focus { active } => { paused = !active; if paused { r.send(p, engine.Signal { phase: .Cancel }) }; r.dirty = true }
+                .Redraw | .Resize { .. } => r.dirty = true
+                _ => if signal(win, e, port) is .Some(input) { r.send(p, input) }
+            }
+        }
+        let .Some((w, h)) = win.size() else { wait = true; continue }
+        if w == 0 || h == 0 { wait = true; continue }
+        port = p.viewport(w, h)
+        let now = std.perf.now_ns()
+        if !paused { r.send(p, engine.Signal { phase: .Tick, seconds: std.f32.min(0.05, (now - last).to_f32() * 0.000000001) }) }
+        last = now
+        if r.dirty {
+            let f = b.frame(p, r, port) ?? return 4
+            r.dirty = win.present(f).is_none()
+        }
+        wait = paused || !r.active(p)
+        if !wait {
+            let ns = std.perf.now_ns() - now
+            if ns < 16_666_667 { std.time.sleep(std.time.Duration { ns: (16_666_667 - ns).to_i64() }) }
+        }
+    }
+}
+
+pub fn project(mode: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let args = std.os.args()
+    let required = if mode == "--trace" { 3u64 } else { 2u64 }
+    let reduced = args.len() == required + 1 && args[required] == "--reduced"
+    if args.len() != required && !reduced { std.sys.Stdio.eprintln("usage: --play folder | --check-project folder | --trace folder input.json [--reduced]"); return 1 }
+    let (p, b, data) = open_project(args[1]) catch { engine.BadProject { why } => { std.sys.Stdio.eprintln(why); return 1 } }
+    if mode == "--trace" { return trace_project(p, b, args[2], reduced) }
+    if mode == "--check-project" { return if report(p, b, p.begin(reduced)) { 0 } else { 1 } }
+    play_project(p, b, move data, reduced)
+}

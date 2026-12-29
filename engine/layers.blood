@@ -1,0 +1,105 @@
+/// Describe the whole display as one frame, from the back layer through the last line of text.
+namespace engine
+
+@derive(Copy)
+pub struct Viewport { pub w: u32, pub h: u32, pub scale: f32, pub x: f32, pub y: f32 }
+
+pub fn Project.viewport(p: Project, width: u32, height: u32) -> Viewport {
+    let k = std.f32.min(width.to_f32() / p.width.to_f32(), height.to_f32() / p.height.to_f32())
+    Viewport { w: width, h: height, scale: k, x: (width.to_f32() - p.width.to_f32() * k) * 0.5, y: (height.to_f32() - p.height.to_f32() * k) * 0.5 }
+}
+
+fn Animations.live(a: Animations, v: View, playing: Playing, reaction: Reaction) -> Option<gfx.Pose> {
+    let clip = a.clip(playing.track.clip)?
+    let from = Sample { clip, time: playing.time }
+    let to: Option<Sample> = if reaction.mix > 0.0 { .Some(Sample { clip, time: playing.track.blend }) } else { .None }
+    let turns: Vec<Adjustment> = []
+    if !v.aim.is_empty() && a.node(v.aim) is .Some(node) {
+        let aim = v3(reaction.turn.x, reaction.turn.y, 0.0)
+        // A joint can turn on its side during a clip. Express the screen axes in its moving basis.
+        if !v.basis.is_empty() {
+            let base = a.pose(from, to, reaction.mix)?
+            let m = base.joints[a.skin(v.basis)?]
+            let x = apply_turn(m, v3(1.0, 0.0, 0.0)).unit()
+            let y = apply_turn(m, v3(0.0, 1.0, 0.0)).unit()
+            aim = v3(aim.dot(x), aim.dot(y), aim.dot(x.cross(y)))
+        }
+        turns.push(Adjustment { node, turn: turn_xyz(aim) })
+    }
+    if !v.sway.is_empty() && a.node(v.sway) is .Some(node) { turns.push(Adjustment { node, turn: turn_xyz(v3(0.0, 0.0, reaction.turn.z)) }) }
+    a.pose(from, to, reaction.mix, turns)
+}
+fn Library.world(b: Library, v: View, r: Player, w: u32, h: u32) -> Option<gfx.Scene> {
+    let .Some(c) = b.casts[r.scene] else { return .None }
+    let acting: Option<(u64, gfx.Pose)> = if c.actor is .Some((i, m)) && r.playing is .Some(a) {
+        .Some((i, b.motion[m].live(v, a, r.reaction)?))
+    } else { .None }
+    let camera = Camera { target: v.target, yaw: v.yaw, pitch: v.pitch, distance: v.distance, span: v.span }
+    let world = v.world.scene(c.index, b.models, camera, w, h, 0, acting)
+    if v.world.sky.is_none() { world.background = [0.0; 4] }
+    world.smooth = v.smooth
+    .Some(move world)
+}
+
+/// Crop the actual quad and UVs, not just its hit box, including at letterbox edges.
+fn Viewport.quad(port: Viewport, mut f: gfx.Frame, slot: u64, rect: Area, clip: Area, uv: [f32; 4], color: u32) -> bool {
+    let x = std.f32.max(rect.x, clip.x)
+    let y = std.f32.max(rect.y, clip.y)
+    let right = std.f32.min(rect.x + rect.w, clip.x + clip.w)
+    let bottom = std.f32.min(rect.y + rect.h, clip.y + clip.h)
+    if right <= x || bottom <= y { return true }
+    let (u, v) = ((uv[2] - uv[0]) / rect.w, (uv[3] - uv[1]) / rect.h)
+    let k = port.scale
+    f.image(paint.Image {
+        rect: std.simd.f32x4.from_array([port.x + x * k, port.y + y * k, (right - x) * k, (bottom - y) * k])
+        uv: std.simd.f32x4.from_array([uv[0] + (x - rect.x) * u, uv[1] + (y - rect.y) * v, uv[0] + (right - rect.x) * u, uv[1] + (bottom - rect.y) * v])
+        tint: std.simd.f32x4.from_array(linear(color)).to_f16()
+    }, slot, paint.Clip {})
+}
+fn Library.label(b: Library, port: Viewport, mut f: gfx.Frame, font: BitmapFont, text: str, at: Point, clip: Area, color: u32) -> bool {
+    let sheet = b.pictures.lookup(font.image) ?? return false
+    let columns = font.columns.to_u64()
+    let (w, h) = (font.w.to_f32(), font.h.to_f32())
+    let (du, dv) = (w / sheet.w.to_f32(), h / sheet.h.to_f32())
+    let pen = at
+    for ch in text.chars() {
+        if ch == 10 { pen.y += h; pen.x = at.x; continue }
+        let n = b.glyphs.lookup(ch.to_u64().to_u32()) ?? return false
+        let (u, v) = ((n % columns).to_f32() * du, (n / columns).to_f32() * dv)
+        if !port.quad(mut f, sheet.slot, Area { x: pen.x, y: pen.y, w, h }, clip, [u, v, u + du, v + dv], color) { return false }
+        pen.x += font.advance.to_f32()
+    }
+    true
+}
+
+pub fn Library.frame(b: Library, p: Project, r: Player, port: Viewport) -> Option<gfx.Frame> {
+    let s = p.scenes[r.scene]
+    let f = gfx.Frame.new(port.w, port.h, 1.0)
+    f.clear(0)
+    for i in 0..s.layers.len() {
+        let pos = r.layout.positions[i]
+        if !pos.visible { continue }
+        let l = s.layers[i]
+        let live = r.places[i]
+        let rect = Area { x: pos.at.x, y: pos.at.y, w: l.w, h: l.h }
+        let clip = Area { w: p.width.to_f32(), h: std.f32.min(p.height.to_f32(), pos.bottom) }
+        if l.crop is .Some(c) {
+            let (x, y) = (std.f32.max(0.0, c.x), std.f32.max(0.0, c.y))
+            clip = Area { x, y, w: std.f32.min(clip.w, c.x + c.w) - x, h: std.f32.min(clip.h, c.y + c.h) - y }
+        }
+        let full = [0.0f32, 0.0, 1.0, 1.0]
+        if !live.image.is_empty() {
+            let pic = b.pictures.lookup(live.image)?
+            let box = rect
+            if box.w == 0.0 { box.w = pic.w.to_f32() }
+            if box.h == 0.0 { box.h = pic.h.to_f32() }
+            if !port.quad(mut f, pic.slot, box, clip, full, l.color) { return .None }
+        }
+        if l.view is .Some(v) {
+            let scene = b.world(v, r, l.w.to_u32(), l.h.to_u32())?
+            if !f.scene(move scene) || !port.quad(mut f, gfx.SCENE, rect, clip, full, l.color) { return .None }
+        }
+        if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, live.text, pos.at, clip, l.color) { return .None }
+    }
+    .Some(move f)
+}
