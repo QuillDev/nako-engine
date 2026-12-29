@@ -11,12 +11,42 @@ pub struct Object {
     pub size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
     /// Degrees around Y. Only models turn.
     pub turn: f32 = 0.0
+    /// Local rotation in radians, applied before `turn`.
+    pub tilt: V3 = V3 {}
+    pub casts_shadow: bool = true
+    /// Sky geometry has its own colours, without distance haze or shadows.
+    pub sky: bool = false
     pub color: u32 = 0xa1a1aau32
     pub is_solid: bool = true
 }
 
 @derive(std.Json)
-pub struct World { pub objects: Vec<Object> = [] }
+pub struct World {
+    pub objects: Vec<Object> = []
+    pub sky: Option<u32> = .None
+    /// How much of what glows spreads around it.
+    pub bloom: f32 = 0.0
+    /// How bright loaded surfaces are in the light and out of it, how strongly they glow, and where that light comes from. People keep their own.
+    pub light: f32 = 1.0
+    pub dark: f32 = 0.6
+    pub glow: f32 = 1.0
+    /// The colour far things fade into, and how much of it each metre adds.
+    pub haze: u32 = 0
+    pub thick: f32 = 0.0
+    /// Lights for the people here, where no loaded place brings its own.
+    pub lamps: Vec<Lamp> = []
+    /// Whether things that bring no light of their own cast shadows from the sun.
+    pub shadows: bool = false
+    /// Reuse distant sun shadows during small camera moves. Distant edges may shift in steps.
+    pub anchor_distant_shadows: bool = false
+    /// With sun shadows, let the nearest lamps light surfaces without baked lighting.
+    pub surface_lamps: bool = false
+    pub sounds: Vec<Sound> = []
+    pub steps: Vec<Steps> = []
+    /// How many steps the game takes a second.
+    pub ticks: u32 = TICKS
+    pub sun: V3 = V3 { x: 0.41, y: 0.73, z: 0.547 }
+}
 
 pub fn World.save(w: World) -> str { std.json.encode_pretty(w) }
 pub fn World.load(text: str) -> World fails { std.json.Bad } { std.json.decode<World>(text)? }
@@ -28,6 +58,23 @@ pub fn Object.bounds(o: Object, shape: Option<Aabb>) -> Aabb {
         (r, r, s.min.y * o.size.y, s.max.y * o.size.y)
     } else { (o.size.x * 0.5, o.size.z * 0.5, 0.0f32, o.size.y) }
     Aabb { min: v3(o.at.x - half_x, o.at.y + low, o.at.z - half_z), max: v3(o.at.x + half_x, o.at.y + high, o.at.z + half_z) }
+}
+
+pub fn Object.rotation(o: Object) -> [f32; 4] {
+    if o.tilt == (V3 {}) { return turn_y(o.turn) }
+    turn_after(turn_y(o.turn), turn_xyz(o.tilt))
+}
+
+/// The box around a model's own box where the object stands and as it is turned.
+pub fn Object.around(o: Object, own: Aabb) -> Aabb {
+    let place = transform(o.at, o.rotation(), o.size)
+    let first = apply(place, own.min)
+    let out = Aabb { min: first, max: first }
+    for k in 1..8u64 {
+        let p = apply(place, v3(if k & 1 == 0 { own.min.x } else { own.max.x }, if k & 2 == 0 { own.min.y } else { own.max.y }, if k & 4 == 0 { own.min.z } else { own.max.z }))
+        out = both(out, Aabb { min: p, max: p })
+    }
+    out
 }
 
 /// The closest box the ray enters.
@@ -55,7 +102,7 @@ const JUMP: f32 = 5.6
 const GRAVITY: f32 = 16.0
 
 /// Turns towards `way` and goes where it faces, for `dt` seconds. The length of `way` is how fast, in metres a second. `box` is where the body is now.
-pub fn Body.step(mut b: Body, box: Aabb, way: V3, jumps: bool, dt: f32, solids: [Aabb]) {
+pub fn Body.step(mut b: Body, box: Aabb, way: V3, jumps: bool, dt: f32, solids: [Aabb], tris: [Tri] = []) {
     if dt <= 0.0 { return }
     if jumps && b.is_grounded { b.fall = JUMP }
     b.fall -= GRAVITY * dt
@@ -73,6 +120,11 @@ pub fn Body.step(mut b: Body, box: Aabb, way: V3, jumps: bool, dt: f32, solids: 
     b.speed += std.f32.clamp(want - b.speed, 0.0 - hurry, hurry)
     let (s, c) = std.f32.sin_cos(b.turn)
     let went = slide(box, v3(s * b.speed * dt, b.fall * dt, c * b.speed * dt), solids)
+    if !tris.is_empty() {
+        // Arms and hair reach past the body, which is about a third as wide.
+        let own = move_over(b.at, went.moved, std.f32.min((box.max.x - box.min.x) * 0.5, 0.25), box.max.y - box.min.y, b.is_grounded && b.fall <= 0.0, tris)
+        went = Slide { moved: own.moved, blocked: [went.blocked[0], went.blocked[1] || own.blocked[1], went.blocked[2]] }
+    }
     b.is_grounded = went.blocked[1] && b.fall < 0.0
     if went.blocked[1] { b.fall = 0.0 }
     b.speed = std.f32.min(b.speed, std.f32.hypot(went.moved.x, went.moved.z) / dt)

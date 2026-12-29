@@ -2,10 +2,16 @@
 namespace engine
 
 /// A model whose meshes and pictures are with the renderer, starting at these slots.
-pub struct Loaded { pub name: str, pub mesh: u64, pub picture: u64, pub pictures: u64, pub materials: Vec<Material>, pub bounds: Aabb, pub rig: Option<Rig> = .None, pub still: gfx.Pose = gfx.Pose {} }
+pub struct Loaded { pub name: str, pub mesh: u64, pub picture: u64, pub pictures: u64, pub materials: Vec<Material>, pub bounds: Aabb, pub balls: Vec<gfx.Ball> = [], pub solid: Solid = Solid {}, pub rig: Option<Rig> = .None, pub still: gfx.Pose = gfx.Pose {}, pub light: Vec<Grid> = [], pub lamps: Vec<Lamp> = [] }
 
-/// The mesh slot of the cube. Models go after it.
+/// The mesh slots of the cube and of the shadow under someone. Models go after them.
 pub const CUBE: u64 = 0
+pub const PATCH: u64 = 1
+
+/// A flat square a metre wide that faces up.
+pub fn patch() -> gfx.Mesh {
+    gfx.Mesh { points: [gfx.MeshPoint { pos: [p.0 - 0.5, 0.0, 0.5 - p.1], normal: [0.0, 1.0, 0.0], uv: [p.0, p.1] } for p in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]], indices: [0, 1, 2, 0, 2, 3] }
+}
 
 pub fn cube() -> gfx.Mesh {
     let m = gfx.Mesh {}
@@ -25,17 +31,25 @@ pub fn cube() -> gfx.Mesh {
     m
 }
 
+priv fn corner(m: gfx.Mesh, i: u64) -> V3 { let p = m.points[m.indices[i].to_u64()].pos; v3(p[0], p[1], p[2]) }
+
 /// Splits a model into what the editor keeps and what goes to the renderer, or nothing when the slots run out.
 pub fn Model.place(move m: Model, name: str, mesh: u64, picture: u64) -> Option<(Loaded, Vec<gfx.Mesh>, Vec<paint.Bitmap>)> {
-    let Model { parts, pictures, bounds, rig } = m
+    let Model { parts, pictures, bounds, rig, light, lamps } = m
     if mesh + parts.len() > gfx.MESHES || picture + pictures.len() > gfx.PICTURES { return .None }
-    let one = Loaded { name: name.clone(), mesh, picture, pictures: pictures.len(), materials: [], bounds, still: if rig is .Some(r) { r.still() } else { gfx.Pose {} }, rig: move rig }
+    let one = Loaded { name: name.clone(), mesh, picture, pictures: pictures.len(), materials: [], bounds, still: if rig is .Some(r) { r.still() } else { gfx.Pose {} }, rig: move rig, light: move light, lamps: move lamps }
     let meshes: Vec<gfx.Mesh> = []
+    let tris: Vec<Tri> = []
     for p in move parts {
         let Part { mesh: shape, material } = p
         one.materials.push(material)
+        one.balls.push(shape.ball())
+        if one.rig.is_none() {
+            for i in 0..shape.indices.len() / 3 { tris.push(Tri { a: corner(shape, i * 3), b: corner(shape, i * 3 + 1), c: corner(shape, i * 3 + 2) }) }
+        }
         meshes.push(move shape)
     }
+    one.solid = Solid.new(tris, bounds)
     .Some((move one, move meshes, move pictures))
 }
 
@@ -49,26 +63,55 @@ priv fn linear(rgb: u32) -> [f32; 4] {
 }
 priv fn offset(p: Option<u64>, by: u64) -> Option<u64> { if p is .Some(i) { .Some(i + by) } else { .None } }
 
+/// Where the lamps are compared, from the feet up.
+const CHEST: f32 = 1.15
+/// How thick someone's body is, and how far from its middle their own arms and hair reach, in metres.
+const THICK: f32 = 0.26
+const CLEAR: f32 = 0.6
+
+/// The light someone stands in, where a loaded place brings its own.
+fn World.light_on(w: World, index: Index, models: [Loaded], at: V3) -> Option<(Daylight, Vec<Lamp>)> {
+    for i in index.models {
+        let .Some(m) = find(models, w.objects[i].model) else { continue }
+        if models[m].light.is_empty() { continue }
+        let by = w.objects[i].at
+        let own = light_at(models[m].light, at.sub(by)) ?? return .None
+        let lamps = [Lamp { at: l.at.add(by), size: l.size, color: l.color } for l in lamps_at(models[m].light, models[m].lamps, at.sub(by))]
+        return .Some((own, strongest(lamps, at.add(v3(0.0, CHEST, 0.0)))))
+    }
+    if w.lamps.is_empty() { return .None }
+    let up = v3(0.0, 1.0, 0.0)
+    .Some((Daylight { flat: v3(0.04, 0.04, 0.045), key: V3 {}, way: up, edge: V3 {}, side: up }, strongest(w.lamps, at.add(v3(0.0, CHEST, 0.0)))))
+}
+/// How high the ground is under a place, if it is close.
+fn World.ground(w: World, index: Index, models: [Loaded], at: V3) -> Option<f32> {
+    let tris = index.tris(w, models, Aabb { min: at.sub(v3(0.1, 3.0, 0.1)), max: at.add(v3(0.1, STEP, 0.1)) })
+    level(tris, v3(at.x, at.y + STEP, at.z), -1.0, 3.0).map { move far => at.y + STEP - far }
+}
+
 /// `acting` is the one object that moves by itself, and how it stands. Every other person stands still.
 /// The cubes are the crowd at `CUBES`, which `Index.changes` keeps up to date.
 pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>) -> gfx.Scene {
-    let sun = v3(0.45, 0.8, 0.6).unit()
-    let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(background), w: width, h: height }
+    let sun = if w.shadows { w.sun.unit() } else { v3(0.45, 0.8, 0.6).unit() }
+    let people: Vec<(u64, u64)> = []
+    let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(w.sky ?? background), w: width, h: height, bloom: w.bloom }
+    if acting is .Some(a) && camera.fade > 0.0 { let (e, t) = (camera.eye(), camera.seen); out.through = .Some(gfx.Through { from: [e.x, e.y, e.z], to: [t.x, t.y, t.z], floor: w.objects[a.0].at.y, amount: camera.fade }) }
     // Half a pixel is the smallest thing worth drawing.
     out.crowds.push(gfx.CrowdDraw { crowd: CUBES, details: [gfx.Detail { mesh: CUBE, least: 0.5 / height.to_f32() }], inst: gfx.MeshInst { model: IDENTITY, shade: [0.35, 0.35, 0.4, 1.0] }, closed: true, fills: true })
     let sight = out.sight()
+    // Where each see-through part is, and how far away.
+    let glass: Vec<(f32, gfx.MeshDraw)> = []
     let still: Vec<Option<u64>> = Vec.filled(models.len(), .None)
     for at in index.models {
         let o = w.objects[at]
         let .Some(i) = find(models, o.model) else { continue }
-        if acting is .Some(a) && a.0 == at && camera.distance < INSIDE { continue }
+        if acting is .Some(a) && a.0 == at && camera.ghost > 0.98 { continue }
         let b = index.boxes[at]
         let mid = b.min.add(b.max).times(0.5)
         // Hair, skirts and arms reach past the box, so it counts as twice the size.
         if !sight.has(gfx.Ball { at: [mid.x, mid.y, mid.z], r: b.max.sub(b.min).length() }) { continue }
         let one = models[i]
-        if out.draws.len() + one.materials.len() > gfx.MOST_DRAWS { break }
-        let place = transform(o.at, turn_y(o.turn), o.size)
+        let place = transform(o.at, o.rotation(), o.size)
         let pose: Option<u64> = .None
         if one.rig.is_some() {
             if acting is .Some(a) && a.0 == at { out.poses.push(a.1.clone()); pose = .Some(out.poses.len() - 1) }
@@ -76,14 +119,86 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                 if still[i].is_none() { out.poses.push(one.still.clone()); still[i] = .Some(out.poses.len() - 1) }
                 pose = still[i]
             }
+            if pose is .Some(p) { people.push((at, p)) }
         }
+        let light: Option<(Daylight, Vec<Lamp>)> = if one.rig.is_some() { w.light_on(index, models, o.at) } else { .None }
+        if light is .Some((own, lamps)) {
+            // The scene has one set of lamps, and it goes to the one who moves.
+            if acting is .Some(a) && a.0 == at {
+                out.sun = [own.way.x, own.way.y, own.way.z, 0.0]
+                let k = own.gain()
+                out.lamps = [gfx.Lamp { at: [l.at.x, l.at.y, l.at.z], size: std.f32.max(l.size, 0.3), color: [l.color.x * k, l.color.y * k, l.color.z * k] } for l in lamps]
+            }
+            if w.ground(index, models, o.at) is .Some(under) {
+                // Softer and fainter the higher she jumps.
+                let up = std.f32.max(o.at.y - under, 0.0)
+                let wide = 1.25 + up * 0.5
+                glass.push((o.at.sub(camera.eye()).length(), gfx.MeshDraw { mesh: PATCH, look: .Patch, inst: gfx.MeshInst { model: transform(v3(o.at.x, under + 0.012, o.at.z), NO_TURN, v3(wide, 1.0, wide)), color: [0.004, 0.006, 0.009, 0.75 / (1.0 + up * 2.5)] } }))
+            }
+        }
+        // The parts in view, the nearest first, so what they cover costs less. A person's parts move with the joints and keep their order.
+        let spot = gfx.Spot { at: [o.at.x, o.at.y, o.at.z], turn: o.rotation(), size: [o.size.x, o.size.y, o.size.z] }
+        let eye = camera.eye()
+        let parts: Vec<(u32, u64)> = Vec.with_capacity(one.materials.len())
         for k in 0..one.materials.len() {
+            if one.rig.is_some() { parts.push((0, k)); continue }
+            let ball = spot.ball(one.balls[k])
+            if sight.has(ball) { parts.push((std.f32.max(v3(ball.at[0], ball.at[1], ball.at[2]).sub(eye).length() - ball.r, 0.0).to_bits(), k)) }
+        }
+        if one.rig.is_none() { parts.sort() }
+        for (_, k) in parts {
+            if out.draws.len() + glass.len() == gfx.MOST_DRAWS { break }
             let m = one.materials[k]
-            out.draws.push(gfx.MeshDraw {
-                mesh: one.mesh + k, picture: offset(m.picture, one.picture), shade_picture: offset(m.shade_picture, one.picture), outlined: m.outline > 0.0, pose
-                inst: gfx.MeshInst { model: place, color: m.color, shade: m.shade, edge: m.edge, toon: [m.shift, m.sharpness, 0.0, 0.0] }
-            })
+            let inst = gfx.MeshInst { model: place, color: m.color, shade: m.shade, edge: m.edge, toon: [m.shift, m.sharpness, 0.0, if one.rig.is_some() { THICK } else { 0.0 }], glow: m.glow, rim: [0.0, 0.0, 0.0, if one.rig.is_some() { CLEAR } else { 0.0 }] }
+            if m.look == .Toon && light is .Some((own, _)) {
+                let is_lit = if acting is .Some(a) { a.0 == at } else { false }
+                let (lit, dark) = if is_lit { own.base() } else { own.tint() }
+                // The painted shade of skin is red, as if in daylight.
+                inst.toon[2] = 0.6
+                let (rim, haze) = (own.rim(), linear(w.haze))
+                for c in 0..3u64 { inst.color[c] = m.color[c] * lit.axis(c); inst.shade[c] = m.shade[c] * dark.axis(c); inst.edge[c] = m.edge[c] * dark.axis(c) }
+                inst.glow = [rim.x, rim.y, rim.z, 0.0]
+                inst.rim = [own.side.x, own.side.y, own.side.z, inst.rim[3]]
+                inst.air = [haze[0], haze[1], haze[2], w.thick]
+            }
+            if m.look != .Toon {
+                let way = w.sun.unit()
+                let haze = linear(w.haze)
+                inst.toon = [way.x, way.y, way.z, if m.light_picture.is_some() { m.light } else { 0.0 }]
+                inst.edge = [haze[0], haze[1], haze[2], w.thick]
+                for c in 0..3u64 { inst.color[c] = m.color[c] * w.light; inst.shade[c] = m.color[c] * w.dark; inst.glow[c] = m.glow[c] * w.glow }
+                if o.sky {
+                    inst.edge[3] = 0.0
+                } else if w.surface_lamps && m.look == .Surface && m.light_picture.is_none() {
+                    inst.rim = [m.color[0], m.color[1], m.color[2], 1.0]
+                }
+                if m.look == .Wet {
+                    inst.glow = [1.0 / width.to_f32(), 1.0 / height.to_f32(), m.wet, 0.0]
+                    inst.shade = [std.f32.max(camera.eye().y, 0.05), 0.0, 0.0, 1.0]
+                }
+            }
+            // The renderer dissolves it by this much.
+            if m.look == .Toon { inst.glow[3] = if acting is .Some(a) && a.0 == at { camera.ghost } else { 0.0 } }
+            let draw = gfx.MeshDraw {
+                mesh: one.mesh + k, picture: offset(m.picture, one.picture), shade_picture: offset(m.shade_picture, one.picture), outlined: m.outline > 0.0, pose, look: m.look, glow_picture: offset(m.glow_picture, one.picture), light_picture: offset(m.light_picture, one.picture)
+                inst
+            }
+            if m.look != .Glass { out.draws.push(draw); continue }
+            let ball = spot.ball(one.balls[k])
+            let far = v3(ball.at[0], ball.at[1], ball.at[2]).sub(camera.eye()).length()
+            glass.push((far, draw))
         }
     }
+    if w.shadows {
+        if w.surface_lamps && out.lamps.is_empty() {
+            out.lamps = [gfx.Lamp { at: [l.at.x, l.at.y, l.at.z], size: l.size, color: [l.color.x, l.color.y, l.color.z] } for l in strongest(w.lamps, camera.eye())]
+        }
+        out.suns = camera.suns(width.to_f32() / height.to_f32(), w.sun, w.anchor_distant_shadows)
+        out.casters = w.casters(index, models, out.suns, people)
+    }
+    // The farthest first, so nearer glass goes over it.
+    let order = [(glass[i].0.to_bits(), i) for i in 0..glass.len()]
+    order.sort()
+    for i in 0..order.len() { out.draws.push(glass[order[order.len() - 1 - i].1].1) }
     out
 }

@@ -1,0 +1,35 @@
+/// A half-second window of presented frames, shared by the editor and standalone games.
+namespace engine
+
+const EVERY_MS: f64 = 500.0
+
+/// `at` is when the last frame was and `from` when this count began. The rest of the first group is counted since then, and the second is what shows.
+pub struct Stats {
+    pub is_on: bool = false
+    at: f64 = 0.0
+    from: f64 = 0.0
+    frames: u64 = 0
+    longest: f64 = 0.0
+    work: f64 = 0.0
+
+    pub is_ready: bool = false
+    pub frame_ms: f64 = 0.0
+    pub slowest: f64 = 0.0
+    pub cpu_ms: f64 = 0.0
+    pub report: gfx.Report = gfx.Report {}
+}
+
+/// Call after each frame, with the clock and CPU work in milliseconds. A second draw at the same time adds only its work. True when new figures are ready.
+pub fn Stats.add(mut s: Stats, now: f64, cpu: f64) -> bool {
+    if s.at == 0.0 { s.at = now; s.from = now; return false }
+    s.work += cpu
+    if now <= s.at { return false }
+    s.longest = std.f64.max(s.longest, now - s.at)
+    s.at = now
+    s.frames += 1
+    if now - s.from < EVERY_MS { return false }
+    let n = s.frames.to_f64()
+    let next = Stats { is_on: true, is_ready: true, at: now, from: now, frame_ms: (now - s.from) / n, slowest: s.longest, cpu_ms: s.work / n }
+    s = move next
+    true
+}

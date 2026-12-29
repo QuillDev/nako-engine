@@ -12,6 +12,8 @@ pub struct Actor {
     time: f32 = 0.0
     /// Strides walked. A whole one is both feet.
     stride: f32 = 0.0
+    /// How often a foot came down, on a walk or after a jump.
+    pub steps: u64 = 0
     /// How much of each look shows. They add up to one.
     shares: [f32; 6] = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     speed: f32 = 0.0
@@ -271,11 +273,15 @@ pub fn Actor.tick(mut a: Actor, r: Rig, b: Body, dt: f32) needs { gfx.Trace } {
     if act != a.act {
         // The first step starts with the feet side by side.
         if act.moves() && !a.act.moves() { a.stride = 0.28 }
+        if act == .Land { a.steps += 1 }
         a.act = act
         a.since = 0.0
     } else { a.since += dt }
     a.time += dt
-    a.stride = std.f32.fract(a.stride + pace(b.speed) * dt)
+    let on = a.stride + pace(b.speed) * dt
+    // Heels land at the whole and the half of a stride.
+    if act.moves() && std.f32.floor(on * 2.0) != std.f32.floor(a.stride * 2.0) { a.steps += 1 }
+    a.stride = std.f32.fract(on)
     let soft = 1.0 - std.f32.exp(-10.0 * dt)
     a.speed += (b.speed - a.speed) * soft
     a.spin += (b.spin - a.spin) * soft

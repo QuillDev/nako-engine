@@ -1,0 +1,66 @@
+/// Debug builds record the same frame breakdown as the editor. Keep the recording off the simulation thread.
+namespace engine.native
+
+@derive(Copy, Eq)
+pub enum Profiler { Hidden, Ready, Recording, Saved, Failed }
+
+struct Recorder {
+    profile: engine.Profile = engine.Profile {}
+    notice_until: u64 = 0
+    skipped: u64 = 0
+}
+
+fn Recorder.start(mut r: Recorder, mut stage: Stage) {
+    let _ = gfx.Log.take(stage.trace)
+    r.skipped = 0
+    r.profile = engine.Profile.new()
+    r.profile.phase = .Recording
+    r.profile.own.host = "Desktop game"
+    r.profile.own.is_playing = true
+    r.profile.own.objects = stage.world.objects.len()
+    r.profile.own.models = stage.models.len()
+    r.profile.own.model_names = [m.name.clone() for m in stage.models]
+    stage.profiler = .Recording
+}
+
+fn Recorder.save(r: Recorder, now: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("profiles")?
+    std.sys.write_text("profiles/profile-$now.json", std.json.encode(r.profile.own))?
+}
+
+fn Recorder.finish(mut r: Recorder, mut stage: Stage, win: desktop.Window) needs { gfx.Driver, std.sys.Fs } {
+    if stage.profiler != .Recording { return }
+    // Reading the final submission here never stalls a measured frame.
+    let _ = win.wait()
+    r.profile.complete(win.report(false))
+    let now = std.perf.now_ns()
+    stage.profiler = if !r.profile.own.frames.is_empty() && (try r.save(now)).is_ok() { .Saved } else { .Failed }
+    if stage.stats.is_on { stage.stats = engine.Stats { is_on: true } }
+    r.profile = engine.Profile {}
+    r.notice_until = std.perf.now_ns() + 3_000_000_000
+}
+
+fn Recorder.measure(mut r: Recorder, mut stage: Stage, win: desktop.Window, end: f64, move log: gfx.Log, w: u32, h: u32) needs { desktop.Host, gfx.Driver, std.sys.Fs } {
+    if r.profile.own.window.is_empty() {
+        let scale = win.scale()
+        r.profile.own.scale = scale
+        r.profile.own.window = [w.to_f32() / scale, h.to_f32() / scale]
+    }
+    log.facts.push(gfx.Fact { span: .None, name: "Skipped draws", value: r.skipped.to_f32() })
+    r.skipped = 0
+    let report = win.report(true)
+    r.frame(mut stage, end, move log, report, w, h)
+    if r.profile.phase is .Done { r.finish(mut stage, win) }
+}
+
+fn Recorder.frame(mut r: Recorder, mut stage: Stage, end: f64, move log: gfx.Log, report: gfx.Report, w: u32, h: u32) {
+    let n = r.profile.own.frames.len()
+    let _ = r.profile.measure(end, move log, report, w.to_f32(), h.to_f32())
+    if n < r.profile.own.frames.len() {
+        r.profile.own.geometry.push(std.mem.take(mut stage.geometry.row))
+        if !stage.recorded_view.is_empty() || !r.profile.own.views.is_empty() {
+            r.profile.own.views.push(std.mem.take(mut stage.recorded_view))
+        }
+    }
+    stage.recorded_view = ""
+}

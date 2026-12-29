@@ -1,0 +1,22 @@
+namespace engine
+
+/// Two places side by side, two rows deep: one in this light, the other in none.
+priv fn lane(flat: V3, key: V3) -> Grid {
+    let lit = [flat.x, flat.y, flat.z, key.x, key.y, key.z, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let g = Grid { x: 0.0, z: 0.0, step_x: 2.0, step_z: 2.0, wide: 2, deep: 2 }
+    for _ in 0..2 { for n in lit { g.values.push(n) }; for _ in 0..15 { g.values.push(0.0) } }
+    g
+}
+
+test "someone walking out of the light gets darker, but never black" {
+    let grids = [lane(v3(0.3, 0.3, 0.3), v3(0.6, 0.6, 0.6))]
+    let bright: Vec<f32> = [{ let d = light_at(grids, v3(i.to_f32() * 0.5, 0.0, 1.0)) ?? Daylight { flat: V3 {}, key: V3 {}, way: V3 {}, edge: V3 {}, side: V3 {} }; d.tint().0.x } for i in 0..5u64]
+    for i in 1..5u64 { assert bright[i] < bright[i - 1] }
+    assert bright[4] > 0.3
+}
+
+test "even pure green light leaves skin mostly its own colour" {
+    let d = light_at([lane(v3(0.0, 0.5, 0.0), v3(0.0, 2.0, 0.0))], V3 {}) ?? Daylight { flat: V3 {}, key: V3 {}, way: V3 {}, edge: V3 {}, side: V3 {} }
+    let (lit, _) = d.tint()
+    assert lit.x > 0.0 && lit.y / lit.x < 1.45
+}

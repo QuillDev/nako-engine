@@ -1,0 +1,78 @@
+/// Where the sun looks from, and what stands in its way.
+namespace engine
+
+/// How far ahead each view reaches, in metres.
+const REACH: [f32; 4] = [8.0, 24.0, 70.0, 220.0]
+/// Things this far towards the sun still cast a shadow, and it reaches as far the other way.
+const BEHIND: f32 = 300.0
+
+/// A view for each of `REACH`, looking against `way`. They move by whole pixels, so edges don't crawl as the camera does.
+pub fn Camera.suns(c: Camera, aspect: f32, way: V3, anchor_distant: bool = false) -> Vec<[f32; 16]> {
+    let z = way.unit()
+    let x = (if std.f32.abs(z.y) > 0.99 { v3(0.0, 0.0, 1.0) } else { v3(0.0, 1.0, 0.0) }).cross(z).unit()
+    let y = z.cross(x)
+    let wide = c.lens * c.lens * (1.0 + aspect * aspect)
+    let from = 0.0f32
+    let out: Vec<[f32; 16]> = []
+    for to in REACH {
+        // The ball around this part of the view. Its size never changes as the camera turns.
+        let far = std.f32.min(to, (from + to) * 0.5 * (1.0 + wide))
+        let r = std.f32.ceil(std.f32.sqrt((to - far) * (to - far) + to * to * wide) * 16.0) / 16.0
+        let mid = c.eye().sub(c.back().times(far))
+        // Only the wider views can move in 16-texel blocks without a noticeable jump up close.
+        let anchored = anchor_distant && from > 0.0
+        let step = (if anchored { 32.0f32 } else { 2.0f32 }) * r / gfx.SUN_SIDE.to_f32()
+        let (a, b, d) = (std.f32.round(mid.dot(x) / step) * step, std.f32.round(mid.dot(y) / step) * step, mid.dot(z))
+        let (k, deep) = (1.0 / r, 0.5 / BEHIND)
+        let depth = (d + BEHIND) * deep
+        let origin = if anchored { std.f32.round(depth * 1024.0) / 1024.0 } else { depth }
+        out.push([x.x * k, y.x * k, 0.0 - z.x * deep, 0.0, x.y * k, y.y * k, 0.0 - z.y * deep, 0.0, x.z * k, y.z * k, 0.0 - z.z * deep, 0.0, 0.0 - a * k, 0.0 - b * k, origin, 1.0])
+        from = to * 0.9
+    }
+    out
+}
+
+/// Whether a ball can throw a shadow anyone sees in this view.
+fn shades(m: [f32; 16], b: gfx.Ball) -> bool {
+    let k = std.f32.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8])
+    let deep = std.f32.sqrt(m[2] * m[2] + m[6] * m[6] + m[10] * m[10])
+    let at = apply(m, v3(b.at[0], b.at[1], b.at[2]))
+    let r = b.r * k
+    r * gfx.SUN_SIDE.to_f32() > 1.5 && std.f32.abs(at.x) < 1.0 + r && std.f32.abs(at.y) < 1.0 + r && at.z < 1.0 + b.r * deep
+}
+
+/// Whether a sharper view already holds all of a ball. Its shadow falls straight along the view, so no wider one needs it.
+fn holds(m: [f32; 16], b: gfx.Ball) -> bool {
+    let r = b.r * std.f32.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8])
+    let at = apply(m, v3(b.at[0], b.at[1], b.at[2]))
+    std.f32.abs(at.x) + r < 0.97 && std.f32.abs(at.y) + r < 0.97
+}
+
+/// `people` are the ones who are bent by a pose, and which.
+fn World.casters(w: World, index: Index, models: [Loaded], suns: [[f32; 16]], people: [(u64, u64)]) -> Vec<gfx.Caster> {
+    let out: Vec<gfx.Caster> = []
+    for at in index.models {
+        let o = w.objects[at]
+        if !o.casts_shadow || o.sky { continue }
+        let .Some(i) = find(models, o.model) else { continue }
+        let one = models[i]
+        let model = transform(o.at, o.rotation(), o.size)
+        let pose: Option<u64> = .None
+        for p in people { if p.0 == at { pose = .Some(p.1) } }
+        if one.rig.is_some() && pose.is_none() { continue }
+        let spot = gfx.Spot { at: [o.at.x, o.at.y, o.at.z], turn: o.rotation(), size: [o.size.x, o.size.y, o.size.z] }
+        let b = index.boxes[at]
+        let mid = b.min.add(b.max).times(0.5)
+        let body = gfx.Ball { at: [mid.x, mid.y, mid.z], r: b.max.sub(b.min).length() }
+        for k in 0..one.materials.len() {
+            let m = one.materials[k]
+            if m.look == .Glass || m.look == .Patch { continue }
+            let ball = if pose.is_some() { body } else { spot.ball(one.balls[k]) }
+            for sun in 0..suns.len() {
+                if shades(suns[sun], ball) { out.push(gfx.Caster { mesh: one.mesh + k, sun, model, picture: if m.is_cut && m.picture is .Some(p) { .Some(p + one.picture) } else { .None }, pose }) }
+                if holds(suns[sun], ball) { break }
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,45 @@
+namespace engine
+
+test "what the camera sees up close lies in the sharpest view, and the sun's side of it is nearer" {
+    let c = Camera { target: v3(3.0, 1.0, -2.0), yaw: 0.7, pitch: 0.2, distance: 4.0 }
+    let way = v3(0.4, 0.8, 0.3).unit()
+    let suns = c.suns(1.777, way)
+    let p = apply(suns[0], c.target)
+    assert std.f32.abs(p.x) < 1.0 && std.f32.abs(p.y) < 1.0 && p.z > 0.0 && p.z < 1.0
+    let q = apply(suns[0], c.target.add(way))
+    assert q.z < p.z && std.f32.abs(q.x - p.x) < 0.001 && std.f32.abs(q.y - p.y) < 0.001
+}
+
+test "a house behind the camera still casts its shadow, and one far to the side doesn't" {
+    let c = Camera { target: V3 {}, yaw: 0.0, pitch: 0.1, distance: 4.0 }
+    let suns = c.suns(1.777, v3(0.0, 1.0, 0.2))
+    assert shades(suns[0], gfx.Ball { at: [0.0, 20.0, 6.0], r: 3.0 })
+    assert !shades(suns[0], gfx.Ball { at: [90.0, 0.0, 0.0], r: 3.0 })
+}
+
+test "only a thing wholly inside a view is left out of the wider ones" {
+    let c = Camera { target: V3 {}, yaw: 0.0, pitch: 0.1, distance: 4.0 }
+    let sun = c.suns(1.777, v3(0.0, 1.0, 0.2))[0]
+    assert holds(sun, gfx.Ball { at: [0.0, 0.0, 0.0], r: 0.5 })
+    assert !holds(sun, gfx.Ball { at: [0.0, 0.0, 0.0], r: 30.0 })
+}
+
+test "only scenes that opt in hold distant shadows still over a small camera step" {
+    let original = World.load("{\"shadows\":true}")?
+    original.sun = v3(0.0, 0.0, 1.0)
+    let saved = original.clone()
+    saved.anchor_distant_shadows = true
+    let anchored = World.load(saved.save())?
+    let c = Camera { target: V3 {}, yaw: 0.0, pitch: 0.0, distance: 0.0, lens: 0.6 }
+    let start = anchored.scene(Index {}, [], c, 900, 500, 0, .None).suns
+    c.target = v3(0.03, 0.03, 0.03)
+    let step = anchored.scene(Index {}, [], c, 900, 500, 0, .None).suns
+    let tracking = original.scene(Index {}, [], c, 900, 500, 0, .None).suns
+    assert step[0] == tracking[0] && apply(step[0], V3 {}).x < apply(start[0], V3 {}).x
+    c.target = v3(8.0, 0.0, 0.0)
+    let moved = anchored.scene(Index {}, [], c, 900, 500, 0, .None).suns
+    for i in 1..start.len() {
+        assert step[i] == start[i] && tracking[i] != step[i]
+        assert apply(moved[i], V3 {}).x < apply(start[i], V3 {}).x
+    }
+}

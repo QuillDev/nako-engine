@@ -1,0 +1,35 @@
+namespace measure
+
+test "the camera takes the short way around" {
+    assert std.f32.abs(swing(3.0, -3.0) - 0.2831853) < 0.001
+    assert std.f32.abs(swing(-3.0, 3.0) + 0.2831853) < 0.001
+    assert std.f32.abs(swing(0.5, 1.0) - 0.5) < 0.001
+}
+
+test "a step lasts at least one frame" {
+    assert count(Step { seconds: 0.0 }, 60) == 1 && count(Step { seconds: 1.5 }, 60) == 90
+}
+
+test "ffmpeg lies one folder above the custom tools, however the path is written" {
+    assert beside("C:\\nanode\\tools\\custom\\engine-measure.exe") == "C:/nanode/tools/ffmpeg.exe"
+    assert beside("/home/me/tools/custom/measure") == "/home/me/tools/ffmpeg.exe"
+}
+
+layer Ticks: gfx.Clock { fn now() -> f64 { 1.0 } }
+
+test "a part inside another is named after both, and repeats add up" {
+    let log = gfx.Log.open()
+    provide { Ticks } { provide { gfx.Trace.On(log) } {
+        gfx.Trace.start("Frame")
+        gfx.Trace.start("Draw")
+        gfx.Trace.add("Send", 1.0)
+        gfx.Trace.add("Send", 2.0)
+        gfx.Trace.stop()
+        gfx.Trace.stop()
+    } }
+    let parts = timed(gfx.Log.take(log))
+    gfx.Log.close(log)
+    assert parts.len() == 3
+    assert parts[0].name == "Frame" && parts[1].name == "Frame > Draw"
+    assert parts[2].name == "Frame > Draw > Send" && parts[2].ms == 3.0
+}

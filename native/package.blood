@@ -5,6 +5,7 @@ Package {
     // native/windows/build.sh makes the resources: the icon, the font and the version.
     ffi: Ffi { windows: Link { libs: ["engine_resources"], lib_dirs: ["windows"] } }
     deps: [
+        Dep { name: "engine.native", allow_ffi: true }
         Dep { name: "engine", allow_ffi: true }
         Dep { name: "editor", allow_ffi: true }
         Dep { name: "linux_host", allow_ffi: true }
@@ -16,9 +17,8 @@ Package {
         Dep { name: "vulkan", allow_ffi: true }
         Dep { name: "metal", allow_ffi: true }
         Dep { name: "nako.platform", allow_ffi: true }
+        Dep { name: "panels", allow_ffi: true }
         Dep { name: "input" }
         Dep { name: "gfx" }
-        Dep { name: "paint" }
-        Dep { name: "image", source: .Blood }
     ]
 }
