@@ -71,7 +71,7 @@ test "the camera follows a sprite's feet" {
     let s = p.scenes[0]
     let now = on_feet(s.layers[0])
     now[0].x = 100.0
-    let at = Placement { id: "ground", x: 0.0, y: 0.0, visible: true, image: "", text: "", actors: move now }
+    let at = Placement { id: "ground", x: 0.0, y: 0.0, enabled: true, visible: true, image: "", text: "", actors: move now }
     let c = s.offset([at], 64.0, 48.0)
     assert c.x == 68.0 && c.y == 0.0
 }
@@ -125,4 +125,40 @@ test "a tile or sprite cell that isn't on its sheet is refused" {
         let (b, data) = strip_library()
         assert (try b.bind(p, mut data)).is_err()
     }
+}
+
+/// The walker from the tiled map, with arrow keys at 50 pixels a second.
+priv fn walking() -> Project {
+    let ways = "\"walk\":{\"speed\":50,\"up\":{\"keys\":[\"ArrowUp\"],\"clip\":\"walk\",\"stand\":\"stand\"},\"down\":{\"keys\":[\"ArrowDown\"],\"clip\":\"walk\",\"stand\":\"stand\"},\"left\":{\"keys\":[\"ArrowLeft\"],\"clip\":\"walk\",\"stand\":\"stand\",\"flip\":true},\"right\":{\"keys\":[\"ArrowRight\"],\"clip\":\"walk\",\"stand\":\"stand\"}},"
+    let text = TILED.replace("\"id\":\"walker\",", "\"id\":\"walker\",$ways")
+    Project.load(text) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } }
+}
+priv fn press(mut r: Player, p: Project, key: str, seconds: f32) {
+    r.send(p, Signal { phase: .KeyDown, key: key.clone() })
+    r.send(p, Signal { phase: .Tick, seconds })
+}
+
+test "holding a key walks the sprite and the camera, and letting go stops it" {
+    let p = walking()
+    let r = p.begin()
+    let camera = r.layout.camera.x
+    press(mut r, p, "ArrowLeft", 0.2)
+    let x = r.places[0].actors[0].x
+    assert std.f32.abs(x - 14.0) < 0.1 && r.places[0].actors[0].clip == "walk" && r.places[0].actors[0].flip
+    assert std.f32.abs(camera - r.layout.camera.x - 10.0) < 0.1
+    r.send(p, Signal { phase: .KeyUp, key: "ArrowLeft" })
+    r.send(p, Signal { phase: .Tick, seconds: 0.5 })
+    assert r.places[0].actors[0].x == x && r.places[0].actors[0].clip == "stand" && r.places[0].actors[0].flip
+    r.dirty = false
+    assert !r.active(p)
+}
+
+test "leaning on a wall for a while never gets through it or stops a slide along it" {
+    let p = walking()
+    let r = p.begin()
+    press(mut r, p, "ArrowRight", 5.0)
+    assert std.f32.abs(r.places[0].actors[0].x - 44.0) < 0.02
+    let y = r.places[0].actors[0].y
+    press(mut r, p, "ArrowDown", 0.2)
+    assert std.f32.abs(r.places[0].actors[0].x - 44.0) < 0.02 && r.places[0].actors[0].y > y + 6.0
 }
