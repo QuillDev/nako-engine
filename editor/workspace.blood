@@ -1,0 +1,132 @@
+/// The same layout places the scene, its controls and the camera's picking surface.
+namespace editor
+
+@derive(Copy, Eq)
+pub enum Mode { Edit, View, Scene, Inspector }
+
+const GAP: f32 = 10.0
+const CONTROL: f32 = 34.0
+const CORNER: f32 = GAP + CONTROL / 2.0
+const BAR: f32 = GAP * 4.0 + CONTROL
+const LEFT: f32 = 236.0
+const RIGHT: f32 = 296.0
+
+const BOX: str = "M12 2 3 7v10l9 5 9-5V7L12 2M3 7l9 5 9-5M12 12v10"
+const MODEL: str = "M12 3 2 8l10 5 10-5-10-5M2 12l10 5 10-5M2 16l10 5 10-5"
+const FOLDER: str = "M3 6Q3 4 5 4h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2Z"
+const SAVE: str = "M4 3h12l5 5v12H3V4L4 3M8 3v6h8V3M7 20v-7h10v7"
+const RIGHT_ARROW: str = "M9 6l6 6-6 6"
+const DOWN_ARROW: str = "M6 9l6 6 6-6"
+
+fn inset(at: nako.ui.Spot, pad: f32) -> nako.ui.Spot { at.middle(at.w - pad * 2.0, at.h - pad * 2.0) }
+fn Editor.is_narrow(e: Editor) -> bool { e.window.w < LEFT + RIGHT + 360.0 + GAP * 4.0 }
+fn Editor.mode_shown(e: Editor) -> Mode {
+    if e.play.is_some() { return .View }
+    if e.is_narrow() { return if e.mode == .Edit { Mode.View } else { e.mode } }
+    if e.mode == .View { Mode.View } else { .Edit }
+}
+fn Editor.workspace(e: Editor) -> nako.ui.Spot {
+    let top = if e.is_narrow() && e.play.is_none() { BAR + CONTROL + GAP } else { BAR }
+    nako.ui.spot(GAP, top, std.f32.max(1.0, e.window.w - 2.0 * GAP), std.f32.max(1.0, e.window.h - top - GAP))
+}
+fn Editor.view(e: Editor) -> nako.ui.Spot {
+    let at = e.workspace()
+    match e.mode_shown() {
+        .View => at
+        .Edit => nako.ui.spot(at.x + LEFT + GAP, at.y, at.w - LEFT - RIGHT - 2.0 * GAP, at.h)
+        _ => nako.ui.Spot {}
+    }
+}
+
+fn Editor.over_scene(e: Editor, x: f32, y: f32) -> bool {
+    let v = e.view()
+    if !v.has(x, y) { return false }
+    let radius = std.f32.min(CORNER, std.f32.min(v.w, v.h) * 0.5)
+    let dx = x - std.f32.clamp(x, v.x + radius, v.x + v.w - radius)
+    let dy = y - std.f32.clamp(y, v.y + radius, v.y + v.h - radius)
+    dx * dx + dy * dy <= radius * radius
+}
+
+fn Editor.panel(mut e: Editor, at: nako.ui.Spot) -> nako.ui.Column {
+    e.paper.open(at)
+    e.paper.frame(at, nako.ui.PAPER, nako.ui.LINE, CORNER)
+    nako.ui.Column { at: inset(at, GAP), gap: GAP }
+}
+fn Editor.title(mut e: Editor, at: nako.ui.Spot, title: str) {
+    e.paper.write(at.middle(at.w - 20.0, at.h), title, nako.ui.Type { size: 17.0, face: nako.ui.SEMIBOLD })
+}
+fn Editor.draw_panels(mut e: Editor) {
+    let at = e.workspace()
+    let mode = e.mode_shown()
+    if mode == .Edit || e.is_narrow() && mode == .View { e.draw_picked() }
+    if mode != .View && e.outline.dirty { e.outline.rebuild(e.world.objects) }
+    if mode == .Edit || mode == .Scene {
+        e.draw_objects(nako.ui.spot(at.x, at.y, if mode == .Edit { LEFT } else { at.w }, at.h))
+    } else if e.menu == .Create { e.menu = .Closed }
+    if mode == .Edit || mode == .Inspector {
+        let w = if mode == .Edit { RIGHT } else { at.w }
+        e.draw_details(nako.ui.spot(at.x + at.w - w, at.y, w, at.h))
+    } else if e.menu == .Shapes || e.menu == .Groups { e.menu = .Closed }
+    e.paper.problem_tip(e.window)
+}
+
+fn Editor.draw_bar(mut e: Editor) {
+    let bar = nako.ui.spot(GAP, GAP, e.window.w - 2.0 * GAP, CORNER * 2.0)
+    e.paper.frame(bar, nako.ui.PAPER, nako.ui.LINE, CORNER)
+    let row = nako.ui.Row { at: inset(bar, GAP), gap: 4.0 }
+    let playing = e.play.is_some()
+    let play = nako.ui.Button { label: if playing { "Stop" } else { "Play" }, icon: if playing { "M5 5h14v14H5Z" } else { "M6 3l14 9-14 9Z" }, kind: .Main, is_off: !playing && e.player().is_none() }
+    e.paper.button(row.last(e.paper.button_width(play, 16.0)), play, .Play)
+    let profile = nako.ui.Button { label: "Profile", icon: "M2 12h5l3-9 4 18 3-9h5", kind: .Plain, is_on: e.stats.is_on }
+    if e.window.w >= 540.0 || playing { e.paper.button(row.last(e.paper.button_width(profile, 14.0)), profile, .Figures) }
+    else { e.paper.icon_button(row.last(CONTROL), nako.ui.IconButton { label: profile.label, icon: profile.icon }, .Figures) }
+    if playing { return }
+    let end = row.at.x + row.at.w
+    let side = nako.ui.Spot {}
+    if e.is_narrow() {
+        let tabs = nako.ui.spot(GAP, BAR, bar.w, CONTROL)
+        let mode = e.mode_shown()
+        e.paper.segments(tabs, nako.ui.Segments { label: "Workspace", words: ["Scene", "View", "Inspector"], picked: if mode == .Scene { 0 } else if mode == .View { 1 } else { 2 } }, [Msg.Workspace(.Scene), .Workspace(.View), .Workspace(.Inspector)])
+    } else {
+        let tabs = bar.middle(176.0, CONTROL)
+        e.paper.segments(tabs, nako.ui.Segments { label: "Workspace", words: ["Edit", "View"], picked: if e.mode == .View { 1 } else { 0 } }, [Msg.Workspace(.Edit), .Workspace(.View)])
+        let right = tabs.x + tabs.w + GAP
+        side = nako.ui.spot(right, row.at.y, end - right, CONTROL)
+        row.at.w = tabs.x - GAP - row.at.x
+    }
+    if !e.update.is_empty() && e.note.is_empty() {
+        let update = nako.ui.Button { label: "Update to ${e.update}" }
+        let w = e.paper.button_width(update, 14.0)
+        if e.is_narrow() && row.rest().w >= w + 150.0 { e.paper.button(row.last(w), update, .Update) }
+        else if side.w >= w { e.paper.button(nako.ui.spot(end - w, row.at.y, w, CONTROL), update, .Update) }
+    }
+    e.draw_project(mut row)
+    if !e.note.is_empty() {
+        let room = if e.is_narrow() { row.rest() } else { side }
+        e.paper.write(room, e.paper.short(e.note, 13.0, nako.ui.REGULAR, room.w), nako.ui.Type { ink: nako.ui.GREY, align: .Center })
+    }
+}
+
+fn Editor.draw_project(mut e: Editor, mut row: nako.ui.Row) {
+    if e.can_sync && row.rest().w >= 340.0 {
+        for (label, icon, action) in [("Push", "M12 17V3M6 9l6-6 6 6M4 17v4h16v-4", Msg.Push), ("Pull", "M12 3v14M6 11l6 6 6-6M4 17v4h16v-4", Msg.Pull)] {
+            let button = nako.ui.Button { label: label.clone(), icon: icon.clone(), kind: .Plain, is_off: e.is_busy }
+            e.paper.button(row.last(e.paper.button_width(button, 10.0)), button, action.clone())
+        }
+    }
+    let save = nako.ui.Button { label: "Save", icon: SAVE, kind: if e.changed { nako.ui.ButtonKind.Quiet } else { .Plain } }
+    let compact = row.rest().w < 188.0
+    let save_w = if compact { CONTROL } else { e.paper.button_width(save, 10.0) }
+    if e.can_open {
+        let title = if e.project.is_empty() { "Open project" } else { e.project.clone() }
+        let room = row.rest().w - save_w - row.gap
+        let label = e.paper.short(title, 14.0, nako.ui.SEMIBOLD, room - 48.0)
+        if room < 82.0 || e.is_narrow() && !e.note.is_empty() { e.paper.icon_button(row.next(CONTROL), nako.ui.IconButton { label: "Open project", icon: FOLDER, is_off: e.is_busy }, .Open) }
+        else {
+            let open = nako.ui.Button { label, icon: FOLDER, face: nako.ui.SEMIBOLD, is_off: e.is_busy }
+            e.paper.button_named(row.next(e.paper.button_width(open, 12.0)), open, "Open project", .Open)
+        }
+    }
+    if compact { e.paper.icon_button(row.next(save_w), nako.ui.IconButton { label: "Save", icon: SAVE }, .Save) }
+    else { e.paper.button(row.next(save_w), save, .Save) }
+}

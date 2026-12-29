@@ -63,7 +63,7 @@ fn Editor.draw_stats(mut e: Editor) {
     let rows = e.stats_rows()
     let at = e.stats_spot()
     e.paper.open(at)
-    e.paper.block(at, nako.ui.PAPER, 8.0)
+    e.paper.frame(at, nako.ui.PAPER, nako.ui.LINE, CORNER)
     let col = nako.ui.Column { at: nako.ui.spot(at.x + 12.0, at.y + 8.0, at.w - 24.0, at.h), gap: 0.0 }
     for (label, text) in rows { e.draw_figure(col.next(20.0), label, text) }
     let own = col.next(20.0)

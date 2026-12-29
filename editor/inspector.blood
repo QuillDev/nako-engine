@@ -1,0 +1,106 @@
+namespace editor
+
+@derive(Copy, Eq)
+pub enum Section { Transform, Appearance, Physics }
+
+fn Editor.property(mut e: Editor, at: nako.ui.Spot, name: str) -> nako.ui.Spot {
+    e.paper.form_row(at.middle(at.w - 16.0, at.h), nako.ui.FormRow { label: name.clone(), label_w: 68.0, look: nako.ui.Type { ink: nako.ui.GREY } })
+}
+fn Editor.section(mut e: Editor, at: nako.ui.Spot, section: Section, title: str, icon: str) {
+    let folded = e.folded.contains(section)
+    let row = nako.ui.Row { at: at.middle(at.w - 16.0, CONTROL) }
+    e.paper.block(nako.ui.spot(row.at.x, at.y, row.at.w, 1.0), nako.ui.LINE, 0.0)
+    e.paper.icon(row.next(16.0).middle(16.0, 16.0), icon, nako.ui.GREY)
+    e.paper.icon(row.last(16.0).middle(16.0, 16.0), if folded { RIGHT_ARROW } else { DOWN_ARROW }, nako.ui.GREY)
+    e.paper.write(row.rest(), title, nako.ui.Type { size: 14.0, face: nako.ui.SEMIBOLD })
+    e.paper.press(at.middle(at.w, CONTROL), title, CONTROL / 2.0, !folded, .Some(nako.ui.INK), .Toggle(section))
+}
+fn Editor.number(mut e: Editor, at: nako.ui.Spot, i: u64, field: u64) {
+    let (key, label) = FIELDS[field]
+    let shown = nako.ui.full_digits(value(e.world.objects[i], key).to_f64(), 2, false)
+    let size = if e.text.width(shown, nako.ui.REGULAR, 13.0) > at.w - 26.0 { 11.0f32 } else { 13.0f32 }
+    e.paper.number_field(at, nako.ui.NumberField { key: "$key of $i", label: "$label of $i", size, text: shown.clone(), full: shown, unit: if field == 6 { "°" } else { "" } })
+}
+fn Editor.triple(mut e: Editor, at: nako.ui.Spot, i: u64, start: u64, label: str) {
+    let col = nako.ui.Column { at: at.middle(at.w - 16.0, at.h), gap: 6.0 }
+    e.paper.write(col.next(20.0), label, nako.ui.Type { ink: nako.ui.GREY })
+    let row = nako.ui.Row { at: col.next(CONTROL), gap: 4.0 }
+    let w = (row.at.w - row.gap * 2.0) / 3.0
+    for axis in 0..3u64 {
+        let one = nako.ui.Row { at: row.next(w), gap: 3.0 }
+        let name = ["X", "Y", "Z"][axis]
+        e.paper.write(one.next(14.0), name, nako.ui.Type { ink: AXES[axis], face: nako.ui.SEMIBOLD, size: 12.0, align: .Center })
+        e.number(one.rest(), i, start + axis)
+    }
+}
+
+fn Editor.draw_details(mut e: Editor, panel: nako.ui.Spot) {
+    let col = e.panel(panel)
+    e.title(col.next(CONTROL), "Inspector")
+    let .Some(i) = e.picked else {
+        e.paper.write(col.next(CONTROL), "No selection", nako.ui.Type { ink: nako.ui.GREY, align: .Center })
+        return
+    }
+    let o = e.world.objects[i]
+    let actions = nako.ui.Row { at: nako.ui.spot(col.at.x, col.at.y + col.at.h - CONTROL, col.at.w, CONTROL) }
+    let half = (actions.at.w - actions.gap) / 2.0
+    e.paper.button(actions.next(half), nako.ui.Button { label: "Duplicate", icon: "M9 9h12v12H9ZM5 15H3V3h12v2", size: 13.0 }, .Copy)
+    e.paper.button(actions.rest(), nako.ui.Button { label: "Delete", icon: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7", size: 13.0 }, .Remove)
+
+    // Lay out only the open sections before clamping the scroll offset. Keep the actions pinned.
+    let area = nako.ui.spot(col.at.x, col.y(), col.at.w, std.f32.max(0.0, actions.at.y - GAP - col.y()))
+    let body = nako.ui.Column { at: area }
+    let name = body.next(CONTROL)
+    let group = body.next(CONTROL)
+    let transform = body.next(48.0)
+    let position = nako.ui.Spot {}
+    let size = nako.ui.Spot {}
+    let turn = nako.ui.Spot {}
+    if !e.folded.contains(.Transform) {
+        position = body.next(60.0)
+        size = body.next(60.0)
+        if !o.model.is_empty() { turn = body.next(CONTROL) }
+    }
+    let appearance = nako.ui.Spot {}
+    let swatches = nako.ui.Spot {}
+    if o.model.is_empty() {
+        appearance = body.next(48.0)
+        if !e.folded.contains(.Appearance) { swatches = body.next(CONTROL) }
+    }
+    let physics = body.next(48.0)
+    let collision = nako.ui.Spot {}
+    if !e.folded.contains(.Physics) { collision = body.next(CONTROL) }
+
+    let moved = e.scroll.area("inspector", area, 0.0, body.height())
+    e.paper.open(area)
+    e.paper.text_field(e.property(up(name, moved.y), "Name"), nako.ui.TextField { key: "name of $i", label: "Name of $i", text: o.name.clone(), hint: "Name", size: 13.0 })
+    let field = e.property(up(group, moved.y), "Group")
+    let row = nako.ui.Row { at: field, gap: 4.0 }
+    if !e.outline.groups.is_empty() {
+        e.paper.icon_button(row.last(CONTROL), nako.ui.IconButton { label: "Choose group", icon: DOWN_ARROW }, .Menu(.Groups))
+        if e.menu == .Groups { e.dropdown = field }
+    }
+    e.paper.text_field(row.rest(), nako.ui.TextField { key: "group of $i", label: "Group of $i", text: o.group.clone(), hint: "Ungrouped", size: 13.0 })
+    e.section(up(transform, moved.y), .Transform, "Transform", "M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3")
+    if position.h > 0.0 {
+        e.triple(up(position, moved.y), i, 0, "Position (m)")
+        e.triple(up(size, moved.y), i, 3, if o.model.is_empty() { "Size (m)" } else { "Scale" })
+        if turn.h > 0.0 { e.number(e.property(up(turn, moved.y), "Turn"), i, 6) }
+    }
+    if appearance.h > 0.0 {
+        e.section(up(appearance, moved.y), .Appearance, "Appearance", "M12 2Q4 12 5 16a7 7 0 0 0 14 0Q20 12 12 2Z")
+        if swatches.h > 0.0 {
+            let picked = COLORS.len()
+            for j in 0..COLORS.len() { if COLORS[j].1 == o.color { picked = j } }
+            e.paper.swatches(up(swatches, moved.y), "Color", COLORS, picked, { (j: u64) -> Msg => .Color { rgb: COLORS[j].1 } })
+        }
+    }
+    e.section(up(physics, moved.y), .Physics, "Physics", "M4 21h16M12 2a7 7 0 1 0 0 14 7 7 0 1 0 0-14")
+    if collision.h > 0.0 {
+        let drop = e.property(up(collision, moved.y), "Collision")
+        let text = if o.is_solid { shape_name(o.shape(e.models)) } else { "Off" }
+        e.paper.dropdown(drop, nako.ui.Dropdown { label: "Collision", text, size: 13.0, is_open: e.menu == .Shapes }, .Menu(.Shapes))
+        if e.menu == .Shapes { e.dropdown = drop }
+    }
+}
+fn up(at: nako.ui.Spot, y: f32) -> nako.ui.Spot { nako.ui.spot(at.x, at.y - y, at.w, at.h) }

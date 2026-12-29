@@ -18,7 +18,15 @@ export async function openWindow(...args) {
   const canvas = document.getElementById('scene')
   const gpu = await openBrowser(canvas, () => memory, console.error, { needsGpu: true, restored: wake })
   const draws = gpu?.imports ?? webgl(canvas, () => memory, wake)
-  const own = await open(...args, { ...await unused(args[0]), ...draws, nako_now: () => performance.now(), nako_has_webgpu: () => Number(!!gpu) })
+  let lastClip
+  const clipScene = (x, y, w, h, radius, surround) => {
+    const clip = `inset(${y}px calc(100% - ${x + w}px) calc(100% - ${y + h}px) ${x}px round ${radius}px)`
+    if (lastClip === clip) return
+    lastClip = clip
+    canvas.style.clipPath = clip
+    document.documentElement.style.backgroundColor = `#${surround.toString(16).padStart(6, '0')}`
+  }
+  const own = await open(...args, { ...await unused(args[0]), ...draws, nako_now: () => performance.now(), nako_has_webgpu: () => Number(!!gpu), nako_clip_scene: clipScene })
   memory = own.exports.memory
   const { exports: e, handle, step: run } = own
   function keep() {

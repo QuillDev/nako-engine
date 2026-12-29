@@ -17,12 +17,13 @@ const TOWN: u32 = 109
 const ASSETS: u32 = 110
 const LOST: u32 = 111
 
-/// `page/window.js` provides it, since WebAssembly has no clock of its own.
+/// The page supplies the clock and owns the scene canvas.
 pub extern service Page {
     /// In milliseconds.
     fn now() -> f64 = "nako_now";
     /// Whether the canvas belongs to WebGPU. Otherwise it is WebGL's.
     fn has_webgpu() -> u32 = "nako_has_webgpu";
+    fn clip_scene(x: f32, y: f32, w: f32, h: f32, radius: f32, surround: u32) = "nako_clip_scene";
 }
 pub layer PageClock: gfx.Clock needs { Page } { fn now() -> f64 { Page.now() } }
 
@@ -76,6 +77,7 @@ fn App.tick(mut s: App, now: u64) needs { gfx.Trace, gfx.Clock } {
 fn App.save(mut s: App) {
     if !s.e.wants_save { return }
     s.e.wants_save = false
+    s.e.changed = false
     s.e.note = "Saved"
     s.asks.push(nako.web.Ask { kind: "remember", body: s.e.saved() })
 }
@@ -133,11 +135,11 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
     let was = (s.e.pointer_x, s.e.pointer_y)
     match kind {
         nako.web.SIZE => { s.e.window = nako.ui.spot(0.0, 0.0, a, b) }
-        nako.web.WHEEL => { if s.e.menu == .Closed && s.e.view().has(a, b) { s.e.zoom(d / 100.0) } else { return if s.e.scroll.wheel(a, b, c, d) { 1 } else { 0 } } }
+        nako.web.WHEEL => { if s.e.menu == .Closed && s.e.over_scene(a, b) { s.e.zoom(d / 100.0) } else { return if s.e.scroll.wheel(a, b, c, d) { 1 } else { 0 } } }
         nako.web.DOWN | GRAB => {
             s.e.pointer_x = a
             s.e.pointer_y = b
-            if s.e.menu != .Closed || !s.e.view().has(a, b) || s.e.is_on_stats(a, b) { return 0 }
+            if s.e.menu != .Closed || !s.e.over_scene(a, b) || s.e.is_on_stats(a, b) { return 0 }
             s.e.press(a, b, kind == nako.web.DOWN, if kind == GRAB { c == 1.0 } else { mods & 2 != 0 })
             s.asks.push(nako.web.Ask { kind: "blur" })
             return 2

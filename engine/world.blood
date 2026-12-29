@@ -10,6 +10,8 @@ pub enum Collision { Auto, Box, Sphere, Capsule, Mesh }
 @derive(std.Json)
 pub struct Object {
     pub name: str
+    /// Scene folder only. Grouping never changes an object's transform or its place in the world.
+    @std.Json(omit_empty) pub group: str = ""
     pub model: str = ""
     pub at: V3 = V3 {}
     pub size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }

@@ -6,6 +6,7 @@ enum Drag { None, Orbit, Pan, Axis { axis: u64, x: f32, y: f32, from: engine.V3 
 
 const AXES: [u32; 3] = [0xef4444, 0x22c55e, 0x3b82f6]
 const GRAB: f32 = 9.0
+const SURROUND: u32 = 0x060608
 const BACKGROUND: u32 = 0x18181b
 
 fn Editor.player(e: Editor) -> Option<u64> { e.world.player(e.index, e.models) }
@@ -76,7 +77,7 @@ fn Editor.lean(mut e: Editor, right: f32, ahead: f32) {
 /// Does what a key is for. False leaves it to a field or a button.
 fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
     if e.menu != .Closed {
-        let rows = if e.menu == .Models { e.model_choices() } else if e.picked is .Some(i) { e.shape_choices(i) } else { return false }
+        let rows = e.menu_choices()
         match e.choices.key(rows, key, typing, true, false) {
             .Pick { index } => e.on(rows[index].msg)
             .Close => { e.menu = .Closed }
@@ -87,16 +88,17 @@ fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
     }
     if key == "F3" { e.toggle_stats(); return true }
     if key == "F4" { e.record(); return true }
+    let editing = e.play.is_none() && (e.mode_shown() != .View || e.is_narrow())
     if cmd {
         if key == "o" && e.can_open && e.play.is_none() { e.on(.Open); return true }
         if key == "s" { e.on(.Save); return true }
-        if key == "d" && e.play.is_none() && !typing { e.on(.Copy); return true }
+        if key == "d" && editing && !typing { e.on(.Copy); return true }
         return false
     }
     if e.hold(key, true) { return true }
     if key == "Escape" && e.is_held { e.free_pointer(true); return true }
     if key == "Escape" && e.play.is_some() { e.on(.Play); return true }
-    if !typing && e.play.is_none() && (key == "Delete" || key == "Backspace") { e.on(.Remove); return true }
+    if editing && !typing && (key == "Delete" || key == "Backspace") { e.on(.Remove); return true }
     false
 }
 fn Editor.let_go(mut e: Editor) {
@@ -146,7 +148,7 @@ fn on_level(r: engine.Ray, y: f32) -> Option<engine.V3> {
 fn Editor.press(mut e: Editor, x: f32, y: f32, is_left: bool, pans: bool) {
     if e.play.is_some() { e.free_pointer(false); e.drag = .Orbit; return }
     if pans { e.drag = .Pan; return }
-    if !is_left { e.drag = .Orbit; return }
+    if !is_left || !e.is_narrow() && e.mode_shown() == .View { e.drag = .Orbit; return }
     if e.handle_at(x, y) is .Some(axis) && e.picked is .Some(i) {
         e.drag = .Axis { axis, x, y, from: e.world.objects[i].at }
         return
@@ -155,6 +157,7 @@ fn Editor.press(mut e: Editor, x: f32, y: f32, is_left: bool, pans: bool) {
     let hit = e.index.pick(ray)
     let was = e.picked
     e.pick(hit)
+    if hit.is_some() { e.reveal() }
     e.drag = .Orbit
     if hit is .Some(i) && hit == was {
         let far = e.index.boxes[i].hit(ray) ?? 0.0
@@ -223,12 +226,13 @@ fn Editor.frame(e: Editor, scale: f32) -> gfx.Frame needs { gfx.Trace } {
     gfx.Trace.start("Build scene")
     gfx.Trace.fact("Objects", e.world.objects.len().to_f32())
     let f = gfx.Frame.new(e.window.w.to_u32(), e.window.h.to_u32(), scale)
-    f.clear(BACKGROUND)
+    f.clear(SURROUND)
     let v = e.view()
     let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) { p.acting() } else { .None }
     let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
     if w > 0 && h > 0 && f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting)) {
-        let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([v.x, v.y, v.w, v.h]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})
+        let rect = std.simd.f32x4.from_array([v.x, v.y, v.w, v.h])
+        let _ = f.image(paint.Image { rect, uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip { rect, radii: std.simd.f32x4.splat(CORNER) })
     }
     gfx.Trace.stop()
     f
