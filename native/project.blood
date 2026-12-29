@@ -3,9 +3,17 @@ namespace editor.native
 
 const THEIRS: str = "refs/remotes/origin/main"
 
-struct Errand { folder: str, action: editor.Sync, choice: Option<editor.Side> }
+enum Errand {
+    Sync { folder: str, action: editor.Sync, choice: Option<editor.Side> }
+    Import { folder: str, list: registry.Registry, files: Vec<str> }
+    Preview { folder: str, asset: registry.Asset }
+}
 /// `Clash` names the files both sides changed. Nothing was merged.
-enum Outcome { Done { note: str, reload: bool = false }, Clash { files: Vec<str> }, Failed { why: str } }
+enum Outcome {
+    Preview { folder: str, id: str, picture: Option<paint.Bitmap> }
+    Imported { list: registry.Registry, last: Option<Imported>, note: str }
+    Done { note: str, reload: bool = false }, Clash { files: Vec<str> }, Failed { why: str }
+}
 
 fn lines(text: str) -> Vec<str> { [l.trim().clone() for l in text.split("\n") if !l.trim().is_empty()] }
 /// The files in both lists.
@@ -76,10 +84,19 @@ fn sync_project(folder: str, action: editor.Sync, choice: Option<editor.Side>) -
 }
 
 /// Runs one errand at a time until `asks` closes.
-fn run_project(asks: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>) needs { std.sys.Process } {
+fn run_project(asks: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>) needs { std.sys.Process, std.sys.Fs } {
     let compared = ""
     loop {
-        let Errand { folder, action, choice } = asks.recv() ?? return
+        let job = asks.recv() ?? return
+        let (folder, action, choice) = match move job {
+            .Import { folder, list, files } => { let _ = done.send(import_files(folder, move list, files)); continue }
+            .Preview { folder, asset } => {
+                let picture = read_preview(folder, asset)
+                let _ = done.send(.Preview { folder: move folder, id: asset.id.clone(), picture: move picture })
+                continue
+            }
+            .Sync { folder, action, choice } => (move folder, action, choice)
+        }
         // Never let git walk up to a parent repository or push another branch as main.
         let prefix = here(folder, ["rev-parse", "--show-prefix"])
         let branch = here(folder, ["symbolic-ref", "--short", "HEAD"]) ?? ""

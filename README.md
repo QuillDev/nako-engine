@@ -32,6 +32,8 @@ Replay includes the game interface but not live F3 readings, simulation, audio p
 
 ## Assets
 
+In the Windows or Linux editor, open **Assets** and choose **Import**. Select one or more models (GLB or VRM with embedded textures), textures (PNG or JPEG) or sounds (16-bit WAV at 48 kHz). The editor checks each file, copies it into the project and registers it immediately. Importing doesn't place anything in your scene.
+
 `assets/registry.json` lists every file a scene can use, with an id such as `character.hero.body`, a kind, a name and a file inside `assets`. Scenes name the id, never the file. Files load when a scene first uses them and are let go when nothing does.
 
 ## Try it
@@ -45,7 +47,7 @@ blood build editor.native.main -o build/editor
 build/editor scene.json
 ```
 
-For the browser build (requires Python 3 to package the registered models, and WebGPU or WebGL 2 to run):
+For the browser build (requires Python 3 to package the registered models and textures, and WebGPU or WebGL 2 to run):
 
 ```sh
 ./build-web.sh OUT
@@ -63,7 +65,7 @@ $from = Join-Path $env:TEMP ('nako-engine-' + [guid]::NewGuid()); git clone -q -
 
 On Windows or Linux, click the folder at the top left and select the project's `scene.json`. Linux uses Zenity. The editor remembers your selection. The first time, it looks in the folder it starts in (`Documents\Nako Engine` for the Windows shortcut). A scene path on the command line overrides the last selection.
 
-In **Edit**, choose **Create** in the Scene panel. Search for a cube or a project model by name or asset id. The first part of each id in `assets/registry.json` groups the models in this menu. The starter scene needs no models.
+Choose **Assets** at the top or **Create** in the Scene panel. Search by name or asset id, then click a model preview or the cube to place it. The library keeps models with the same id prefix together. The starter scene needs no models.
 
 Select an object and type a name in **Group** or use the arrow to pick an existing folder. Folders organize the scene without moving objects. **View** gives the scene the whole workspace. On small screens, switch between **Scene**, **View** and **Inspector**.
 

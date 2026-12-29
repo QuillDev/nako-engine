@@ -48,3 +48,25 @@ test "a file that can't load isn't asked for every frame" {
     assert !l.settle("sound.step.stone", false)
     assert l.want(["sound.step.stone"]).load.is_empty() && l.state("sound.step.stone") == .Some(.Failed)
 }
+
+test "import keeps project metadata and won't overwrite a changed or damaged list" {
+    let disk = """
+        {"assets":[{"id":"prop.table.oak","kind":"Model","name":"Table","file":"table.glb","artist":"Studio"}],"version":7}
+        """
+    let (list, _) = Registry.load(disk) ?? (Registry {}, [])
+    let source = Import.from_file("Tile #2 (青).PNG")
+    assert source.is_some()
+    if source is .Some(tile) {
+        let a = tile.asset(1)
+        let written = list.with_asset(disk, a) ?? ""
+        let (saved, bad) = Registry.load(written) ?? (Registry {}, [])
+        assert bad.is_empty() && saved.assets.len() == 2 && saved.assets[0] == list.assets[0]
+        assert saved.assets[1].name == "Tile #2 (青)" && saved.assets[1].kind == .Texture
+        let doc = std.json.Cursor.new(written)
+        assert (doc.u64_or("version", 0) ?? 0) == 7
+        let artist = try { doc.field("assets")?.index(0)?.str_or("artist", "")? }
+        assert artist.ok() == .Some("Studio")
+        assert list.with_asset(disk.replace("Table", "Desk"), a).is_none()
+        assert Registry {}.with_asset(disk.replace("table.glb", "../table.glb"), a).is_none()
+    }
+}

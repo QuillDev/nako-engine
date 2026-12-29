@@ -1,0 +1,93 @@
+/// File work runs on the project worker, not the window thread.
+namespace editor.native
+
+fn read_preview(folder: str, asset: registry.Asset) -> Option<paint.Bitmap> needs { std.sys.Fs } {
+    let file = std.sys.Fs.read_regular_bounded(std.path.join(folder, "assets/${asset.file}"), std.u32.MAX.to_u64()) ?? return .None
+    editor.preview(asset.kind, file.view_of())
+}
+
+fn show_preview(mut e: editor.Editor, mut win: desktop.Window, id: str, move picture: Option<paint.Bitmap>) {
+    if e.shelf.store(id, picture) is .Some(slot) && move picture is .Some(b) { let _ = win.upload(slot, move b) }
+}
+
+struct Imported { asset: registry.Asset, picture: Option<paint.Bitmap>, added: bool }
+struct Refused { why: str }
+
+fn write_new(path: str, bytes: [u8], index: str, old: str, next: str) needs { std.sys.Fs } fails { Refused } {
+    let error = Refused { why: "Couldn't save the asset" }
+    let fd = std.sys.Fs.open(path, .CreateNew) ?? fail error
+    let wrote = try std.sys.Fs.write_all(fd, bytes)
+    let closed = try std.sys.Fs.close(move fd)
+    if wrote.is_ok() && closed.is_ok() && asset_list(index) == .Some(old.clone()) {
+        if (try std.sys.Fs.write_atomic(index, std.bytes.of_str(next))).is_ok() { return }
+    }
+    std.sys.Fs.remove(path) ?? fail Refused { why: "Couldn't remove the incomplete copy" }
+    fail error
+}
+
+fn asset_list(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? return .None) { return .Some("{\"assets\":[]}") }
+    if (std.sys.Fs.lstat(path) ?? return .None).kind != .File { return .None }
+    .Some(std.sys.Fs.read_text(path) ?? return .None)
+}
+
+fn same_file(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    let b = std.sys.Fs.read_regular_bounded_nofollow(path, bytes.len()) ?? return false
+    b.view_of() == bytes
+}
+
+fn bring_in(folder: str, list: registry.Registry, path: str) -> Imported needs { std.sys.Fs } fails { Refused } {
+    let file = std.path.file_name_in(std.path.host_flavor(), path) ?? ""
+    let source = registry.Import.from_file(file) ?? fail Refused { why: "Choose GLB, VRM, PNG, JPEG or WAV" }
+    let bytes = std.sys.Fs.read_regular_bounded(path, std.u32.MAX.to_u64()) ?? fail Refused { why: "Couldn't open $file" }
+    let picture: Option<paint.Bitmap> = .None
+    if source.kind == .Sound {
+        if engine.Clip.read("", bytes.view_of()).is_none() { fail Refused { why: "Use 16-bit WAV at 48 kHz" } }
+    } else {
+        picture = editor.preview(source.kind, bytes.view_of())
+        if picture.is_none() { fail Refused { why: "Couldn't read $file" } }
+    }
+    let dir = std.path.join(folder, "assets")
+    let index = std.path.join(dir, "registry.json")
+    let error = Refused { why: "Couldn't save $file" }
+    std.sys.Fs.make_dir_all(dir) ?? fail error
+    if (std.sys.Fs.lstat(dir) ?? fail error).kind != .Dir { fail error }
+    let changed = Refused { why: "Check the asset list and reopen the project" }
+    let old = asset_list(index) ?? fail changed
+    for a in list.assets {
+        if a.kind == source.kind && std.path.join(dir, a.file) == path {
+            return Imported { asset: a.clone(), picture: move picture, added: false }
+        }
+    }
+    loop (n: u64 = 1) {
+        let a = source.asset(n)
+        let dest = std.path.join(dir, a.file)
+        if list.find(a.id) is .Some(i) {
+            let existing = list.assets[i]
+            if existing.file == a.file && existing.kind == a.kind && same_file(dest, bytes.view_of()) {
+                return Imported { asset: existing.clone(), picture: move picture, added: false }
+            }
+            continue(n + 1)
+        }
+        if std.sys.Fs.exists(dest) ?? fail error { continue(n + 1) }
+        let taken = for other in list.assets { if nako.ui.lower_case(other.file) == a.file { break true } } else { false }
+        if taken { continue(n + 1) }
+        let next = list.with_asset(old, a) ?? fail changed
+        write_new(dest, bytes.view_of(), index, old, next)?
+        return Imported { asset: move a, picture: move picture, added: true }
+    }
+}
+
+fn import_files(folder: str, move list: registry.Registry, files: [str]) -> Outcome needs { std.sys.Fs } {
+    let problem = ""
+    let added = 0u64
+    let last: Option<Imported> = .None
+    for file in files {
+        let got = bring_in(folder, list, file) catch { Refused { why } => { problem = why.clone(); continue } }
+        if got.added { list.assets.push(got.asset.clone()); added += 1 }
+        last = .Some(move got)
+    }
+    let note = if added == 0 { "Already in library" } else { "Imported $added" }
+    if !problem.is_empty() { note = if added == 0 { problem.clone() } else { "Imported $added. $problem" } }
+    .Imported { list: move list, last: move last, note }
+}

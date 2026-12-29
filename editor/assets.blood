@@ -10,7 +10,9 @@ const LOADING: str = "Loading"
 
 pub fn Editor.use_registry(mut e: Editor, text: str) -> Vec<str> fails { std.json.Bad } {
     let (list, bad) = registry.Registry.load(text)?
+    e.shelf = Shelf {}
     e.library.registry = move list
+    if e.mode == .Assets { e.browse(.Model) }
     e.is_checked = false
     bad
 }
@@ -85,6 +87,7 @@ pub fn Editor.reopen(mut e: Editor, move world: engine.World, list: str) -> Vec<
     for a in e.library.registry.assets {
         if a.kind == .Sound && e.library.state(a.id) == .Some(.Ready) { e.noises.push(.Forget { id: a.id.clone() }) }
     }
+    e.shelf = Shelf {}
     e.models = []
     e.library = registry.Library { registry: move assets }
     e.world = move world

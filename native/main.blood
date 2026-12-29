@@ -135,7 +135,9 @@ fn Project.open(p: Project, mut e: editor.Editor, mut win: desktop.Window, start
     }
     let registry = std.path.join(p.folder, "assets/registry.json")
     let list = if std.sys.Fs.exists(registry) ?? return false { std.sys.Fs.read_text(registry) ?? return false } else { "{\"assets\":[]}" }
+    let count = e.shelf.stills.len()
     let free = e.reopen(move world, list) ?? return false
+    for i in 0..count { let _ = win.forget(gfx.PICTURES + i) }
     for f in free {
         for i in 0..f.meshes { let _ = win.mesh(f.mesh + i, gfx.Mesh {}) }
         for i in 0..f.pictures { let _ = win.forget(f.picture + i) }
@@ -185,6 +187,7 @@ fn run(path: Option<str>, home: str, found: std.sync.Channel<Ready>, errands: st
     defer gfx.Log.close(log)
     let wait = false
     let staged = ""
+    let previewing = false
     loop {
         let measuring = e.is_measuring()
         while win.next_with_modifiers(wait) is .Some((event, mods)) {
@@ -228,20 +231,44 @@ fn run(path: Option<str>, home: str, found: std.sync.Channel<Ready>, errands: st
             if nako.platform.replace_program(staged) { return RESTART }
             e.note = "Couldn't update"
         }
+        if e.wants_import {
+            e.wants_import = false
+            if !e.is_busy && e.mode_shown() == .Assets && !e.ask_save {
+                let files = nako.desktop.pick(false) ?? { e.note = "Couldn't open file picker"; [] }
+                if !files.is_empty() {
+                    e.is_busy = true
+                    e.note = "Importing"
+                    let _ = errands.send(.Import { folder: active.folder.clone(), list: e.library.registry.clone(), files: move files })
+                }
+            }
+        }
         if e.wants_sync.take() is .Some((action, choice)) {
             if e.changed && (try std.sys.write_text(active.path, e.saved())).is_err() { e.is_busy = false; e.note = "Couldn't save" }
             else {
                 e.changed = false
                 e.note = match action { .Pull => "Pulling", .Push => "Pushing", .CommitAndSync => "Syncing" }
-                let _ = errands.send(Errand { folder: active.folder.clone(), action, choice })
+                let _ = errands.send(.Sync { folder: active.folder.clone(), action, choice })
             }
         }
         if done.try_recv() is .Ok(came) {
-            e.is_busy = false
-            match came {
-                .Done { note, reload } => { e.note = if !reload || active.open(mut e, mut win) { note.clone() } else { "The project can't be opened" } }
-                .Clash { files } => { e.note = ""; e.clash = files.clone() }
-                .Failed { why } => { e.note = why.clone() }
+            match move came {
+                .Preview { folder, id, picture } => {
+                    previewing = false
+                    if active.folder == folder { show_preview(mut e, mut win, id, move picture) }
+                }
+                .Imported { list, last, note } => {
+                    e.is_busy = false
+                    e.library.registry = move list
+                    if move last is .Some(got) {
+                        let Imported { asset, picture, .. } = got
+                        e.browse(asset.kind, asset.id)
+                        if asset.kind != .Sound { show_preview(mut e, mut win, asset.id, move picture) }
+                    }
+                    e.note = move note
+                }
+                .Done { note, reload } => { e.is_busy = false; e.note = if !reload || active.open(mut e, mut win) { note.clone() } else { "The project can't be opened" } }
+                .Clash { files } => { e.is_busy = false; e.note = ""; e.clash = files.clone() }
+                .Failed { why } => { e.is_busy = false; e.note = why.clone() }
             }
         }
         run_errand(active.folder, mut e, mut win)
@@ -259,7 +286,11 @@ fn run(path: Option<str>, home: str, found: std.sync.Channel<Ready>, errands: st
         for n in move made { let _ = noises.send(move n) }
         let .Some(shown) = shown else { return 3 }
         if e.is_measuring() && shown { e.measure(std.perf.now_ns().to_f64() / 1000000.0, gfx.Log.take(log), win.report(true)) }
-        wait = shown && !e.is_busy && e.play.is_none() && !e.stats.is_on && !scene.wants_frame_now()
+        if !e.is_busy && !previewing && e.next_preview() is .Some(asset) {
+            previewing = true
+            let _ = errands.send(.Preview { folder: active.folder.clone(), asset: asset.clone() })
+        }
+        wait = shown && !previewing && !e.is_busy && e.play.is_none() && !e.stats.is_on && !scene.wants_frame_now()
     }
 }
 

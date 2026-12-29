@@ -67,8 +67,8 @@ fn Outline.follow(mut tree: Outline, picked: Option<u64>, at: nako.ui.Spot, mut 
 fn Editor.draw_objects(mut e: Editor, panel: nako.ui.Spot) {
     let col = e.panel(panel)
     let head = nako.ui.Row { at: col.next(CONTROL) }
-    let add = nako.ui.Button { label: "Create", icon: "M5 12h14M12 5v14", size: 13.0, is_on: e.menu == .Create }
-    e.paper.button(head.last(e.paper.button_width(add, 14.0)), add, .Menu(.Create))
+    let add = nako.ui.Button { label: "Create", icon: "M5 12h14M12 5v14", size: 13.0 }
+    e.paper.button(head.last(e.paper.button_width(add, 14.0)), add, .Workspace(.Assets))
     e.title(head.rest(), "Scene")
     e.paper.text_field(col.next(CONTROL), nako.ui.TextField { key: "scene search", label: "Search scene", text: e.outline.query.clone(), hint: "Search scene", size: 13.0 })
     let at = col.rest()
@@ -105,35 +105,7 @@ fn Editor.draw_objects(mut e: Editor, panel: nako.ui.Spot) {
     }
 }
 
-/// Registry ids start with the asset family. Keep each family together even if files were registered out of order.
-fn Editor.create_choices(e: Editor) -> Vec<nako.ui.Choice<Msg>> {
-    let groups = Map.new<str, Vec<u64>>()
-    let list = e.library.registry.assets.view_of()
-    let names = Set.new<str>()
-    let repeated = Set.new<str>()
-    for i in e.library.registry.search(e.search, .Some(.Model)) {
-        if !names.insert(list[i].name.clone()) { let _ = repeated.insert(list[i].name.clone()) }
-        let id = list[i].id.clone()
-        let end = id.find(".") ?? id.len()
-        groups.push_entry(id[0..end].clone().replace("-", " "), i)
-    }
-    let rows: Vec<nako.ui.Choice<Msg>> = []
-    let want = nako.ui.lower_case(e.search.trim())
-    if "cube".contains(want) || "primitives".contains(want) { rows.push(nako.ui.Choice<Msg> { label: "Cube", group: "Primitives", icon: BOX, msg: .Add { model: "" } }) }
-    for g in 0..groups.len() {
-        let family = groups.keys_view()[g].clone()
-        let group = "${std.text.upper(family[0..1].clone())}${family[1..family.len()].clone()}"
-        for i in groups.values_view()[g] {
-            let a = list[i]
-            let detail = if repeated.contains(a.name) { a.id.clone() } else { "" }
-            rows.push(nako.ui.Choice<Msg> { label: a.name.clone(), detail, group: group.clone(), icon: MODEL, msg: .Add { model: a.id.clone() } })
-        }
-    }
-    rows
-}
-
 fn Editor.menu_choices(e: Editor) -> Vec<nako.ui.Choice<Msg>> {
-    if e.menu == .Create { return e.create_choices() }
     let .Some(i) = e.picked else { return [] }
     if e.menu == .Shapes { return e.shape_choices(i) }
     let group = e.world.objects[i].group
@@ -153,13 +125,7 @@ fn Editor.draw_menu(mut e: Editor) {
     let look = nako.ui.ListLook {}
     let from = e.dropdown
     let panel = nako.ui.ListPanel<Msg> {}
-    if e.menu == .Create {
-        let w = std.f32.min(360.0, e.window.w - 2.0 * GAP)
-        from = nako.ui.spot(GAP, e.workspace().y + GAP, w, CONTROL)
-        panel.search = .Some(nako.ui.TextField { key: "create search", label: "Search objects and models", hint: "Search objects and models", text: e.search.clone(), has_frame: false })
-        panel.search_h = 44.0
-    }
     let at = nako.ui.drop_spot(from, e.window, from.w, nako.ui.list_height(rows, look.row_h), panel.head(), 0.0)
-    e.paper.cover(e.window, if e.menu == .Create { 0.2 } else { 0.0 }, .Menu(.Closed))
+    e.paper.cover(e.window, 0.0, .Menu(.Closed))
     e.paper.list_panel(e.window, at, panel, "choices", rows, look, mut e.choices, mut e.scroll)
 }

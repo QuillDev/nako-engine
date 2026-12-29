@@ -3,12 +3,12 @@ namespace editor
 
 pub enum Msg {
     Typed { key: str, text: str }, Pick { index: u64 }, Workspace(Mode), Fold { group: str }, Group(str), Toggle(Section)
-    ApplyColor, Add { model: str }, Copy, Remove, Menu(Menu), Shape(Option<engine.Collision>)
+    ApplyColor, Import, Browse(registry.Kind), Add { model: str }, Copy, Remove, Menu(Menu), Shape(Option<engine.Collision>)
     Open, SaveFirst, Discard, Save, Play, Figures, Record, Keep, Inside { part: u64 }, Update, Sync(Sync), Resolve(Side), Cancel
 }
 
 @derive(Copy, Eq)
-pub enum Menu { Closed, Shapes, Groups, Color, Create }
+pub enum Menu { Closed, Shapes, Groups, Color }
 
 struct Editor {
     paper: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
@@ -20,7 +20,8 @@ struct Editor {
     menu: Menu = .Closed
     choices: nako.ui.ListState = nako.ui.ListState {}
     color: nako.ui.ColorPicker = nako.ui.ColorPicker {}
-    search: str = ""
+    shelf: Shelf = Shelf {}
+    wants_import: bool = false
     dropdown: nako.ui.Spot = nako.ui.Spot {}
     mode: Mode = .Edit
     outline: Outline = Outline {}
@@ -110,11 +111,7 @@ fn Editor.type_in(mut e: Editor, key: str, text: str) {
         return
     }
     if key == "hex" { e.color.write(text); return }
-    if key == "create search" {
-        e.search = text.clone()
-        e.choices = nako.ui.ListState { seeks: true }
-        return
-    }
+    if key == "create search" { e.filter_assets(text); return }
     let .Some(i) = e.picked else { return }
     let label = if e.typed is .Some(d) { d.label.clone() } else { "" }
     let problem = ""
@@ -157,7 +154,13 @@ fn Editor.on(mut e: Editor, msg: Msg) {
     match msg {
         .Typed { key, text } => e.type_in(key, text)
         .Pick { index } => { e.pick(.Some(index)); if e.is_narrow() { e.mode = .Inspector } }
-        .Workspace(mode) => { e.mode = mode; e.typed = .None }
+        .Workspace(mode) => {
+            e.mode = mode
+            e.typed = .None
+            if mode == .Assets { e.browse(.Model) }
+        }
+        .Browse(kind) => e.browse(kind)
+        .Import => if e.can_open && !e.is_busy && e.mode_shown() == .Assets { e.wants_import = true }
         .Fold { group } => {
             if !e.outline.closed.remove(group) { let _ = e.outline.closed.insert(group.clone()) }
             e.outline.dirty = true
@@ -172,6 +175,7 @@ fn Editor.on(mut e: Editor, msg: Msg) {
             e.menu = .Closed
         }
         .Add { model } => {
+            if e.mode == .Assets { e.mode = .Edit }
             let name = if e.library.registry.find(model) is .Some(i) { e.library.registry.assets[i].name.clone() } else { "Cube" }
             e.add(engine.Object { name, model: model.clone(), at: engine.v3(e.camera.target.x, 0.0, e.camera.target.z) })
         }
@@ -184,7 +188,6 @@ fn Editor.on(mut e: Editor, msg: Msg) {
         .Menu(menu) => {
             if menu == .Color && e.picked is .Some(i) { e.color = nako.ui.ColorPicker.new(e.world.objects[i].color) }
             e.menu = menu
-            e.search = ""
             e.choices = nako.ui.ListState { seeks: true }
         }
         .Shape(shape) => if e.picked is .Some(i) {
@@ -223,8 +226,9 @@ fn Editor.compose(mut e: Editor) needs { gfx.Trace } {
     gfx.Trace.start("Compose")
     let theme = nako.ui.Theme { paper: 0x111113, fill: 0x222226, ..nako.ui.Theme.dark() }
     let mode = e.mode_shown()
-    if mode != .Edit && mode != .Inspector && e.menu != .Create { e.menu = .Closed }
+    if mode != .Edit && mode != .Inspector { e.menu = .Closed }
     e.paper = nako.ui.Paper<Msg> { is_still: e.menu == .Color, text: e.text.clone(), theme, pointer_x: e.pointer_x, pointer_y: e.pointer_y, draft: e.typed.clone(), has_host_marks: e.has_host_marks }
+    e.shelf.visible.clear()
     e.scroll.areas = []
     e.paper.open(e.window)
     e.draw_bar()

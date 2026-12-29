@@ -93,7 +93,8 @@ fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
     }
     if key == "F3" { e.toggle_stats(); return true }
     if key == "F4" { e.record(); return true }
-    let editing = e.play.is_none() && (e.mode_shown() != .View || e.is_narrow())
+    if e.mode_shown() == .Assets && !cmd { return e.asset_key(key, typing) }
+    let editing = e.mode != .Assets && e.play.is_none() && (e.mode_shown() != .View || e.is_narrow())
     if cmd {
         if key == "o" && e.can_open && e.play.is_none() { e.on(.Open); return true }
         if key == "s" { e.on(.Save); return true }
@@ -233,6 +234,7 @@ fn Editor.frame(e: Editor, scale: f32) -> gfx.Frame needs { gfx.Trace } {
     gfx.Trace.fact("Objects", e.world.objects.len().to_f32())
     let f = gfx.Frame.new(e.window.w.to_u32(), e.window.h.to_u32(), scale)
     f.clear(SURROUND)
+    if e.mode_shown() == .Assets { e.shelf.place(mut f) }
     let v = e.view()
     let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) { p.acting() } else { .None }
     let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
