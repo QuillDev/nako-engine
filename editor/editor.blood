@@ -4,7 +4,7 @@ namespace editor
 pub enum Msg {
     Typed { key: str, text: str }, Pick { index: u64 }, Workspace(Mode), Fold { group: str }, Group(str), Toggle(Section)
     Color { rgb: u32 }, Add { model: str }, Copy, Remove, Menu(Menu), Shape(Option<engine.Collision>)
-    Open, SaveFirst, Discard, Save, Play, Figures, Record, Keep, Inside { part: u64 }, Update, Pull, Push, KeepMine, KeepTheirs, Cancel
+    Open, SaveFirst, Discard, Save, Play, Figures, Record, Keep, Inside { part: u64 }, Update, Sync(Sync), Resolve(Side), Cancel
 }
 
 @derive(Copy, Eq)
@@ -67,15 +67,18 @@ struct Editor {
     changed: bool = false
     ask_save: bool = false
     wants_open: bool = false
-    /// Pull or Push is running.
+    /// The editor waits for the project worker before accepting another edit.
     is_busy: bool = false
-    /// Files changed here and in the project. Pull waits for a choice while there are any.
+    /// Keep the original action while the user picks a side for conflicting files.
     clash: Vec<str> = []
-    wants_sync: Option<Sync> = .None
+    sync_action: Sync = .Pull
+    wants_sync: Option<(Sync, Option<Side>)> = .None
 }
 
 @derive(Copy, Eq, Show)
-pub enum Sync { Pull, Push, KeepMine, KeepTheirs }
+pub enum Sync { Pull, Push, CommitAndSync }
+@derive(Copy, Eq, Show)
+pub enum Side { Mine, Theirs }
 
 const COLORS: [(str, u32); 8] = [("Light grey", 0xa1a1aa), ("Dark grey", 0x3f3f46), ("Red", 0xef4444), ("Orange", 0xf97316), ("Yellow", 0xeab308), ("Green", 0x22c55e), ("Blue", 0x3b82f6), ("Pink", 0xec4899)]
 const FIELDS: [(str, str); 7] = [("at 0", "Position X"), ("at 1", "Position Y"), ("at 2", "Position Z"), ("size 0", "Size X"), ("size 1", "Size Y"), ("size 2", "Size Z"), ("turn 0", "Turn")]
@@ -129,7 +132,7 @@ fn Editor.type_in(mut e: Editor, key: str, text: str) {
 }
 
 /// Call one of these after changing the world: `touch` for a single object, `sort_out` for anything else.
-fn Editor.touch(mut e: Editor, i: u64) { e.index.touch(e.world, e.models, i); e.changed = true }
+fn Editor.touch(mut e: Editor, i: u64) { e.index.touch(e.world, e.models, i); e.changed = true; e.note = "" }
 fn Editor.sort_out(mut e: Editor) { e.index = engine.Index.new(e.world, e.models); e.is_checked = false; e.outline.dirty = true }
 
 fn Editor.pick(mut e: Editor, i: Option<u64>) {
@@ -197,19 +200,18 @@ fn Editor.on(mut e: Editor, msg: Msg) {
         .Record => e.record()
         .Keep => { e.wants_recording = true }
         .Update => { e.wants_update = true }
-        .Pull => e.sync(.Pull)
-        .Push => e.sync(.Push)
-        .KeepMine => e.sync(.KeepMine)
-        .KeepTheirs => e.sync(.KeepTheirs)
+        .Sync(action) => e.sync(action, .None)
+        .Resolve(side) => { let action = e.sync_action; e.sync(action, .Some(side)) }
         .Cancel => { e.clash = []; e.ask_save = false }
     }
 }
 
-fn Editor.sync(mut e: Editor, what: Sync) {
-    if e.is_busy { return }
+fn Editor.sync(mut e: Editor, action: Sync, choice: Option<Side>) {
+    if !e.can_sync || e.is_busy || e.play.is_some() { return }
     e.clash = []
     e.is_busy = true
-    e.wants_sync = .Some(what)
+    e.sync_action = action
+    e.wants_sync = .Some((action, choice))
 }
 
 fn Editor.compose(mut e: Editor) needs { gfx.Trace } {
@@ -243,7 +245,7 @@ fn Editor.draw_clash(mut e: Editor) {
         let text = if i == 5 && e.clash.len() > 6 { "and ${e.clash.len() - 5} more" } else { e.clash[i].clone() }
         e.paper.write(nako.ui.spot(body.x, body.y + i.to_f32() * 24.0, body.w, 24.0), e.paper.short(text, 14.0, nako.ui.REGULAR, body.w), nako.ui.Type { size: 14.0, ink: nako.ui.GREY })
     }
-    e.paper.answers(body.x + body.w, body.y + body.h - 38.0, 38.0, [(nako.ui.Button { label: "Use the project's" }, .KeepTheirs), (nako.ui.Button { label: "Keep mine", kind: .Main }, .KeepMine)])
+    e.paper.answers(body.x + body.w, body.y + body.h - 38.0, 38.0, [(nako.ui.Button { label: "Use the project's" }, .Resolve(.Theirs)), (nako.ui.Button { label: "Keep mine", kind: .Main }, .Resolve(.Mine))])
 }
 
 fn shape_name(shape: engine.Collision) -> str {
