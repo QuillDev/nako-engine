@@ -5,6 +5,7 @@ namespace engine
 pub struct Project {
     pub width: u32, pub height: u32, pub start: str
     pub title: str = "Nako Engine"
+    pub components: Vec<Component> = []
     pub scenes: Vec<Scene>
     pub font: Option<BitmapFont> = .None
 }
@@ -44,6 +45,8 @@ pub struct Drag {
 pub struct Layer {
     pub id: str, pub parent: str = "", pub screen: bool = false, pub visible: bool = true, pub enabled: bool = true
     pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0
+    pub component: str = "", pub parts: Vec<PartStyle> = []
+    pub right: Option<f32> = .None, pub bottom: Option<f32> = .None
     pub image: str = "", pub text: str = "", pub color: u32 = 0xffffff
     pub view: Option<View> = .None
     pub hit: Vec<Area> = [], pub drag: Option<Drag> = .None
@@ -140,6 +143,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
     if p.width == 0 || p.width > 16384 || p.height == 0 || p.height > 16384 { fail problem("invalid project dimensions") }
     if p.scene(p.start).is_none() { fail problem("unknown start scene ${p.start}") }
     if p.font is .Some(f) && (f.columns == 0 || f.w == 0 || f.h == 0 || f.advance == 0 || f.chars.is_empty()) { fail problem("invalid bitmap font") }
+    p.compose()?
     for n in 0..p.scenes.len() {
         let s = p.scenes[n]
         if s.id.is_empty() || p.scene(s.id) != .Some(n) { fail problem("empty or duplicate scene ${s.id}") }

@@ -38,6 +38,29 @@ For dialogue, layer a panel, portrait and `text` over a running world, or put th
 
 A layer with `view:{world,actor,...}` places a live 3D world at `x,y,w,h`. Use model objects, not editor cubes. There is one such view per scene, with one animated object named by `actor`. The sky is transparent unless specified. `span` selects orthographic height; zero uses perspective. `play:{clip,from,to}` selects a named GLB animation range. `looping` repeats it. `still` and `hold` select a reduced motion sample and duration. For pointer tracking, `look` names a layer whose center is the origin, `source` a draggable layer. `aim` and `sway` name nodes in the view, `basis` a joint for reorienting the axes, `gain` radians per pixel, `limit` maximum rotations. `blend` is a second sample time in the clip; `weight` controls how much to mix in on focus, hover or drag.
 
+## Components
+
+Define reusable groups in `components` alongside `scenes`. An instance is a layer. It draws its own content first, then its parts, then the next layer. Definitions can nest earlier definitions. A part without a parent follows its instance; `parent` and `beside` inside a definition refer to earlier local parts.
+
+```json
+{
+  "width":320, "height":180, "start":"menu",
+  "components":[
+    {"id":"strip", "layers":[{"id":"button", "right":2, "y":2, "w":16, "h":16, "image":"ui.action.ok"}]},
+    {"id":"panel", "layers":[{"id":"footer", "component":"strip", "right":0, "bottom":0, "h":20}]}
+  ],
+  "scenes":[{"id":"menu", "layers":[
+    {"id":"left", "component":"panel", "w":90, "h":70},
+    {"id":"right", "component":"panel", "x":100, "w":180, "h":110,
+     "parts":[{"id":"footer.button", "image":"ui.action.cancel"}]}
+  ], "events":[{"on":"Click", "target":"right.footer.button", "set":[{"id":"right", "visible":false}]}]}]
+}
+```
+
+On a child, `right` with a fixed `w` pins its right edge that many pixels from its parent's right edge, ignoring `x`. Without `w`, it stretches from `x` to that inset. `bottom` works the same way with `h` and `y`. Give the parent a size on that axis. For a resizable frame, pin fixed corners and stretch only the strips between them.
+
+Use `parts` to override `image`, `text`, `color` or `visible` on an instance. At load, parts become ordinary layers with dotted ids for input, edits and traces. Keep these ids unique. Expansion allows up to 4096 added layers across definitions and scenes. The frame budget still applies.
+
 ## Events
 
 The first `states` entry runs its `set` on arrival. An event applies `set` edits in order, then enters `state` (preserve layers and playback) or `scene` (fresh layers and clocks). Only explicit links change scenes. Edits name a layer by `id`; missing fields stay unchanged. Use `x,y` to place or `dx,dy` to move, `text` for dialogue, `image` to swap assets, `visible` to reveal a group, `play` to start an animation. Local bindings take priority over scene bindings. For the same input and target the first matching binding wins.
