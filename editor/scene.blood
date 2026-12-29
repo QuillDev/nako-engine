@@ -143,6 +143,12 @@ fn Editor.menu_choices(e: Editor) -> Vec<nako.ui.Choice<Msg>> {
 }
 
 fn Editor.draw_menu(mut e: Editor) {
+    e.scroll.areas = []
+    if e.menu == .Color {
+        e.paper.is_still = false
+        e.paper.color_popup(e.window, e.dropdown, "hex", mut e.color, nako.ui.ColorActions<Msg> { close: .Menu(.Closed), apply: .ApplyColor })
+        return
+    }
     let rows = e.menu_choices()
     let look = nako.ui.ListLook {}
     let from = e.dropdown
@@ -154,7 +160,6 @@ fn Editor.draw_menu(mut e: Editor) {
         panel.search_h = 44.0
     }
     let at = nako.ui.drop_spot(from, e.window, from.w, nako.ui.list_height(rows, look.row_h), panel.head(), 0.0)
-    e.scroll.areas = []
     e.paper.cover(e.window, if e.menu == .Create { 0.2 } else { 0.0 }, .Menu(.Closed))
     e.paper.list_panel(e.window, at, panel, "choices", rows, look, mut e.choices, mut e.scroll)
 }

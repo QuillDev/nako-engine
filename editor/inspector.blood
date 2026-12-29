@@ -62,10 +62,10 @@ fn Editor.draw_details(mut e: Editor, panel: nako.ui.Spot) {
         if !o.model.is_empty() { turn = body.next(CONTROL) }
     }
     let appearance = nako.ui.Spot {}
-    let swatches = nako.ui.Spot {}
+    let color = nako.ui.Spot {}
     if o.model.is_empty() {
         appearance = body.next(48.0)
-        if !e.folded.contains(.Appearance) { swatches = body.next(CONTROL) }
+        if !e.folded.contains(.Appearance) { color = body.next(CONTROL) }
     }
     let physics = body.next(48.0)
     let collision = nako.ui.Spot {}
@@ -89,10 +89,10 @@ fn Editor.draw_details(mut e: Editor, panel: nako.ui.Spot) {
     }
     if appearance.h > 0.0 {
         e.section(up(appearance, moved.y), .Appearance, "Appearance", "M12 2Q4 12 5 16a7 7 0 0 0 14 0Q20 12 12 2Z")
-        if swatches.h > 0.0 {
-            let picked = COLORS.len()
-            for j in 0..COLORS.len() { if COLORS[j].1 == o.color { picked = j } }
-            e.paper.swatches(up(swatches, moved.y), "Color", COLORS, picked, { (j: u64) -> Msg => .Color { rgb: COLORS[j].1 } })
+        if color.h > 0.0 {
+            let drop = e.property(up(color, moved.y), "Color")
+            e.paper.dropdown(drop, nako.ui.Dropdown { label: "Color", text: nako.ui.color_hex(o.color), swatch: .Some(o.color), size: 13.0, is_open: e.menu == .Color }, .Menu(.Color))
+            if e.menu == .Color { e.dropdown = drop }
         }
     }
     e.section(up(physics, moved.y), .Physics, "Physics", "M4 21h16M12 2a7 7 0 1 0 0 14 7 7 0 1 0 0-14")

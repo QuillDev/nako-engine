@@ -3,12 +3,12 @@ namespace editor
 
 pub enum Msg {
     Typed { key: str, text: str }, Pick { index: u64 }, Workspace(Mode), Fold { group: str }, Group(str), Toggle(Section)
-    Color { rgb: u32 }, Add { model: str }, Copy, Remove, Menu(Menu), Shape(Option<engine.Collision>)
+    ApplyColor, Add { model: str }, Copy, Remove, Menu(Menu), Shape(Option<engine.Collision>)
     Open, SaveFirst, Discard, Save, Play, Figures, Record, Keep, Inside { part: u64 }, Update, Sync(Sync), Resolve(Side), Cancel
 }
 
 @derive(Copy, Eq)
-pub enum Menu { Closed, Shapes, Groups, Create }
+pub enum Menu { Closed, Shapes, Groups, Color, Create }
 
 struct Editor {
     paper: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
@@ -19,6 +19,7 @@ struct Editor {
     scroll: nako.ui.Scrolls = nako.ui.Scrolls {}
     menu: Menu = .Closed
     choices: nako.ui.ListState = nako.ui.ListState {}
+    color: nako.ui.ColorPicker = nako.ui.ColorPicker {}
     search: str = ""
     dropdown: nako.ui.Spot = nako.ui.Spot {}
     mode: Mode = .Edit
@@ -80,7 +81,6 @@ pub enum Sync { Pull, Push, CommitAndSync }
 @derive(Copy, Eq, Show)
 pub enum Side { Mine, Theirs }
 
-const COLORS: [(str, u32); 8] = [("Light grey", 0xa1a1aa), ("Dark grey", 0x3f3f46), ("Red", 0xef4444), ("Orange", 0xf97316), ("Yellow", 0xeab308), ("Green", 0x22c55e), ("Blue", 0x3b82f6), ("Pink", 0xec4899)]
 const FIELDS: [(str, str); 7] = [("at 0", "Position X"), ("at 1", "Position Y"), ("at 2", "Position Z"), ("size 0", "Size X"), ("size 1", "Size Y"), ("size 2", "Size Z"), ("turn 0", "Turn")]
 
 fn value(o: engine.Object, field: str) -> f32 {
@@ -109,6 +109,7 @@ fn Editor.type_in(mut e: Editor, key: str, text: str) {
         e.scroll.set("objects", nako.ui.Offset {})
         return
     }
+    if key == "hex" { e.color.write(text); return }
     if key == "create search" {
         e.search = text.clone()
         e.choices = nako.ui.ListState { seeks: true }
@@ -166,7 +167,10 @@ fn Editor.on(mut e: Editor, msg: Msg) {
             if e.folded.contains(section) { e.folded = [one for one in e.folded if one != section] }
             else { e.folded.push(section) }
         }
-        .Color { rgb } => if e.picked is .Some(i) { e.world.objects[i].color = rgb; e.touch(i) }
+        .ApplyColor => if e.menu == .Color && e.picked is .Some(i) && e.color.rgb() is .Some(rgb) {
+            if e.world.objects[i].color != rgb { e.world.objects[i].color = rgb; e.touch(i) }
+            e.menu = .Closed
+        }
         .Add { model } => {
             let name = if e.library.registry.find(model) is .Some(i) { e.library.registry.assets[i].name.clone() } else { "Cube" }
             e.add(engine.Object { name, model: model.clone(), at: engine.v3(e.camera.target.x, 0.0, e.camera.target.z) })
@@ -178,6 +182,7 @@ fn Editor.on(mut e: Editor, msg: Msg) {
         }
         .Remove => if e.picked is .Some(i) { let _ = try e.world.objects.remove(i); e.changed = true; e.sort_out(); e.pick(.None) }
         .Menu(menu) => {
+            if menu == .Color && e.picked is .Some(i) { e.color = nako.ui.ColorPicker.new(e.world.objects[i].color) }
             e.menu = menu
             e.search = ""
             e.choices = nako.ui.ListState { seeks: true }
@@ -217,7 +222,9 @@ fn Editor.sync(mut e: Editor, action: Sync, choice: Option<Side>) {
 fn Editor.compose(mut e: Editor) needs { gfx.Trace } {
     gfx.Trace.start("Compose")
     let theme = nako.ui.Theme { paper: 0x111113, fill: 0x222226, ..nako.ui.Theme.dark() }
-    e.paper = nako.ui.Paper<Msg> { text: e.text.clone(), theme, pointer_x: e.pointer_x, pointer_y: e.pointer_y, draft: e.typed.clone(), has_host_marks: e.has_host_marks }
+    let mode = e.mode_shown()
+    if mode != .Edit && mode != .Inspector && e.menu != .Create { e.menu = .Closed }
+    e.paper = nako.ui.Paper<Msg> { is_still: e.menu == .Color, text: e.text.clone(), theme, pointer_x: e.pointer_x, pointer_y: e.pointer_y, draft: e.typed.clone(), has_host_marks: e.has_host_marks }
     e.scroll.areas = []
     e.paper.open(e.window)
     e.draw_bar()

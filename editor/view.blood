@@ -76,6 +76,11 @@ fn Editor.lean(mut e: Editor, right: f32, ahead: f32) {
 }
 /// Does what a key is for. False leaves it to a field or a button.
 fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
+    if e.menu == .Color {
+        if key == "Escape" { e.menu = .Closed; return true }
+        if key == "Enter" && typing { e.on(.ApplyColor); return true }
+        return false
+    }
     if e.menu != .Closed {
         let rows = e.menu_choices()
         match e.choices.key(rows, key, typing, true, false) {
@@ -102,6 +107,7 @@ fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
     false
 }
 fn Editor.let_go(mut e: Editor) {
+    e.color.up()
     e.drag = .None
     if e.play.take() is .Some(own) { let p = move own; p.let_go(); e.play = .Some(move p) }
 }

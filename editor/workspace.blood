@@ -69,7 +69,7 @@ fn Editor.draw_panels(mut e: Editor) {
     if mode == .Edit || mode == .Inspector {
         let w = if mode == .Edit { RIGHT } else { at.w }
         e.draw_details(nako.ui.spot(at.x + at.w - w, at.y, w, at.h))
-    } else if e.menu == .Shapes || e.menu == .Groups { e.menu = .Closed }
+    }
     e.paper.problem_tip(e.window)
 }
 
