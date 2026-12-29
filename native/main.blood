@@ -13,13 +13,13 @@ fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.
             match phase {
                 .Down => {
                     if e.is_busy { return }
-                    if e.clash.is_empty() && !e.shapes_open && e.view().has(a, b) && !e.is_on_stats(a, b) {
+                    if e.clash.is_empty() && !e.ask_save && e.menu == .Closed && e.view().has(a, b) && !e.is_on_stats(a, b) {
                         scene.input(mut e, ui.Input.Focus { id: ui.NO_KEY })
                         e.press(a, b, button == left, button == middle || button == left && m.shift)
                     } else if button == left { scene.input(mut e, ui.Input.Down { x: a, y: b }) }
                 }
                 .Up => { e.drag = .None; if button == left { scene.input(mut e, ui.Input.Up { x: a, y: b }) } }
-                .Move | .Enter => { e.shapes.has_moved = true; if e.drag is .None { scene.input(mut e, ui.Input.Move { x: a, y: b }) } else { e.drag_to(a, b, was) } }
+                .Move | .Enter => { e.choices.has_moved = true; if e.drag is .None { scene.input(mut e, ui.Input.Move { x: a, y: b }) } else { e.drag_to(a, b, was) } }
                 .Leave => scene.input(mut e, ui.Input.Move { x: -1.0, y: -1.0 })
                 .Cancel => { e.drag = .None; scene.input(mut e, ui.Input.Cancel) }
                 .Other => ()
@@ -28,7 +28,8 @@ fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.
         .Focus { active: false } => { e.let_go(); e.free_pointer(true); scene.input(mut e, ui.Input.Cancel) }
         .Scroll { x, y, dx, dy, .. } => {
             let (a, b) = (x.to_f32() / scale, y.to_f32() / scale)
-            if e.view().has(a, b) { e.zoom(dy.to_f32()) } else { let _ = e.scroll.wheel(a, b, dx.to_f32() * 48.0, dy.to_f32() * 48.0) }
+            if e.ask_save { return }
+            if e.menu == .Closed && e.view().has(a, b) { e.zoom(dy.to_f32()) } else { let _ = e.scroll.wheel(a, b, dx.to_f32() * 48.0, dy.to_f32() * 48.0) }
         }
         .Key { phase, .. } => {
             if win.shift(event) is .Some(is_down) { let _ = e.hold("Shift", is_down); return }
@@ -40,7 +41,7 @@ fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.
             let is_mac = std.os.target() is .MacOs
             let mods = ui.Mods { shift: m.shift, ctrl: is_mac && m.control, opt: m.alt, cmd: if is_mac { m.meta } else { m.control } }
             if e.is_busy { return }
-            if !e.clash.is_empty() { if word == "Escape" { e.clash = [] }; return }
+            if !e.clash.is_empty() || e.ask_save { if word == "Escape" { e.on(.Cancel) }; return }
             if e.key(word, mods.cmd, !panels.field(scene, scene.focused()).is_empty()) { return }
             if key is .Some(k) { scene.input(mut e, ui.Input.Key { key: panels.named(k).1, mods }) }
             else if mods.cmd && letter is .Some(ch) { scene.input(mut e, ui.Input.Key { key: .Char { ch }, mods }) }
@@ -52,14 +53,14 @@ fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.
 }
 
 /// Reads the files the scene needs and frees what it stopped using.
-fn run_errand(mut e: editor.Editor, mut win: desktop.Window) needs { std.sys.Fs, std.sys.Stdio } {
+fn run_errand(folder: str, mut e: editor.Editor, mut win: desktop.Window) needs { std.sys.Fs, std.sys.Stdio } {
     let todo = e.errand()
     for f in todo.free {
         for i in 0..f.meshes { let _ = win.mesh(f.mesh + i, gfx.Mesh {}) }
         for i in 0..f.pictures { let _ = win.forget(f.picture + i) }
     }
     for a in todo.load {
-        let file = std.sys.Fs.read("assets/${a.file}") ?? { std.sys.Stdio.eprintln("assets/${a.file} can't be opened"); e.lose(a.id, "${a.name} couldn't load"); continue }
+        let file = std.sys.Fs.read(std.path.join(folder, "assets/${a.file}")) ?? { std.sys.Stdio.eprintln("assets/${a.file} can't be opened"); e.lose(a.id, "${a.name} couldn't load"); continue }
         if a.kind == .Sound { if !e.hear(a.id, file) { std.sys.Stdio.eprintln("${a.file}: ${e.status}") }; continue }
         let .Some(got) = e.arrive(a.id, file) else { std.sys.Stdio.eprintln("${a.file}: ${e.status}"); continue }
         let editor.Arrived { at, meshes, pictures, fine } = got
@@ -110,30 +111,51 @@ fn step(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.Win
     .Some(shown.is_some())
 }
 
-fn read_assets() -> Option<str> needs { std.sys.Fs } {
-    // A new project folder has no assets yet.
-    if std.sys.Fs.exists("assets/registry.json") ?? false { (try std.sys.Fs.read_text("assets/registry.json")).ok() } else { .Some("{\"assets\":[]}") }
+/// A scene and everything it can read or write share one directory.
+struct Project { path: str, folder: str }
+
+fn project(path: str) -> Project {
+    let folder = std.path.parent_in(std.path.host_flavor(), path) ?? ""
+    Project { path: path.clone(), folder: if folder.is_empty() { "." } else { folder } }
 }
 
-/// Shows the scene and assets that are in the folder now. False when they can't be read.
-fn reopen(path: str, mut e: editor.Editor, mut win: desktop.Window) -> bool needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(path) ?? return false
-    let world = engine.World.load(text) ?? return false
-    let list = read_assets() ?? return false
+/// Replace the active scene only after both files have been read and decoded.
+fn Project.open(p: Project, mut e: editor.Editor, mut win: desktop.Window, starter: bool = false) -> bool needs { std.sys.Fs } {
+    let exists = std.sys.Fs.exists(p.path) ?? return false
+    let world = if starter && !exists { editor.sample() } else {
+        let text = std.sys.Fs.read_text(p.path) ?? return false
+        if (try std.json.Cursor.new(text).field("objects")).is_err() { return false }
+        engine.World.load(text) ?? return false
+    }
+    let registry = std.path.join(p.folder, "assets/registry.json")
+    let list = if std.sys.Fs.exists(registry) ?? return false { std.sys.Fs.read_text(registry) ?? return false } else { "{\"assets\":[]}" }
     let free = e.reopen(move world, list) ?? return false
     for f in free {
         for i in 0..f.meshes { let _ = win.mesh(f.mesh + i, gfx.Mesh {}) }
         for i in 0..f.pictures { let _ = win.forget(f.picture + i) }
     }
+    let name = std.path.file_name_in(std.path.host_flavor(), p.path) ?? ""
+    e.project = if name == "scene.json" { std.path.file_name_in(std.path.host_flavor(), p.folder) ?? "" } else { name.clone() }
+    e.can_sync = exists && name == "scene.json" && (std.sys.Fs.exists(std.path.join(p.folder, ".git")) ?? false)
     true
 }
 
-fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>, orders: std.sync.Channel<engine.Order>, moments: std.sync.Channel<engine.Moment>, noises: std.sync.Channel<engine.Noise>) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
-    let e = editor.Editor { has_sound: true }
-    if std.sys.Fs.exists(path) ?? false {
-        let text = std.sys.Fs.read_text(path) ?? { std.sys.Stdio.eprintln("$path can't be opened"); return 1 }
-        e.world = engine.World.load(text) ?? { std.sys.Stdio.eprintln("$path isn't a scene"); return 1 }
-    } else { e.world = editor.sample() }
+fn choose(mut current: Project, mut e: editor.Editor, mut win: desktop.Window, home: str) needs { std.sys.Fs, std.sys.Process, nako.desktop.Dialogs } {
+    let files = nako.desktop.pick(false) ?? { e.note = "Couldn't open file picker"; return }
+    if files.is_empty() { return }
+    if files.len() != 1 || !files[0].ends_with(".json") { e.note = "Choose a scene JSON file"; return }
+    let next = project(files[0])
+    if !next.open(mut e, mut win) { e.note = "Couldn't open project"; return }
+    e.note = ""
+    e.camera = engine.Camera {}
+    e.stats = engine.Stats {}
+    e.profile = engine.Profile {}
+    if (try std.sys.Fs.make_dir_all(home)).is_err() || (try std.sys.write_text(std.path.join(home, "last-project"), next.path)).is_err() { e.note = "Couldn't remember project" }
+    current = next
+}
+
+fn run(path: Option<str>, home: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>, orders: std.sync.Channel<engine.Order>, moments: std.sync.Channel<engine.Moment>, noises: std.sync.Channel<engine.Noise>) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, nako.desktop.Dialogs, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let e = editor.Editor { has_sound: true, can_open: std.os.target() is .Windows || std.os.target() is .Linux }
     let win = desktop.Window.open("Nako Engine", 1280, 800) ?? { std.sys.Stdio.eprintln("The window couldn't open"); return 1 }
     defer desktop.Window.close(move win)
     let picture = nako.platform.built_in("INTER.PNG") ?? std.sys.Fs.read("nako-native/window/panels/inter.png") ?? []
@@ -142,11 +164,14 @@ fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Erra
     e.text = text
     let _ = win.mesh(engine.CUBE, engine.cube())
     let _ = win.mesh(engine.PATCH, engine.patch())
-    let list = read_assets() ?? { std.sys.Stdio.eprintln("assets/registry.json can't be opened"); return 2 }
-    e.has_project = path == "scene.json"
-    let bad = e.use_registry(list) ?? { std.sys.Stdio.eprintln("assets/registry.json isn't a list of assets"); return 2 }
-    for id in bad { std.sys.Stdio.eprintln("assets/registry.json: $id can't be used") }
-    e.sort_out()
+    let fallback = std.path.join(std.path.resolve(".") ?? ".", "scene.json")
+    let active = project(path ?? fallback)
+    let restored = false
+    if path.is_none() && (try std.sys.Fs.read_text(std.path.join(home, "last-project"))).ok() is .Some(last) && std.path.is_abs_in(std.path.host_flavor(), last) {
+        let previous = project(last)
+        if previous.open(mut e, mut win) { active = previous; restored = true } else { e.note = "Last project unavailable" }
+    }
+    if !restored && !active.open(mut e, mut win, true) { std.sys.Stdio.eprintln("Couldn't open ${active.path}"); return 1 }
     let scene = ui.Scene.open<editor.Msg>(1024, e.window.w, e.window.h)
     let shell = ui.Window.headless(.Dark)
     let last = std.perf.now_ns()
@@ -163,7 +188,6 @@ fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Erra
             // A field reads its text from the last layout, so each key needs its own.
             if event is .Key { .. } || event is .Text { .. } { provide { gfx.Trace.Off } { update(mut scene, mut e, mut shell) } }
         }
-        if measuring && !e.is_measuring() { let _ = win.report(false) }
         let .Some((w, h)) = win.size() else { wait = true; continue }
         let scale = win.scale()
         e.scale = scale
@@ -177,14 +201,19 @@ fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Erra
         e.look(dx / scale, dy / scale)
         if e.wants_save {
             e.wants_save = false
-            let saved = try std.sys.write_text(path, e.saved())
-            e.note = if saved.is_ok() { "Saved" } else { "Couldn't save" }
+            if (try std.sys.write_text(active.path, e.saved())).is_ok() { e.changed = false; e.note = "Saved" }
+            else { e.wants_open = false; e.note = "Couldn't save" }
         }
+        if e.wants_open {
+            e.wants_open = false
+            if !e.is_busy && e.play.is_none() { choose(mut active, mut e, mut win, home) }
+        }
+        if measuring && !e.is_measuring() { let _ = win.report(false) }
         if e.wants_recording {
             e.wants_recording = false
             let _ = win.wait()
             e.profile.complete(win.report(e.is_measuring()))
-            let saved = try std.sys.write_text("profile.json", e.recording("Desktop"))
+            let saved = try std.sys.write_text(std.path.join(active.folder, "profile.json"), e.recording("Desktop"))
             e.note = if saved.is_ok() { "Saved as profile.json" } else { "Couldn't save" }
         }
         if found.try_recv() is .Ok(next) { e.update = next.version.clone(); staged = next.path.clone() }
@@ -195,24 +224,23 @@ fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Erra
         }
         if e.wants_sync is .Some(what) {
             e.wants_sync = .None
-            // A scene nobody touched mustn't clash with the project's on the first Pull.
-            let is_new = !(std.sys.Fs.exists(path) ?? false) && what != .Push && e.is_untouched()
-            if !is_new && (try std.sys.write_text(path, e.saved())).is_err() { e.is_busy = false; e.note = "Couldn't save" }
+            if e.changed && (try std.sys.write_text(active.path, e.saved())).is_err() { e.is_busy = false; e.note = "Couldn't save" }
             else {
+                e.changed = false
                 e.note = if what == .Push { "Pushing" } else { "Pulling" }
-                let _ = errands.send(match what { .Pull => .Pull { side: .None }, .KeepMine => .Pull { side: .Some(.Mine) }, .KeepTheirs => .Pull { side: .Some(.Theirs) }, .Push => .Push })
+                let _ = errands.send(Errand { folder: active.folder.clone(), action: what })
             }
         }
         if done.try_recv() is .Ok(came) {
             e.is_busy = false
             match came {
                 .Pushed => { e.note = "Pushed" }
-                .Pulled => { e.note = if reopen(path, mut e, mut win) { "Pulled" } else { "The project can't be opened" } }
+                .Pulled => { e.note = if active.open(mut e, mut win) { "Pulled" } else { "The project can't be opened" } }
                 .Clash { files } => { e.note = ""; e.clash = files.clone() }
                 .Failed { why } => { e.note = why.clone() }
             }
         }
-        run_errand(mut e, mut win)
+        run_errand(active.folder, mut e, mut win)
         let now = std.perf.now_ns()
         // A long pause counts as a short one, so nothing jumps.
         let dt = std.f32.min((now - last).to_f32() / 1000000000.0, 0.05)
@@ -234,7 +262,7 @@ fn run(path: str, found: std.sync.Channel<Ready>, errands: std.sync.Channel<Erra
 /// What `run` returns when the new build should take over.
 const RESTART: u8 = 75
 
-fn start(path: str) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks } {
+fn start(path: Option<str>) -> u8 needs { desktop.Host, nako.desktop.Dialogs, gfx.Driver, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks } {
     let version = built_version()
     let home = std.path.join(nako.platform.config_root(), "NakoEngine")
     let asks = std.sync.Channel.new<Ask>(4)
@@ -249,7 +277,7 @@ fn start(path: str) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, n
         let watcher = fork { if !version.is_empty() { watch_updates(version, home, asks, found) } }
         let game = fork { engine.run_games(orders, moments) }
         let sound = fork { engine.native.run_sound(noises) }
-        let code = run(path, found, errands, done, orders, moments, noises)
+        let code = run(path, home, found, errands, done, orders, moments, noises)
         noises.close()
         orders.close()
         asks.close()
@@ -273,8 +301,8 @@ fn start(path: str) -> u8 needs { desktop.Host, gfx.Driver, nako.platform.Win, n
 
 pub fn main() -> u8 {
     provide { std.Unsafe } {
-        provide { desktop.Host, std.sys.Host, std.tasks.PoolTasks, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse } {
-            let path = std.sys.Env.arg(0) ?? "scene.json"
+        provide { desktop.Host, nako.desktop.Dialogs, std.sys.Host, std.tasks.PoolTasks, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse } {
+            let path = std.sys.Env.arg(0)
             // The one place that picks what draws.
             if std.os.target() is .MacOs { provide { metal.Renderer } { start(path) } } else { provide { vulkan.Renderer } { start(path) } }
         }

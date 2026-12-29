@@ -48,10 +48,10 @@ test "the drawn position and the clicked position agree" {
 }
 
 test "a saved scene loads the same" {
-    let w = World { objects: [Object { name: "Wall", at: v3(1.5, 0.0, -2.0), size: v3(4.0, 2.0, 0.5), color: 0x336699, is_solid: false }, Object { name: "Nako", model: "nako", turn: 45.0 }] }
+    let w = World { objects: [Object { name: "Wall", at: v3(1.5, 0.0, -2.0), size: v3(4.0, 2.0, 0.5), color: 0x336699, is_solid: false }, Object { name: "Hero", model: "hero", turn: 45.0 }] }
     let back = World.load(w.save())?
     assert back.objects.len() == 2 && back.objects[0].at == w.objects[0].at && back.objects[0].color == 0x336699
-    assert !back.objects[0].is_solid && back.objects[1].model == "nako" && back.objects[1].turn == 45.0
+    assert !back.objects[0].is_solid && back.objects[1].model == "hero" && back.objects[1].turn == 45.0
 }
 
 test "a place that starts at its corner is boxed where it lies, also when it is turned" {

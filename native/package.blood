@@ -14,6 +14,7 @@ Package {
         // Windows also links the kit's live resize callback.
         Dep { name: "host", allow_ffi: true }
         Dep { name: "desktop", allow_ffi: true }
+        Dep { name: "nako.desktop", allow_ffi: true }
         Dep { name: "vulkan", allow_ffi: true }
         Dep { name: "metal", allow_ffi: true }
         Dep { name: "nako.platform", allow_ffi: true }

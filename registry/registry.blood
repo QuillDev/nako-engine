@@ -4,7 +4,7 @@ namespace registry
 @derive(Copy, Eq, Show, std.Json)
 pub enum Kind { Model, Sound, Texture, Material, Animation }
 
-/// `id` has three or more parts, such as "character.nako.body". `file` is where it lies, from the assets folder.
+/// `id` has three or more parts, such as "character.hero.body". `file` is where it lies, from the assets folder.
 @derive(Eq, Show, std.Json)
 pub struct Asset { pub id: str, pub kind: Kind, pub name: str, pub file: str }
 

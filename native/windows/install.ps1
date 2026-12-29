@@ -7,7 +7,7 @@
     if (Get-Process -Name NakoEngine -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
         throw 'Close Nako Engine and run the command again.'
     }
-    # Scenes and assets are read from the folder the editor starts in.
+    # Start here until the user chooses a project.
     $project = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Nako Engine'
     New-Item -ItemType Directory -Force -Path $dir, $project | Out-Null
     Copy-Item -LiteralPath (Join-Path $from 'NakoEngine.exe') -Destination $exe -Force

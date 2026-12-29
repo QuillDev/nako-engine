@@ -2,7 +2,7 @@ namespace registry
 
 priv fn some() -> Registry {
     Registry { assets: [
-        Asset { id: "character.nako.body", kind: .Model, name: "Nako", file: "nako.vrm" }
+        Asset { id: "character.hero.body", kind: .Model, name: "Hero", file: "hero.vrm" }
         Asset { id: "sound.step.stone", kind: .Sound, name: "Stone footstep", file: "sounds/stone.mp3" },
     ] }
 }
@@ -19,25 +19,25 @@ test "an asset needs its own dotted id, a name and a file inside the folder" {
 
 test "search finds part of an id or a name, whatever the case" {
     let r = some()
-    assert r.search("NAKO", .None) == [0] && r.search("foot", .None) == [1] && r.search("step.st", .None) == [1]
-    assert r.search("", .None) == [0, 1] && r.search("", .Some(.Sound)) == [1] && r.search("nkao", .None).is_empty()
+    assert r.search("HERO", .None) == [0] && r.search("foot", .None) == [1] && r.search("step.st", .None) == [1]
+    assert r.search("", .None) == [0, 1] && r.search("", .Some(.Sound)) == [1] && r.search("hreo", .None).is_empty()
 }
 
 test "a saved list comes back, without the entries that can't be used" {
     let r = some()
     r.assets.push(r.assets[0].clone())
     let (back, bad) = Registry.load(r.save()) ?? (Registry {}, [])
-    assert back.assets == some().assets && bad == ["character.nako.body"]
+    assert back.assets == some().assets && bad == ["character.hero.body"]
 }
 
 test "files load when the scene first uses them and go when it stops" {
     let l = Library { registry: some() }
-    let first = l.want(["character.nako.body", "character.nako.body", "not.a.thing"])
-    assert first.load.len() == 1 && first.load[0].file == "nako.vrm" && first.missing == ["not.a.thing"]
-    assert l.want(["character.nako.body"]).load.is_empty()
-    assert l.settle("character.nako.body", true) && l.state("character.nako.body") == .Some(.Ready)
+    let first = l.want(["character.hero.body", "character.hero.body", "not.a.thing"])
+    assert first.load.len() == 1 && first.load[0].file == "hero.vrm" && first.missing == ["not.a.thing"]
+    assert l.want(["character.hero.body"]).load.is_empty()
+    assert l.settle("character.hero.body", true) && l.state("character.hero.body") == .Some(.Ready)
     let next = l.want(["sound.step.stone"])
-    assert next.drop == ["character.nako.body"] && next.load.len() == 1 && next.load[0].id == "sound.step.stone"
+    assert next.drop == ["character.hero.body"] && next.load.len() == 1 && next.load[0].id == "sound.step.stone"
     // It stopped being used before it came.
     assert l.want([]).drop.is_empty() && !l.settle("sound.step.stone", true) && l.state("sound.step.stone").is_none()
 }
