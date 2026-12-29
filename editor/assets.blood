@@ -1,4 +1,4 @@
-/// Keeps the models the scene uses loaded, and no others.
+/// Holds the models used by the scene and the current preview.
 namespace editor
 
 /// What the host has to do: read these files, and free these slots.
@@ -6,13 +6,15 @@ pub struct Errand { pub load: Vec<registry.Asset> = [], pub free: Vec<engine.Slo
 /// What the host gives the renderer. `fine` is whether the pictures need smaller copies for far away.
 pub struct Arrived { pub at: engine.Slots, pub meshes: Vec<gfx.Mesh>, pub pictures: Vec<paint.Bitmap>, pub fine: bool }
 
-const LOADING: str = "Loading"
+fn Editor.locked(e: Editor) -> bool { e.is_busy || e.shelf.batch.running() }
 
 pub fn Editor.use_registry(mut e: Editor, text: str) -> Vec<str> fails { std.json.Bad } {
     let (list, bad) = registry.Registry.load(text)?
     e.shelf = Shelf {}
+    e.waiting_for_list = false
     e.library.registry = move list
-    if e.mode == .Assets { e.browse(.Model) }
+    e.opening = true
+    e.status = ""
     e.is_checked = false
     bad
 }
@@ -27,6 +29,7 @@ pub fn Editor.errand(mut e: Editor) -> Errand {
         if !registry.is_id(e.world.objects[i].model) && e.library.registry.of_file(e.world.objects[i].model) is .Some(id) { e.world.objects[i].model = id }
         if !ids.contains(e.world.objects[i].model) { ids.push(e.world.objects[i].model.clone()) }
     }
+    if e.shelf.draft is .Some(o) && !o.model.is_empty() { ids.push(o.model.clone()) }
     if e.has_sound {
         for s in e.world.sounds { ids.push(s.sound.clone()) }
         for s in e.world.steps { ids.append_cloned(s.sounds) }
@@ -38,28 +41,32 @@ pub fn Editor.errand(mut e: Editor) -> Errand {
         out.free.push(e.models[i].slots())
         let _ = try e.models.remove(i)
     }
-    e.sort_out()
     e.is_checked = true
     e.stop_waiting()
     out
 }
-fn Editor.stop_waiting(mut e: Editor) { if e.status == LOADING && !e.library.is_loading() { e.status = "" } }
+fn Editor.stop_waiting(mut e: Editor) { if e.opening && !e.waiting_for_list && !e.library.is_loading() { e.opening = false } }
 
 /// Call this with each file. Nothing comes back when the scene stopped using it or it can't be read.
 pub fn Editor.arrive(mut e: Editor, id: str, file: [u8]) -> Option<Arrived> {
     if e.library.state(id) != .Some(.Loading) { return .None }
     let model = engine.Model.read(file) catch { engine.BadModel { why } => { e.lose(id, why); return .None } }
+    e.install(id, move model)
+}
+pub fn Editor.install(mut e: Editor, id: str, move model: engine.Model) -> Option<Arrived> {
+    if e.library.state(id) != .Some(.Loading) { return .None }
     let taken = [m.slots() for m in e.models]
     let .Some(at) = engine.room(taken, model.parts.len(), model.pictures.len()) else { e.lose(id, "No room left for more models"); return .None }
     let .Some((one, meshes, pictures)) = engine.Model.place(move model, id, at.mesh, at.picture) else { e.lose(id, "No room left for more models"); return .None }
     let fine = one.rig.is_none()
     let _ = e.library.settle(id, true)
     e.models.push(move one)
-    // The scene may have changed since the last errand, and that still has to be looked at.
-    let was = e.is_checked
-    e.sort_out()
-    if e.play.is_some() { e.orders.push(.Models { models: e.models.clone(), index: e.index.clone() }) }
-    e.is_checked = was
+    // A preview has no entry in the scene index until it is placed.
+    let used = for o in e.world.objects { if o.model == id { break true } } else { false }
+    if used {
+        e.index = engine.Index.new(e.world, e.models)
+        if e.play.is_some() { e.orders.push(.Models { models: e.models.clone(), index: e.index.clone() }) }
+    }
     e.stop_waiting()
     .Some(Arrived { at, meshes: move meshes, pictures: move pictures, fine })
 }
@@ -76,6 +83,8 @@ pub fn Editor.hear(mut e: Editor, id: str, file: [u8]) -> bool {
 pub fn Editor.lose(mut e: Editor, id: str, why: str) {
     if e.library.state(id) != .Some(.Loading) { return }
     let _ = e.library.settle(id, false)
+    e.stop_waiting()
+    if e.shelf.draft is .Some(o) && o.model == id { return }
     e.status = why.clone()
 }
 
@@ -90,6 +99,8 @@ pub fn Editor.reopen(mut e: Editor, move world: engine.World, list: str) -> Vec<
     e.shelf = Shelf {}
     e.models = []
     e.library = registry.Library { registry: move assets }
+    e.waiting_for_list = false
+    e.generation += 1
     e.world = move world
     e.pick(.None)
     e.drag = .None
@@ -97,6 +108,7 @@ pub fn Editor.reopen(mut e: Editor, move world: engine.World, list: str) -> Vec<
     e.scroll = nako.ui.Scrolls {}
     e.outline = Outline {}
     e.mode = .Edit
+    e.opening = true
     e.status = ""
     e.sort_out()
     free

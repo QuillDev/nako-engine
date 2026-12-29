@@ -66,10 +66,7 @@ fn Outline.follow(mut tree: Outline, picked: Option<u64>, at: nako.ui.Spot, mut 
 
 fn Editor.draw_objects(mut e: Editor, panel: nako.ui.Spot) {
     let col = e.panel(panel)
-    let head = nako.ui.Row { at: col.next(CONTROL) }
-    let add = nako.ui.Button { label: "Create", icon: "M5 12h14M12 5v14", size: 13.0 }
-    e.paper.button(head.last(e.paper.button_width(add, 14.0)), add, .Workspace(.Assets))
-    e.title(head.rest(), "Scene")
+    e.title(col.next(CONTROL), "Scene")
     e.paper.text_field(col.next(CONTROL), nako.ui.TextField { key: "scene search", label: "Search scene", text: e.outline.query.clone(), hint: "Search scene", size: 13.0 })
     let at = col.rest()
     e.paper.open(at)

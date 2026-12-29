@@ -32,7 +32,7 @@ Replay includes the game interface but not live F3 readings, simulation, audio p
 
 ## Assets
 
-In the Windows or Linux editor, open **Assets** and choose **Import**. Select one or more models (GLB or VRM with embedded textures), textures (PNG or JPEG) or sounds (16-bit WAV at 48 kHz). The editor checks each file, copies it into the project and registers it immediately. Importing doesn't place anything in your scene.
+In the Windows or Linux editor, open **Add** and choose **Import files**. Select one or more models (GLB or VRM with embedded textures), textures (PNG or JPEG) or sounds (16-bit WAV at 48 kHz). The editor checks each file, copies it into the project and registers it immediately. Importing doesn't place anything in your scene. If a file fails, **Try again** retries only the failed files.
 
 `assets/registry.json` lists every file a scene can use, with an id such as `character.hero.body`, a kind, a name and a file inside `assets`. Scenes name the id, never the file. Files load when a scene first uses them and are let go when nothing does.
 
@@ -65,7 +65,7 @@ $from = Join-Path $env:TEMP ('nako-engine-' + [guid]::NewGuid()); git clone -q -
 
 On Windows or Linux, click the folder at the top left and select the project's `scene.json`. Linux uses Zenity. The editor remembers your selection. The first time, it looks in the folder it starts in (`Documents\Nako Engine` for the Windows shortcut). A scene path on the command line overrides the last selection.
 
-Choose **Assets** at the top or **Create** in the Scene panel. Search by name or asset id, then click a model preview or the cube to place it. The library keeps models with the same id prefix together. The starter scene needs no models.
+Choose **Add** and search by name or asset id. Select a model or the cube, drag its preview into position, then choose **Place here**. Escape cancels the preview; press it again to close the drawer. The library keeps models with the same id prefix together. The starter scene needs no models.
 
 Select an object and type a name in **Group** or use the arrow to pick an existing folder. Folders organize the scene without moving objects. **View** gives the scene the whole workspace. On small screens, switch between **Scene**, **View** and **Inspector**.
 

@@ -25,6 +25,11 @@ pub fn Library.is_loading(l: Library) -> bool {
     false
 }
 
+/// An explicit retry makes the next request fetch this file again.
+pub fn Library.retry(mut l: Library, id: str) {
+    if l.place(id) is .Some(i) && l.held[i].state == .Failed { let _ = l.held.remove(i) ?? return }
+}
+
 /// `ids` is everything in use now. One that failed isn't tried again until nothing has used it for a while.
 pub fn Library.want(mut l: Library, ids: [str]) -> Plan {
     let out = Plan {}

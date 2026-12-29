@@ -41,18 +41,19 @@ pub fn preview(kind: registry.Kind, file: [u8]) -> Option<paint.Bitmap> {
     portrait(move model)
 }
 
-struct Still { id: str, w: f32, h: f32 }
+struct Still { id: str, w: f32, h: f32, pending: bool = false }
 
 fn Shelf.find(s: Shelf, id: str) -> Option<u64> {
     for i in 0..s.stills.len() { if s.stills[i].id == id { return .Some(i) } }
     .None
 }
+fn Shelf.waiting(s: Shelf, id: str) -> bool { if s.find(id) is .Some(i) { s.stills[i].pending } else { true } }
 fn Shelf.failed(s: Shelf, id: str) -> bool { if s.find(id) is .Some(i) { s.stills[i].w == 0.0 } else { false } }
 
 /// Ask for only one visible file at a time. Reuse slots as results scroll away.
 pub fn Editor.next_preview(e: Editor) -> Option<registry.Asset> {
-    for (id, _) in e.shelf.visible {
-        if e.shelf.find(id).is_none() { return e.library.registry.assets.get_cloned(e.library.registry.find(id)?) }
+    for (id, _, _) in e.shelf.visible {
+        if e.shelf.waiting(id) { return e.library.registry.assets.get_cloned(e.library.registry.find(id)?) }
     }
     .None
 }
@@ -73,16 +74,16 @@ pub fn Shelf.store(mut s: Shelf, id: str, picture: Option<paint.Bitmap>) -> Opti
 }
 
 fn Shelf.place(s: Shelf, mut f: gfx.Frame) {
-    for (id, box) in s.visible {
+    for (id, box, clip) in s.visible {
         let .Some(i) = s.find(id) else { continue }
         let one = s.stills[i]
         if one.w == 0.0 { continue }
         let scale = std.f32.min(box.w / one.w, box.h / one.h)
         let at = box.middle(one.w * scale, one.h * scale)
-        let cut = at.cut(s.area)
-        if cut.h <= 0.0 { continue }
+        let cut = at.cut(clip)
+        if cut.w <= 0.0 || cut.h <= 0.0 { continue }
         let rect = std.simd.f32x4.from_array([cut.x, cut.y, cut.w, cut.h])
-        let uv = std.simd.f32x4.from_array([0.0, (cut.y - at.y) / at.h, 1.0, (cut.y + cut.h - at.y) / at.h])
+        let uv = std.simd.f32x4.from_array([(cut.x - at.x) / at.w, (cut.y - at.y) / at.h, (cut.x + cut.w - at.x) / at.w, (cut.y + cut.h - at.y) / at.h])
         let _ = f.image(paint.Image { rect, uv }, gfx.PICTURES + i, paint.Clip { rect, radii: std.simd.f32x4.splat(14.0) })
     }
 }

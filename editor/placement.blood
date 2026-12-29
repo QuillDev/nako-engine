@@ -1,0 +1,98 @@
+/// Until Place, the object belongs to the drawer, not the saved or playable world.
+namespace editor
+
+fn Editor.stage(mut e: Editor, id: str) {
+    if !e.shelf.open || e.shelf.kind != .Model { return }
+    let name = "Cube"
+    if !id.is_empty() {
+        let .Some(i) = e.library.registry.find(id) else { return }
+        if e.library.registry.assets[i].kind != .Model { return }
+        name = e.library.registry.assets[i].name.clone()
+    }
+    e.drag = .None
+    e.menu = .Closed
+    e.typed = .None
+    e.shelf.keyboard = false
+    for i in 0..e.shelf.entries.len() { if !e.shelf.entries[i].unavailable() && e.shelf.entries[i].id == id { e.shelf.active = i; break } }
+    let at = if e.shelf.draft is .Some(o) { o.at } else { engine.v3(e.camera.target.x, 0.0, e.camera.target.z) }
+    e.shelf.draft = .Some(engine.Object { name, model: id.clone(), at })
+    e.is_checked = false
+}
+fn Editor.dismiss(mut e: Editor) {
+    if e.shelf.draft.take().is_some() { e.drag = .None; e.is_checked = false }
+}
+fn Editor.close_drawer(mut e: Editor) {
+    e.dismiss()
+    e.shelf.open = false
+    e.shelf.keyboard = false
+    if !e.shelf.batch.running() && e.shelf.batch.failed == 0 { e.shelf.batch = Batch {} }
+    e.typed = .None
+}
+fn Editor.ready(e: Editor) -> bool {
+    let .Some(o) = e.shelf.draft else { return false }
+    o.model.is_empty() || e.library.state(o.model) == .Some(.Ready)
+}
+fn Editor.decision(mut e: Editor, at: nako.ui.Spot, compact: bool) {
+    let .Some(o) = e.shelf.draft else { return }
+    let row = nako.ui.Row { at, gap: 8.0 }
+    let failed = e.library.state(o.model) == .Some(.Failed)
+    let primary = nako.ui.Button { label: if failed { "Try again" } else { "Place here" }, icon: if failed { "" } else { "M5 12l5 5L20 7" }, kind: .Main, is_off: !failed && !e.ready() }
+    let cancel = nako.ui.Button { label: "Cancel" }
+    e.paper.button(row.last(e.paper.button_width(cancel, 14.0)), cancel, .Dismiss)
+    e.paper.button(if compact { row.last(e.paper.button_width(primary, 14.0)) } else { row.rest() }, primary, if failed { Msg.Retry } else { Msg.Place })
+    if compact { e.paper.write(row.rest(), e.paper.short(o.name, 14.0, nako.ui.SEMIBOLD, row.rest().w), nako.ui.Type { size: 14.0, face: nako.ui.SEMIBOLD }) }
+}
+fn Editor.draw_preview(mut e: Editor, panel: nako.ui.Spot) {
+    let .Some(o) = e.shelf.draft else { return }
+    let (id, name) = (o.model.clone(), o.name.clone())
+    let at = inset(panel, GAP)
+    let side = std.f32.clamp(at.h - 142.0, 0.0, 208.0)
+    let col = nako.ui.Column { at, gap: GAP }
+    let title = col.next(CONTROL)
+    let buttons = nako.ui.spot(at.x, at.y + at.h - 40.0, at.w, 40.0)
+    let middle = col.next(at.h - 94.0)
+    let content = nako.ui.Column { at: middle.middle(at.w, side + 42.0), gap: 8.0 }
+    let picture = content.next(side).middle(side, side)
+    e.picture_panel(panel, picture)
+    e.title(title, "Preview")
+    if side >= 36.0 { e.thumbnail(id, picture, panel) }
+    e.paper.write(content.next(CONTROL), e.paper.short(name, 18.0, nako.ui.SEMIBOLD, at.w), nako.ui.Type { size: 18.0, face: nako.ui.SEMIBOLD, align: .Center })
+    if !e.compact_preview() { e.decision(buttons, false) }
+}
+
+// Host-drawn marks support the kit's shimmer, but not its canvas spinner.
+fn Editor.loading_mark(mut e: Editor, at: nako.ui.Spot) {
+    if e.has_host_marks { e.paper.bar(at.middle(16.0, 16.0)) }
+    else { e.paper.spinner(at, 16.0) }
+}
+fn Editor.notice(mut e: Editor, at: nako.ui.Spot, text: str, busy: bool) {
+    if at.w < 80.0 || at.h < CONTROL { return }
+    let width = std.f32.min(at.w - GAP, e.text.width(text, nako.ui.MEDIUM, 14.0) + if busy { 58.0 } else { 32.0 })
+    let box = at.middle(width, 40.0)
+    e.paper.frame(box, nako.ui.PAPER, nako.ui.LINE, 20.0)
+    let row = nako.ui.Row { at: box.middle(width - 30.0, CONTROL) }
+    if busy { e.loading_mark(row.next(18.0)) }
+    e.paper.write(row.rest(), e.paper.short(text, 14.0, nako.ui.MEDIUM, row.rest().w), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM, align: .Center })
+}
+fn Editor.draft_box(e: Editor, o: engine.Object) -> engine.Aabb {
+    if engine.find(e.models, o.model) is .Some(i) { o.around(e.models[i].bounds) } else { o.bounds(.None) }
+}
+fn Editor.draw_draft(mut e: Editor, o: engine.Object) {
+    let view = e.view()
+    let b = e.draft_box(o)
+    e.draw_box(b)
+    let .Some((x, y)) = e.on_screen(b.min.add(b.max).times(0.5)) else { return }
+    // Put the handle or notice above the wireframe, including its strokes.
+    e.paper.open(view)
+    if e.ready() {
+        let at = nako.ui.spot(x - 15.0, y - 15.0, 30.0, 30.0)
+        e.paper.block(at, nako.ui.INK, 15.0)
+        e.paper.icon(at.middle(18.0, 18.0), "M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4", nako.ui.PAPER)
+    } else {
+        let failed = e.library.state(o.model) == .Some(.Failed)
+        let w = std.f32.min(260.0, view.w)
+        let left = std.f32.clamp(x - w / 2.0, view.x, view.x + view.w - w)
+        let top = std.f32.clamp(y - 70.0, view.y, view.y + std.f32.max(0.0, view.h - 40.0))
+        e.notice(nako.ui.spot(left, top, w, 40.0), if failed { "Couldn't load ${o.name}" } else { "Loading ${o.name}" }, !failed)
+    }
+}

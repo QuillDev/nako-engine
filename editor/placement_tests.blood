@@ -1,0 +1,49 @@
+namespace editor
+
+test "a dragged preview stays out of saves until placed and never moves the selection" {
+    let e = Editor { world: engine.World { objects: [engine.Object { name: "Table" }] } }
+    e.sort_out()
+    let before = e.saved()
+    e.on(.Pick { index: 0 })
+    e.on(.Drawer)
+    e.on(.Add { model: "" })
+    let v = e.view()
+    let (x, y) = (v.x + v.w / 2.0, v.y + v.h / 2.0)
+    e.press(x, y, true, false)
+    e.drag_to(x + 90.0, y, (x, y))
+    e.let_go()
+    assert e.saved() == before
+    e.on(.Place)
+    let w = engine.World.load(e.saved())?
+    assert w.objects.len() == 2
+    assert w.objects[0].name == "Table" && w.objects[0].at.x == 0.0
+    assert w.objects[1].name == "Cube" && w.objects[1].at.x > 0.0
+}
+
+test "a failed or cancelled model can't be placed, even if its file arrives later" {
+    let e = Editor {}
+    let id = "furniture.seat.chair"
+    e.library.registry.assets.push(registry.Asset { id: id.clone(), kind: .Model, name: "Chair", file: "chair.glb" })
+    let before = e.saved()
+    e.on(.Drawer)
+    e.on(.Add { model: id.clone() })
+    let _ = e.errand()
+    e.on(.Place)
+    assert e.saved() == before
+    e.lose(id, "File unavailable")
+    e.on(.Place)
+    assert e.saved() == before
+    e.on(.Retry)
+    assert e.errand().load[0].file == "chair.glb"
+    let _ = e.key("Escape", false, false)
+    let _ = e.errand()
+    let part = engine.Part { mesh: engine.cube(), material: engine.Material {} }
+    let model = engine.Model { parts: [part], pictures: [], bounds: engine.Object { name: "Seat" }.bounds(.None) }
+    let _ = e.install(id, move model)
+    e.on(.Place)
+    assert e.saved() == before
+    e.on(.Add { model: "" })
+    e.on(.Place)
+    let saved = engine.World.load(e.saved())?
+    assert saved.objects.len() == 1 && saved.objects[0].name == "Cube"
+}
