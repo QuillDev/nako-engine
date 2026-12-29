@@ -245,13 +245,13 @@ fn Library.ground(b: Library, mut data: Uploads, l: Layer) -> Vec<Picture> fails
 fn Library.tiled(b: Library, port: Viewport, mut f: gfx.Frame, l: Layer, grounds: [Picture], now: [SpriteNow], at: Point, clip: Area) -> bool {
     let (x, y) = (std.f32.round(at.x), std.f32.round(at.y))
     for g in grounds {
-        if !port.quad(mut f, g.slot, Area { x, y, w: g.w.to_f32(), h: g.h.to_f32() }, clip, [0.0, 0.0, 1.0, 1.0], l.color) { return false }
+        if !port.quad(mut f, g.slot, Area { x, y, w: g.w.to_f32(), h: g.h.to_f32() }, clip, [0.0, 0.0, 1.0, 1.0], l.color, true) { return false }
     }
     for i in paint_order(now) {
         let sheet = b.pictures.lookup(l.sprites[i].image) ?? return false
         let c = l.sprites[i].cell(now[i])
         let rect = Area { x: x + c.x.to_f32(), y: y + c.y.to_f32(), w: c.w.to_f32(), h: c.h.to_f32() }
-        if !port.quad(mut f, sheet.slot, rect, clip, c.uv(sheet), l.color) { return false }
+        if !port.quad(mut f, sheet.slot, rect, clip, c.uv(sheet), l.color, true) { return false }
     }
     true
 }

@@ -42,7 +42,7 @@ fn Library.world(b: Library, v: View, r: Player, w: u32, h: u32) -> Option<gfx.S
 }
 
 /// Crop the actual quad and UVs, not just its hit box, including at letterbox edges.
-fn Viewport.quad(port: Viewport, mut f: gfx.Frame, slot: u64, rect: Area, clip: Area, uv: [f32; 4], color: u32) -> bool {
+fn Viewport.quad(port: Viewport, mut f: gfx.Frame, slot: u64, rect: Area, clip: Area, uv: [f32; 4], color: u32, sharp: bool = false) -> bool {
     let x = std.f32.max(rect.x, clip.x)
     let y = std.f32.max(rect.y, clip.y)
     let right = std.f32.min(rect.x + rect.w, clip.x + clip.w)
@@ -53,7 +53,7 @@ fn Viewport.quad(port: Viewport, mut f: gfx.Frame, slot: u64, rect: Area, clip: 
     f.image(paint.Image {
         rect: std.simd.f32x4.from_array([port.x + x * k, port.y + y * k, (right - x) * k, (bottom - y) * k])
         uv: std.simd.f32x4.from_array([uv[0] + (x - rect.x) * u, uv[1] + (y - rect.y) * v, uv[0] + (right - rect.x) * u, uv[1] + (bottom - rect.y) * v])
-        tint: std.simd.f32x4.from_array(linear(color)).to_f16()
+        tint: std.simd.f32x4.from_array(linear(color)).to_f16(), sharp
     }, slot, paint.Clip {})
 }
 fn Library.label(b: Library, port: Viewport, mut f: gfx.Frame, font: BitmapFont, text: str, at: Point, clip: Area, color: u32) -> bool {
