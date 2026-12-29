@@ -1,0 +1,105 @@
+/// Small waves on a circular surface. The centre is (0, 0); distances and
+/// heights are in radii. Positive depth pushes down, with a raised lip.
+namespace engine
+
+const CELLS: u64 = 49
+const MID: f32 = (CELLS - 1).to_f32() * 0.5
+const STEP_TIME: f32 = 1.0 / 120.0
+
+@derive(std.Json)
+pub struct Ripples {
+    height: Vec<f32> = []
+    speed: Vec<f32> = []
+    left: f32 = 0.0
+}
+
+pub fn Ripples.moving(r: Ripples) -> bool { !r.height.is_empty() }
+
+priv fn inside(x: f32, z: f32) -> bool { x * x + z * z <= MID * MID }
+
+/// Displace a patch without adding water, even along the wall. A width
+/// smaller than a few samples would disappear between them.
+pub fn Ripples.push(mut r: Ripples, x: f32, z: f32, width: f32, depth: f32) {
+    if !(x * x + z * z <= 1.0) || !(width > 0.0) || !std.f32.is_finite(depth) || depth == 0.0 { return }
+    if !r.moving() {
+        r.height = Vec.filled(CELLS * CELLS, 0.0)
+        r.speed = Vec.filled(CELLS * CELLS, 0.0)
+    }
+    let size = std.f32.clamp(width * MID, 3.0, MID)
+    let cx = (x + 1.0) * MID
+    let cz = (z + 1.0) * MID
+    let left = std.f32.max(0.0, cx - size).to_u64()
+    let top = std.f32.max(0.0, cz - size).to_u64()
+    let patch: Vec<(u64, f32)> = []
+    let (volume, area) = (0.0f32, 0.0f32)
+    for j in top..std.num.min(CELLS, (cz + size).to_u64() + 1) {
+        for i in left..std.num.min(CELLS, (cx + size).to_u64() + 1) {
+            let dx = i.to_f32() - cx
+            let dz = j.to_f32() - cz
+            let k = 1.0 - (dx * dx + dz * dz) / (size * size)
+            if k <= 0.0 || !inside(i.to_f32() - MID, j.to_f32() - MID) { continue }
+            patch.push((j * CELLS + i, k))
+            volume += k * k * k
+            area += k * (1.0 - k)
+        }
+    }
+    let lip = volume / area
+    for (i, k) in patch { r.height[i] += depth * (k * (1.0 - k) * lip - k * k * k) }
+}
+
+fn Ripples.exchange(mut r: Ripples, i: u64, j: u64) {
+    let flow = 0.16 * (r.height[j] - r.height[i])
+    r.speed[i] += flow
+    r.speed[j] -= flow
+}
+
+// Only exchange with neighbours in the disc. The missing links reflect
+// waves at the boundary. At this step the wave travels 0.4 cells per tick.
+fn Ripples.tick(mut r: Ripples) {
+    for row in 0..CELLS {
+        let z = row.to_f32() - MID
+        for col in 0..CELLS {
+            let x = col.to_f32() - MID
+            if !inside(x, z) { continue }
+            let i = row * CELLS + col
+            if inside(x + 1.0, z) { r.exchange(i, i + 1) }
+            if inside(x, z + 1.0) { r.exchange(i, i + CELLS) }
+        }
+    }
+    let peak = 0.0f32
+    for i in 0..r.height.len() {
+        r.speed[i] *= 0.97
+        r.height[i] += r.speed[i]
+        peak = std.f32.max(peak, std.f32.abs(r.height[i]) + std.f32.abs(r.speed[i]))
+    }
+    if peak < 0.0003 { r = Ripples {} }
+}
+
+/// Advance by seconds, skipping the excess after a long pause.
+pub fn Ripples.advance(mut r: Ripples, seconds: f32) {
+    if !r.moving() || !(seconds > 0.0) { return }
+    r.left += std.f32.min(seconds, 0.25)
+    while r.left >= STEP_TIME {
+        r.left -= STEP_TIME
+        r.tick()
+    }
+}
+
+/// Interpolate between samples. The surface meets the resting plane at the edge.
+pub fn Ripples.height(r: Ripples, x: f32, z: f32) -> f32 {
+    if !r.moving() || !(x * x + z * z < 1.0) { return 0.0 }
+    let u = (x + 1.0) * MID
+    let v = (z + 1.0) * MID
+    let col = std.num.min(u.to_u64(), CELLS - 2)
+    let row = std.num.min(v.to_u64(), CELLS - 2)
+    let a = u - col.to_f32()
+    let b = v - row.to_f32()
+    let i = row * CELLS + col
+    let j = i + CELLS
+    (r.height[i] * (1.0 - a) + r.height[i + 1] * a) * (1.0 - b) + (r.height[j] * (1.0 - a) + r.height[j + 1] * a) * b
+}
+
+pub fn Ripples.normal(r: Ripples, x: f32, z: f32) -> V3 {
+    let d = 1.0 / MID
+    v3(r.height(x - d, z) - r.height(x + d, z), 2.0 * d, r.height(x, z - d) - r.height(x, z + d)).unit()
+}
