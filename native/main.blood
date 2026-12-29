@@ -60,6 +60,7 @@ fn dispatch(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, win: desktop.
 
 fn update(mut scene: ui.Scene<editor.Msg>, mut e: editor.Editor, mut shell: ui.Window) needs { gfx.Trace } {
     scene.input(mut e, ui.Input.Tick { now_ns: std.perf.now_ns() })
+    if scene.motion.pref is .Full { e.shelf.spin_ns = scene.now_ns }
     e.compose()
     scene.invalidate()
     let _ = scene.step(e, mut shell, e.text)
