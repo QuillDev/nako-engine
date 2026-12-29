@@ -6,6 +6,9 @@ pub struct Aabb { pub min: V3, pub max: V3 }
 
 const SKIN: f32 = 0.0001
 
+/// The box with this much more room on every side.
+fn Aabb.grown(b: Aabb, by: f32) -> Aabb { Aabb { min: b.min.sub(v3(by, by, by)), max: b.max.add(v3(by, by, by)) } }
+
 /// How far along the ray it enters the box. A ray that starts inside hits nothing.
 pub fn Aabb.hit(b: Aabb, r: Ray) -> Option<f32> { let far = b.reach(r); if far == .Some(0.0) { .None } else { far } }
 /// The same, but 0 from inside.

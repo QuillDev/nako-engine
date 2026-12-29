@@ -21,7 +21,7 @@ priv fn gap(taken: [(u64, u64)], first: u64, count: u64, most: u64) -> Option<u6
 }
 /// Room for a model beside the ones that are loaded, or nothing when it doesn't fit.
 pub fn room(taken: [Slots], meshes: u64, pictures: u64) -> Option<Slots> {
-    let mesh = gap([(t.mesh, t.meshes) for t in taken], CUBE + 1, meshes, gfx.MESHES)?
+    let mesh = gap([(t.mesh, t.meshes) for t in taken], PATCH + 1, meshes, gfx.MESHES)?
     let picture = gap([(t.picture, t.pictures) for t in taken], 0, pictures, gfx.PICTURES)?
     .Some(Slots { mesh, meshes, picture, pictures })
 }

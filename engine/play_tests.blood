@@ -1,0 +1,26 @@
+namespace engine
+
+priv fn field() -> World { World { objects: [Object { name: "Ground", at: v3(0.0, -1.0, 0.0), size: v3(40.0, 1.0, 40.0) }, Object { name: "Someone", at: v3(1.0, 0.0, 2.0), turn: 30.0 }] } }
+
+test "the player goes where the camera looks, and hears of it only once" {
+    let w = field()
+    let c = Camera {}
+    let p = Play.new(w, Index.new(w, []), [], mut c, 1, 1)
+    assert p.hold("w", true) && !p.hold("q", true)
+    assert p.steer(c) is .Some(i) && i.way.sub(c.ahead().times(RUN)).length() < 0.001
+    assert p.steer(c).is_none()
+    p.let_go()
+    assert p.steer(c) is .Some(i) && i.way.length() == 0.0
+}
+
+test "leaving puts the player and the camera back" {
+    let w = field()
+    let index = Index.new(w, [])
+    let c = Camera { yaw: 1.0 }
+    let p = Play.new(w, index, [], mut c, 1, 1)
+    p.saw(Moment { run: 1, at: 1000, body: Body { at: v3(5.0, 0.0, 5.0) } })
+    p.show(mut w, mut index, [], 9000)
+    assert w.objects[1].at == v3(5.0, 0.0, 5.0)
+    p.leave(mut w, mut index, [], mut c)
+    assert w.objects[1].at == v3(1.0, 0.0, 2.0) && w.objects[1].turn == 30.0 && c.yaw == 1.0
+}

@@ -1,0 +1,41 @@
+namespace engine
+
+test "the pie splits a frame into its parts, and what nothing claims is waiting" {
+    let p = Profile.new()
+    let spans = [
+        gfx.Span { name: "Move", at: 0.0, ms: 2.0 }
+        gfx.Span { name: "Springs", parent: .Some(0), at: 0.5, ms: 1.5 }
+        gfx.Span { name: "Draw", at: 2.0, ms: 3.0 },
+    ]
+    let facts = [gfx.Fact { span: .Some(1), name: "Bones", value: 9.0 }]
+    for _ in 0..2u64 { assert p.add(16.0, spans, facts, gfx.Report { gpu_ms: .Some(4.0) }) == 5.0 }
+    p.roll()
+    let all = p.slices()
+    assert all.len() == 3 && all[0].name == "Move" && all[0].opens && all[1].name == "Draw" && all[1].ms == 3.0 && all[2].name == "Waiting" && all[2].ms == 11.0
+    p.inside = all[0].part ?? 0
+    let move_parts = p.slices()
+    assert move_parts[0].name == "Springs" && move_parts[0].ms == 1.5 && move_parts[1].name == "Other" && move_parts[1].ms == 0.5
+    p.inside = GPU
+    assert p.slices()[0].name == "Not split up" && p.slices()[0].ms == 4.0
+}
+
+test "late GPU results belong to their original frames, missing results stay unknown and the last frame appears once" {
+    let p = Profile.new()
+    p.phase = .Recording
+    let _ = p.measure(100.0, gfx.Log.new(), gfx.Report { submitted: 8 }, 800.0, 600.0)
+    let _ = p.measure(110.0, gfx.Log.new(), gfx.Report { submitted: 9, completed: 8, gpu_ms: .Some(40.0) }, 800.0, 600.0)
+    let _ = p.measure(120.0, gfx.Log.new(), gfx.Report { submitted: 10 }, 800.0, 600.0)
+    let _ = p.measure(130.0, gfx.Log.new(), gfx.Report { submitted: 11, completed: 9, gpu_ms: .Some(2.0), calls: .Some(6) }, 800.0, 600.0)
+    let last = gfx.Report { submitted: 11, completed: 11, gpu_ms: .Some(4.0), triangles: .Some(91), passes: [gfx.Pass { name: "Shadows", ms: 4.0, views: [3.0, 1.0] }] }
+    p.phase = .Done
+    let _ = p.measure(140.0, gfx.Log.new(), last, 800.0, 600.0)
+    p.complete(last)
+    let r = p.own
+    assert r.matched && r.frames.len() == 3
+    assert r.frames[0][3] == 2.0 && r.frames[0][4] == 6.0
+    assert r.frames[1][3] == -1.0 && r.frames[1][5] == -1.0 && r.spans[1].is_empty()
+    assert r.frames[2][3] == 4.0 && r.frames[2][5] == 91.0
+    let row = r.spans[2]
+    assert row.len() == 9 && row[2] == 4.0 && row[5] == 3.0 && row[8] == 1.0
+    assert r.parts[row[0].to_u64()].name == "Shadows" && r.parts[row[3].to_u64()].parent == .Some(row[0].to_u64())
+}

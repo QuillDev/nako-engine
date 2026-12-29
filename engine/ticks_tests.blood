@@ -1,0 +1,27 @@
+namespace engine
+
+test "the game takes the same number of steps at any frame rate" {
+    for frame in [2_000_000u64, 7_000_000, 33_000_000] {
+        let t = Ticks.new(60)
+        let (now, steps) = (1u64, 0u64)
+        while now < 2_000_000_000 { steps += t.due(now); now += frame }
+        assert steps >= 117 && steps <= 119
+    }
+}
+
+test "a long pause doesn't make the game race to catch up" {
+    let t = Ticks.new(60)
+    let _ = t.due(1)
+    assert t.due(10_000_000_000) == 5
+    assert t.due(10_000_000_001) == 0
+}
+
+test "what is drawn lies between two steps, and turns the short way" {
+    let a = Moment { body: Body { at: v3(1.0, 0.0, 0.0), turn: 3.0 } }
+    let b = Moment { body: Body { at: v3(2.0, 0.0, 0.0), turn: -3.0 } }
+    let m = a.towards(b, 0.5)
+    assert std.f32.abs(m.body.at.x - 1.5) < 0.001
+    assert std.f32.abs(std.f32.abs(m.body.turn) - std.f32.PI) < 0.001
+    let back = Moment { body: Body { at: v3(90.0, 0.0, 0.0) } }
+    assert a.towards(back, 0.1).body.at.x == 90.0
+}

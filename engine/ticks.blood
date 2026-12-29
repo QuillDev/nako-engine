@@ -1,0 +1,41 @@
+/// The game moves in steps of one length, however fast frames are drawn. What is drawn lies between the last two steps.
+namespace engine
+
+/// Steps a second, unless the scene says otherwise.
+pub const TICKS: u32 = 60
+/// After a long pause the game skips ahead instead of catching up on more steps than this.
+const MOST_BEHIND: u64 = 5
+
+/// Counts the steps that are due. Times are in nanoseconds.
+@derive(Copy)
+pub struct Ticks { pub step: u64, next: u64 = 0 }
+pub fn Ticks.new(rate: u32) -> Ticks { Ticks { step: 1_000_000_000 / std.num.clamp(rate, 1, 1000).to_u64() } }
+pub fn Ticks.seconds(t: Ticks) -> f32 { t.step.to_f32() / 1000000000.0 }
+/// How many steps to take now. The first call takes none.
+pub fn Ticks.due(mut t: Ticks, now: u64) -> u64 {
+    if t.next == 0 { t.next = now + t.step; return 0 }
+    if now < t.next { return 0 }
+    let n = (now - t.next) / t.step + 1
+    t.next += n * t.step
+    std.num.min(n, MOST_BEHIND)
+}
+/// When a step was due, `left` steps before the last one.
+fn Ticks.at(t: Ticks, left: u64) -> u64 { t.next - (left + 1) * t.step }
+/// How long until the next step.
+pub fn Ticks.wait(t: Ticks, now: u64) -> u64 { if t.next > now { t.next - now } else { 0 } }
+
+/// Someone as a step left them, when that step was due and how long it took. `run` is which play it belongs to, and `steps` how often a foot came down.
+pub struct Moment { pub run: u64 = 0, pub at: u64 = 0, pub ms: f32 = 0.0, pub steps: u64 = 0, pub body: Body, pub pose: gfx.Pose = gfx.Pose {} }
+
+/// Between two steps, from 0 to 1. A jump to another place, such as going back to the start, isn't smoothed.
+pub fn Moment.towards(a: Moment, b: Moment, share: f32) -> Moment {
+    let k = std.f32.clamp(share, 0.0, 1.0)
+    if b.body.at.sub(a.body.at).length() > 3.0 { return b.clone() }
+    let out = b.clone()
+    out.body.at = a.body.at.add(b.body.at.sub(a.body.at).times(k))
+    out.body.turn = nearest_angle(a.body.turn + nearest_angle(b.body.turn - a.body.turn) * k)
+    if a.pose.joints.len() == b.pose.joints.len() {
+        for i in 0..b.pose.joints.len() { for c in 0..16u64 { out.pose.joints[i][c] = a.pose.joints[i][c] + (b.pose.joints[i][c] - a.pose.joints[i][c]) * k } }
+    }
+    out
+}

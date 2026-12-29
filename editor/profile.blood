@@ -1,174 +1,31 @@
-/// Adds up what each part of a frame takes, for the pie F3 shows, and records every frame.
 namespace editor
-
-const LONGEST_MS: f64 = 60000.0
-const COLUMNS: [str; 9] = ["at", "gap", "cpu", "gpu", "calls", "triangles", "cubes", "width", "height"]
-/// The first two parts. Every other one lies inside one of them.
-const CPU: u64 = 0
-const GPU: u64 = 1
-
-@derive(std.Json)
-pub struct Part { pub name: str, pub parent: Option<u64> = .None }
-
-/// `frames` has a row of `columns` for each frame, in milliseconds. What isn't known is -1.
-/// `spans` has a row for each frame too: a place in `parts`, when it began and what it took, over and over.
-/// `facts` has a place in `parts`, one in `fact_names` and a value, over and over.
-@derive(std.Json)
-pub struct Recording {
-    pub version: u32 = 2
-    pub host: str = ""
-    pub renderer: str = ""
-    pub card: str = ""
-    /// Whether the graphics card's time is only worked out from when frames came back.
-    pub is_rough: bool = false
-    /// Whether timing the parts apart made frames slower. It can change while recording, so this is true if any frame was.
-    pub is_slowed: bool = false
-    pub scale: f32 = 1.0
-    pub window: Vec<f32> = []
-    pub objects: u64 = 0
-    pub models: u64 = 0
-    pub is_playing: bool = false
-    pub samples: u32 = 0
-    pub columns: Vec<str> = []
-    pub parts: Vec<Part> = []
-    pub fact_names: Vec<str> = []
-    pub frames: Vec<Vec<f32>> = []
-    pub spans: Vec<Vec<f32>> = []
-    pub facts: Vec<Vec<f32>> = []
-}
-
-@derive(Copy, Eq)
-enum Phase { Off, Recording, Done }
-
-/// `sums` and `shown` go by part: what is being added up, and the average that shows. `inside` is the part the pie splits.
-struct Profile {
-    phase: Phase = .Off
-    from: f64 = 0.0
-    was: f64 = 0.0
-    sums: Vec<f32> = []
-    shown: Vec<f32> = []
-    frames: u64 = 0
-    facts: Vec<(u64, u64, f32)> = []
-    inside: u64 = CPU
-    own: Recording = Recording {}
-}
-fn Profile.new() -> Profile {
-    Profile { own: Recording { parts: [Part { name: "CPU" }, Part { name: "GPU" }] }, sums: [0.0, 0.0], shown: [0.0, 0.0] }
-}
-
-fn Profile.part(mut p: Profile, name: str, parent: u64) -> u64 {
-    for i in 0..p.own.parts.len() { if p.own.parts[i].parent == .Some(parent) && p.own.parts[i].name == name { return i } }
-    p.own.parts.push(Part { name: name.clone(), parent: .Some(parent) })
-    p.sums.push(0.0)
-    p.shown.push(0.0)
-    p.own.parts.len() - 1
-}
-fn Profile.fact_name(mut p: Profile, name: str) -> u64 {
-    for i in 0..p.own.fact_names.len() { if p.own.fact_names[i] == name { return i } }
-    p.own.fact_names.push(name.clone())
-    p.own.fact_names.len() - 1
-}
-
-/// Adds one frame, `gap` milliseconds after the last. Returns what our own code took.
-fn Profile.add(mut p: Profile, gap: f32, spans: [gfx.Span], facts: [gfx.Fact], report: gfx.Report) -> f32 {
-    let places: Vec<u64> = []
-    let row: Vec<f32> = []
-    let cpu = 0.0f32
-    for s in spans {
-        let i = p.part(s.name, if s.parent is .Some(up) { places[up] } else { CPU })
-        places.push(i)
-        p.sums[i] = p.sums[i] + s.ms
-        if s.parent.is_none() { cpu += s.ms }
-        for n in [i.to_f32(), (s.at - p.from).to_f32(), s.ms] { row.push(n) }
-    }
-    for one in report.passes {
-        let i = p.part(one.name, GPU)
-        p.sums[i] = p.sums[i] + one.ms
-        for n in [i.to_f32(), -1.0, one.ms] { row.push(n) }
-    }
-    p.sums[CPU] = p.sums[CPU] + gap
-    p.sums[GPU] = p.sums[GPU] + (report.gpu_ms ?? 0.0)
-    p.frames += 1
-    p.facts.clear()
-    let known: Vec<f32> = []
-    for f in facts {
-        let (i, k) = (if f.span is .Some(s) { places[s] } else { CPU }, p.fact_name(f.name))
-        // A frame that was put off is measured with the next, so the same fact can come twice.
-        p.facts.retain { own => own.0 != i || own.1 != k }
-        p.facts.push((i, k, f.value))
-        for n in [i.to_f32(), k.to_f32(), f.value] { known.push(n) }
-    }
-    if p.phase is .Recording { p.own.spans.push(move row); p.own.facts.push(move known) }
-    cpu
-}
-/// Shows the average of what was added since the last call.
-fn Profile.roll(mut p: Profile) {
-    for i in 0..p.sums.len() { p.shown[i] = p.sums[i] / std.f32.max(1.0, p.frames.to_f32()); p.sums[i] = 0.0 }
-    p.frames = 0
-}
-
-struct Slice { part: Option<u64>, name: str, ms: f32, opens: bool }
-/// What the part the pie shows is made of, in the order it was first seen, so rows stay put under a finger. What nothing claims comes last.
-fn Profile.slices(p: Profile) -> Vec<Slice> {
-    let out: Vec<Slice> = []
-    let left = p.shown[p.inside]
-    for i in 0..p.own.parts.len() {
-        if p.own.parts[i].parent != .Some(p.inside) { continue }
-        let opens = false
-        for one in p.own.parts { if one.parent == .Some(i) { opens = true } }
-        for f in p.facts { if f.0 == i { opens = true } }
-        left -= p.shown[i]
-        out.push(Slice { part: .Some(i), name: p.own.parts[i].name.clone(), ms: p.shown[i], opens })
-    }
-    if left >= 0.005 { out.push(Slice { part: .None, name: if p.inside == CPU { "Waiting" } else if out.is_empty() { "Not split up" } else { "Other" }, ms: left, opens: false }) }
-    out
-}
 
 pub fn Editor.is_measuring(e: Editor) -> bool { e.stats.is_on }
 /// Whether to time the graphics card's parts apart, which can slow the frame. Only its own pie shows them.
-pub fn Editor.wants_parts(e: Editor) -> bool { e.stats.is_on && e.profile.inside == GPU }
+pub fn Editor.wants_parts(e: Editor) -> bool { e.stats.is_on && e.profile.inside == engine.GPU }
 
 fn Editor.record(mut e: Editor) {
     if e.profile.phase is .Recording { e.profile.phase = .Done; return }
     if !e.stats.is_on { e.toggle_stats() }
     let inside = e.profile.inside
-    e.profile = Profile.new()
+    e.profile = engine.Profile.new()
     if inside < 2 { e.profile.inside = inside }
     e.profile.phase = .Recording
 }
 
-/// Call this after each frame. `now` is when it began, in milliseconds.
-pub fn Editor.measure(mut e: Editor, now: f64, log: gfx.Log, move report: gfx.Report) {
+/// Call this after each frame. `now` is the frame clock in milliseconds.
+pub fn Editor.measure(mut e: Editor, now: f64, move log: gfx.Log, move report: gfx.Report) {
     if !e.stats.is_on { return }
-    // The first frame has nothing to be measured from.
-    if e.profile.was == 0.0 { e.profile.was = now; e.profile.from = now; return }
-    let gap = (now - e.profile.was).to_f32()
-    e.profile.was = now
-    let cpu = e.profile.add(gap, log.spans, log.facts, report)
-    if e.profile.phase is .Recording {
-        if e.profile.own.columns.is_empty() { e.describe(report) }
-        if report.is_slowed { e.profile.own.is_slowed = true }
-        let v = e.view()
-        e.profile.own.frames.push([
-            (now - e.profile.from).to_f32(), gap, cpu, report.gpu_ms ?? -1.0
-            if report.calls is .Some(n) { n.to_f32() } else { -1.0 }, if report.triangles is .Some(n) { n.to_f32() } else { -1.0 }, if report.spots is .Some(n) { n.to_f32() } else { -1.0 }
-            std.f32.round(v.w * e.scale), std.f32.round(v.h * e.scale),
-        ].to_vec())
-        if now - e.profile.from > LONGEST_MS { e.profile.phase = .Done }
+    if e.profile.phase is .Recording && e.profile.own.window.is_empty() {
+        e.profile.own.scale = e.scale
+        e.profile.own.window = [e.window.w, e.window.h]
+        e.profile.own.objects = e.world.objects.len()
+        e.profile.own.models = e.index.models.len()
+        e.profile.own.is_playing = e.play.is_some()
     }
-    if e.stats.add(now, cpu.to_f64(), move report) { e.profile.roll() }
-}
-fn Editor.describe(mut e: Editor, r: gfx.Report) {
-    e.profile.own.renderer = renderer_name(r.backend)
-    e.profile.own.card = r.card.clone()
-    e.profile.own.is_rough = r.is_rough
-    e.profile.own.samples = r.samples
-    e.profile.own.scale = e.scale
-    e.profile.own.window = [e.window.w, e.window.h]
-    e.profile.own.objects = e.world.objects.len()
-    e.profile.own.models = e.index.models.len()
-    e.profile.own.is_playing = e.play.is_some()
-    e.profile.own.columns = [c.clone() for c in COLUMNS]
+    let v = e.view()
+    let cpu = e.profile.measure(now, move log, report, std.f32.round(v.w * e.scale), std.f32.round(v.h * e.scale))
+    if e.stats.add(now, cpu.to_f64()) { e.stats.report = move report; e.profile.roll() }
 }
 
 /// The recording as JSON. `host` says what it ran on.

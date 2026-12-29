@@ -1,0 +1,102 @@
+/// The game itself: everything a step needs, so it can run on a thread of its own.
+namespace engine
+
+/// `way` is where the player wants to go, in metres a second. `jumps` counts presses, so none is lost between two steps.
+@derive(Copy, Eq)
+pub struct Input { pub way: V3 = V3 {}, pub jumps: u64 = 0 }
+
+pub struct Game { world: World, models: Vec<Loaded>, index: Index, who: u64, run: u64, start: Body, body: Body, actor: Actor, ticks: Ticks, jumped: u64 = 0, pub input: Input = Input {} }
+
+/// It keeps its own copy of the scene. `run` comes back with every moment.
+pub fn Game.new(w: World, models: [Loaded], index: Index, who: u64, run: u64) -> Game {
+    let body = w.body(who)
+    Game { world: w.clone(), models: models.to_vec(), index: index.clone(), who, run, start: body, body, actor: Actor.new(body), ticks: Ticks.new(w.ticks) }
+}
+/// How an object stands before the game starts.
+pub fn World.body(w: World, i: u64) -> Body { Body { at: w.objects[i].at, turn: radians(w.objects[i].turn), is_grounded: true } }
+
+/// Whether its own triangles stop someone, not its box.
+fn is_shaped(models: [Loaded], o: Object) -> bool { if find(models, o.model) is .Some(m) { models[m].rig.is_none() } else { false } }
+
+/// Takes every step that is due.
+pub fn Game.advance(mut g: Game, now: u64) -> Vec<Moment> needs { gfx.Trace, gfx.Clock } {
+    let n = g.ticks.due(now)
+    let out: Vec<Moment> = []
+    for i in 0..n {
+        let began = gfx.Clock.now()
+        g.step(g.ticks.seconds())
+        out.push(Moment { run: g.run, at: g.ticks.at(n - 1 - i), ms: (gfx.Clock.now() - began).to_f32(), steps: g.actor.steps, body: g.body, pose: g.actor.pose.clone() })
+    }
+    out
+}
+pub fn Game.wait(g: Game, now: u64) -> u64 { g.ticks.wait(now) }
+
+fn Game.step(mut g: Game, dt: f32) needs { gfx.Trace } {
+    gfx.Trace.start("Collide")
+    let own = g.index.boxes[g.who]
+    // Farther than it can get in one step.
+    let reach = 1.0 + std.f32.abs(g.body.fall) * dt
+    let room = own.grown(reach)
+    let solids = [g.index.boxes[i] for i in g.index.near(room) if i != g.who && g.world.objects[i].is_solid && !is_shaped(g.models, g.world.objects[i])]
+    let tris = g.index.tris(g.world, g.models, room)
+    gfx.Trace.fact("Cubes near her", solids.len().to_f32())
+    gfx.Trace.fact("Triangles near her", tris.len().to_f32())
+    g.body.step(own, g.input.way, g.input.jumps != g.jumped, dt, solids, tris)
+    g.jumped = g.input.jumps
+    gfx.Trace.stop()
+    if g.body.at.y < -20.0 { g.body = g.start; g.actor = Actor.new(g.body) }
+    g.world.objects[g.who].at = g.body.at
+    g.world.objects[g.who].turn = g.body.turn * 57.29578
+    g.index.touch(g.world, g.models, g.who)
+    if find(g.models, g.world.objects[g.who].model) is .Some(i) && g.models[i].rig is .Some(r) {
+        gfx.Trace.start("Animate ${g.world.objects[g.who].name}")
+        g.actor.tick(r, g.body, dt)
+        gfx.Trace.stop()
+    }
+}
+
+/// What the thread that draws tells the one the game runs on.
+pub enum Order { Start { game: Game }, Input { input: Input }, Models { models: Vec<Loaded>, index: Index }, Stop }
+
+/// Does what an order says. A host without threads calls this and `Game.advance` itself.
+pub fn obey(mut held: Option<Game>, move order: Order) {
+    match move order {
+        .Start { game } => { held = .Some(move game) }
+        .Input { input } => { if held.take() is .Some(own) { let g = move own; g.input = input; held = .Some(move g) } }
+        .Models { models, index } => {
+            if held.take() is .Some(own) {
+                let g = move own
+                g.models = move models
+                g.index = move index
+                g.index.touch(g.world, g.models, g.who)
+                held = .Some(move g)
+            }
+        }
+        .Stop => { held = .None }
+    }
+}
+
+/// The next order, or nothing when `wait` nanoseconds pass first. Without `wait` it stays until one comes.
+fn next_order(orders: std.sync.Channel<Order>, wait: Option<u64>) -> Option<Order> fails { std.sync.ChannelClosed } {
+    let .Some(ns) = wait else { return .Some(orders.recv()?) }
+    let got: Option<Order> = orders.recv_timeout(ns).ok()
+    if got.is_none() && orders.is_closed() { fail std.sync.ChannelClosed {} }
+    got
+}
+
+/// Runs games until `orders` closes. Give it a thread of its own.
+pub fn run_games(orders: std.sync.Channel<Order>, moments: std.sync.Channel<Moment>) {
+    let held: Option<Game> = .None
+    loop {
+        let wait: Option<u64> = if held is .Some(g) { .Some(g.wait(std.perf.now_ns())) } else { .None }
+        let order = next_order(orders, wait) ?? return
+        if move order is .Some(o) { obey(mut held, move o) }
+        if held.take() is .Some(own) {
+            let g = move own
+            let done = provide { gfx.Clock.Native } { provide { gfx.Trace.Off } { g.advance(std.perf.now_ns()) } }
+            // When nobody looks for a while, only so many are kept.
+            for m in move done { if moments.len() < 64 { let _ = moments.try_send(move m) } }
+            held = .Some(move g)
+        }
+    }
+}

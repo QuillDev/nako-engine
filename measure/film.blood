@@ -1,0 +1,214 @@
+/// Plays a scene with the game's own controls, step by step, and films it. The same steps give the same film every time.
+namespace measure
+
+/// `name` is what the timings call it. `hold` and `press` name keys as the game does: "w", "a", "s", "d", "Shift", " " and "c".
+/// `turn` and `tilt` move the camera by that many degrees over the step. `zoom` is turns of the mouse wheel, and less than 0 comes closer. `to` walks to a place, x and z,
+/// and ends the step on arrival, so `seconds` is only how long it may take.
+@derive(std.Json)
+struct Step { name: str = "", seconds: f32 = 1.0, hold: Vec<str> = [], press: Vec<str> = [], turn: f32 = 0.0, tilt: f32 = 0.0, zoom: f32 = 0.0, to: Vec<f32> = [] }
+
+const NEAR: f32 = 0.2
+const LONGEST: f32 = 180.0
+/// The camera swings around at most this fast on the way to a place, in radians a second.
+const SWING: f32 = 3.0
+
+/// The shortest way from one angle to another.
+fn swing(from: f32, to: f32) -> f32 {
+    let d = to - from
+    d - std.f32.round(d / (2.0 * std.f32.PI)) * 2.0 * std.f32.PI
+}
+/// From 0 to 1, starting and ending slowly.
+fn ease(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+fn count(s: Step, fps: u32) -> u64 { std.f32.max(1.0, std.f32.round(s.seconds * fps.to_f32())).to_u64() }
+
+fn is_film(all: [u8]) -> bool {
+    let .Some((text, _)) = split(all) else { return false }
+    let job = std.json.decode<Job>(text) ?? return false
+    !job.steps.is_empty()
+}
+
+/// nanode keeps ffmpeg one folder above its custom tools. Anywhere else the one on the path has to do.
+fn ffmpeg() -> str needs { std.sys.Process, std.sys.Fs } {
+    let own = std.sys.Process.self_path() ?? return "ffmpeg"
+    let near = beside(own)
+    if std.sys.Fs.exists(near) ?? false { near } else { "ffmpeg" }
+}
+/// `std.path` only knows forward slashes, and Windows takes those too.
+fn beside(own: str) -> str { std.path.join(std.path.parent(std.path.parent(own.replace("\\", "/")) ?? "") ?? "", "ffmpeg.exe") }
+
+fn film(all: [u8], path: str, mut r: Result) -> Vec<u8> needs { gfx.Driver, std.sys.Process, std.sys.Fs } {
+    let .Some((text, from)) = split(all) else { r.error = "The input is cut short"; return [] }
+    let job = std.json.decode<Job>(text) ?? { r.error = "The input can't be read"; return [] }
+    let (w, h) = (job.width, job.height)
+    let long = 0.0f32
+    for s in job.steps { long += s.seconds }
+    if w < 64 || h < 64 || w > 3840 || h > 2160 || w % 2 != 0 || h % 2 != 0 || job.fps < 10 || job.fps > 120 || !(long > 0.0 && long <= LONGEST) { r.error = "The size, the frame rate or the length is out of range"; return [] }
+    r.steps = [s.name.clone() for s in job.steps]
+    let e = editor.Editor {}
+    e.world = job.world.clone()
+    let own = gfx.Resources.new()
+    let _ = own.mesh(engine.CUBE, engine.cube())
+    let _ = own.mesh(engine.PATCH, engine.patch())
+    let list = registry.Registry { assets: [registry.Asset { id: m.id.clone(), kind: .Model, name: m.id.clone(), file: "${m.id}.glb" } for m in job.models] }
+    let _ = e.use_registry(std.json.encode(list)) ?? { r.error = "The models can't be used"; return [] }
+    // The bar above the view isn't filmed.
+    e.window = nako.ui.spot(0.0, 0.0, w.to_f32(), h.to_f32() + editor.BAR)
+    let _ = e.errand()
+    let began = std.perf.now_ns()
+    let at = from
+    for m in job.models {
+        if m.size > all.len() - at { r.error = "The input is cut short"; return [] }
+        let .Some(got) = e.arrive(m.id, all[at..at + m.size]) else { r.error = "${m.id}: ${e.status}"; return [] }
+        at += m.size
+        let editor.Arrived { at: place, meshes, pictures, fine } = got
+        let (mesh, picture) = (place.mesh, place.picture)
+        for x in move meshes { let _ = own.mesh(mesh, move x); mesh += 1 }
+        for x in move pictures { let _ = own.upload(picture, move x, fine); picture += 1 }
+    }
+    r.read_ms = (std.perf.now_ns() - began).to_f32() / 1000000.0
+    e.on(.Play)
+    if e.play.is_none() { r.error = "Nobody in the scene can walk"; return [] }
+
+    let coder: Vec<str> = if std.os.target() is .Windows { ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0"] } else { ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"] }
+    let args: Vec<str> = ["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "${w}x$h", "-r", "${job.fps}", "-i", "pipe:0", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"]
+    for a in coder { args.push(a.clone()) }
+    for a in ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", "-f", "mp4"] { args.push(a.clone()) }
+    args.push(path.clone())
+    let pipe: Option<std.sys.PipeChild> = if job.film { .Some(std.sys.spawn_stdin(std.sys.Command { program: ffmpeg(), args, cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 }) ?? { r.error = "ffmpeg isn't there"; return [] }) } else { .None }
+    let held: Option<gfx.Renderer> = .None
+    let log = gfx.Log.open()
+    defer gfx.Log.close(log)
+    let dt = 1.0 / job.fps.to_f32()
+    // The game steps by the film's own time, so the same steps always give the same film.
+    let game: Option<engine.Game> = .None
+    let now: u64 = 0
+    let turning = 0.0f32
+    let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+    for n in 0..job.steps.len() {
+        let s = job.steps[n]
+        let frames = count(s, job.fps)
+        for k in s.press { let _ = e.hold(k, true) }
+        for k in s.hold { let _ = e.hold(k, true) }
+        e.zoom(s.zoom)
+        let is_there = s.to.len() != 2
+        for i in 0..frames {
+            if s.to.len() == 2 {
+                let p = e.play ?? break
+                let (x, z) = (s.to[0] - p.body.at.x, s.to[1] - p.body.at.z)
+                if x * x + z * z < NEAR * NEAR { is_there = true; break }
+                let off = swing(e.camera.yaw, std.f32.atan2(0.0 - x, 0.0 - z))
+                // It swings round the way a hand would, slowly at first and at the end.
+                let want = std.f32.clamp(off * 3.0, 0.0 - SWING, SWING)
+                turning += (want - turning) * (1.0 - std.f32.exp(-9.0 * dt))
+                e.camera.yaw += turning * dt
+                // She heads straight for the place, whichever way the camera looks.
+                let way = engine.v3(x, 0.0, z).unit()
+                e.lean(way.dot(e.camera.right()), way.dot(e.camera.ahead()))
+            }
+            let share = ease((i + 1).to_f32() / frames.to_f32()) - ease(i.to_f32() / frames.to_f32())
+            if s.to.len() != 2 { turning = 0.0 }
+            e.camera.yaw += engine.radians(s.turn) * share
+            e.camera.pitch += engine.radians(s.tilt) * share
+            now += 1_000_000_000 / job.fps.to_u64()
+            let (why, ms) = provide { gfx.Clock.Native } { provide { gfx.Trace.On(log) } { provide { gfx.Driver.Traced } { play(mut e, mut game, mut own, mut held, w, h, dt, now) } } }
+            if !why.is_empty() { r.error = move why; break }
+            let parts = timed(gfx.Log.take(log))
+            if held is .Some(d) {
+                if r.frame_ms.is_empty() { r.first_ms = ms }
+                r.frame_ms.push(ms)
+                let said = d.report(true)
+                r.gpu_ms.push(said.gpu_ms ?? -1.0)
+                r.card = said.card.clone()
+                r.samples = said.samples
+                r.calls = said.calls ?? 0
+                r.triangles = said.triangles ?? 0
+                r.spots = said.spots ?? 0
+                r.parts = [Part { name: p.name.clone(), ms: p.ms } for p in said.passes]
+                for p in said.passes { add(mut parts, "Card > ${p.name}", p.ms) }
+                r.played.push(Played { step: n, parts: move parts })
+                if !job.film { continue }
+                let .Ready(got) = d.readback(mut pixels) ?? gfx.Readback.Unavailable else { r.error = "The picture couldn't be read back"; break }
+                if got != pixels.len() { r.error = "The picture is incomplete"; break }
+            }
+            let is_kept = true
+            if move pipe is .Some(p) { is_kept = (try p.write_all(pixels)).is_ok(); pipe = .Some(move p) } else { pipe = .None }
+            if !is_kept { r.error = "ffmpeg stopped"; break }
+        }
+        e.let_go()
+        if !r.error.is_empty() { break }
+        if !is_there { r.missed.push(n) }
+        if e.play is .Some(p) { r.ends.push([p.body.at.x, p.body.at.y, p.body.at.z, p.body.turn * 57.29578]) }
+    }
+    if move held is .Some(d) { gfx.Renderer.close(move d) }
+    let .Some(pipe) = move pipe else { return [] }
+    let done = try std.sys.PipeChild.close(move pipe)
+    if !r.error.is_empty() { return [] }
+    if done.is_err() { r.error = "ffmpeg couldn't write the film"; return [] }
+    let out = std.sys.Fs.read(path) ?? { r.error = "ffmpeg couldn't write the film"; return [] }
+    let _ = try std.sys.Fs.remove(path)
+    if out.is_empty() { r.error = "ffmpeg couldn't write the film" }
+    out
+}
+
+/// One whole frame, and what went wrong if anything did. The time leaves out her movement, as `Result.frame_ms` does.
+/// The editor steps the game on a thread of its own, so its steps are timed beside the frame and not as part of it.
+fn play(mut e: editor.Editor, mut game: Option<engine.Game>, mut own: gfx.Resources, mut held: Option<gfx.Renderer>, w: u32, h: u32, dt: f32, now: u64) -> (str, f32) needs { gfx.Driver, gfx.Trace, gfx.Clock } {
+    let told = std.mem.take(mut e.orders)
+    for o in move told { engine.obey(mut game, move o) }
+    if game.take() is .Some(ready) {
+        let g = move ready
+        gfx.Trace.start("Game")
+        let steps = g.advance(now)
+        for m in move steps { e.saw(move m) }
+        gfx.Trace.stop()
+        game = .Some(move g)
+    }
+    gfx.Trace.start("Frame")
+    defer gfx.Trace.stop()
+    gfx.Trace.start("Move")
+    e.tick(dt, now)
+    for c in e.index.changes(e.world) {
+        match c {
+            .All(spots) => { let _ = own.crowd(engine.CUBES, spots.clone()) }
+            .One { slot, spot } => { let _ = own.respot(engine.CUBES, slot, [spot]) }
+        }
+    }
+    gfx.Trace.stop()
+    let start = std.perf.now_ns()
+    gfx.Trace.start("Build scene")
+    let f = view(e, w, h)
+    gfx.Trace.stop()
+    let .Some(f) = f else { return ("The scene was refused", 0.0) }
+    gfx.Trace.start("Draw")
+    let shown = gfx.show(mut held, .Fastest, f, mut own, w, h)
+    gfx.Trace.stop()
+    if shown != .Some(true) { return ("The renderer couldn't draw it", 0.0) }
+    gfx.Trace.start("Wait for the card to finish")
+    let done = if held is .Some(d) { d.wait() == .Complete } else { false }
+    gfx.Trace.stop()
+    if !done { return ("The renderer didn't finish the frame", 0.0) }
+    ("", (std.perf.now_ns() - start).to_f32() / 1000000.0)
+}
+fn add(mut parts: Vec<Part>, name: str, ms: f32) {
+    for i in 0..parts.len() { if parts[i].name == name { parts[i].ms += ms; return } }
+    parts.push(Part { name: name.clone(), ms })
+}
+/// What each part of a frame took. Parts with the same name in the same place count as one.
+fn timed(log: gfx.Log) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let names: Vec<str> = []
+    for s in log.spans {
+        names.push(if s.parent is .Some(i) { "${names[i]} > ${s.name}" } else { s.name.clone() })
+        add(mut out, names[names.len() - 1], s.ms)
+    }
+    out
+}
+
+/// What the player sees, without the bar.
+fn view(e: editor.Editor, w: u32, h: u32) -> Option<gfx.Frame> needs { gfx.Trace } {
+    let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) { p.acting() } else { .None }
+    let f = gfx.Frame.new(w, h, 1.0)
+    if !f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting)) { return .None }
+    let _ = f.image(paint.Image { rect: std.simd.f32x4.from_array([0.0, 0.0, w.to_f32(), h.to_f32()]), uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip {})
+    .Some(move f)
+}

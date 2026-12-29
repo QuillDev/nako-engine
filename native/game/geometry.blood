@@ -1,0 +1,46 @@
+/// The model behind each submitted mesh. These are workload counts, not per-model GPU times.
+namespace engine.native
+
+struct Geometry {
+    meshes: Vec<(u64, u64)> = []
+    row: Vec<u64> = []
+}
+
+fn Stage.catalogue(mut s: Stage, data: Assets) {
+    s.geometry.meshes = Vec.filled(data.meshes.len(), (s.models.len(), 0u64))
+    for i in 0..s.models.len() {
+        let m = s.models[i]
+        for slot in m.mesh..m.mesh + m.materials.len() {
+            s.geometry.meshes[slot] = (i, data.meshes[slot].indices.len() / 3)
+        }
+    }
+}
+
+fn Stage.inspect(mut s: Stage, frame: gfx.Frame) needs { gfx.Trace } {
+    s.geometry.row.clear()
+    let .Some(scene) = frame.scene_view() else { return }
+    gfx.Trace.start("Count geometry")
+    let totals: Vec<[u64; 4]> = Vec.filled(s.models.len(), [0; 4])
+    for d in scene.draws {
+        let (i, n) = s.geometry.meshes.get(d.mesh) ?? continue
+        if n == 0 { continue }
+        let times = if d.outlined { 2u64 } else { 1u64 }
+        totals[i][0] += times
+        totals[i][1] += times * n
+    }
+    let shadows = Vec.filled(gfx.MOST_SUNS, 0u64)
+    for c in scene.casters {
+        let (i, n) = s.geometry.meshes.get(c.mesh) ?? continue
+        if n == 0 { continue }
+        totals[i][2] += 1
+        totals[i][3] += n
+        shadows[c.sun] += n
+    }
+    for i in 0..scene.suns.len() { gfx.Trace.fact("Shadow triangles ${i + 1}", shadows[i].to_f32()) }
+    for i in 0..totals.len() {
+        if totals[i][0] + totals[i][2] == 0 { continue }
+        s.geometry.row.push(i)
+        for value in totals[i] { s.geometry.row.push(value) }
+    }
+    gfx.Trace.stop()
+}

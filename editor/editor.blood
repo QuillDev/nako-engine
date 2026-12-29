@@ -24,12 +24,20 @@ struct Editor {
     drag: Drag = .None
     /// Whether the window holds the pointer, so Escape gives it back first.
     is_held: bool = false
-    play: Option<Play> = .None
+    play: Option<engine.Play> = .None
+    /// Whether the pointer was given back while the scene plays.
+    is_free: bool = false
+    /// What the host passes on to the game, wherever it runs, and how many times the scene has played.
+    orders: Vec<engine.Order> = []
+    /// Whether the host can play sounds, and what it has to pass on to its mixer.
+    has_sound: bool = false
+    noises: Vec<engine.Noise> = []
+    runs: u64 = 0
     /// What to say instead of showing the scene.
     status: str = ""
     wants_save: bool = false
-    stats: Stats = Stats {}
-    profile: Profile = Profile {}
+    stats: engine.Stats = engine.Stats {}
+    profile: engine.Profile = engine.Profile {}
     /// Whether the host should save the recording to a file.
     wants_recording: bool = false
     /// Pixels per point.
@@ -217,7 +225,10 @@ fn Editor.draw_bar(mut e: Editor) {
     for i in e.library.registry.search("", .Some(.Model)) {
         let (id, name) = (e.library.registry.assets[i].id.clone(), e.library.registry.assets[i].name.clone())
         let one = nako.ui.Button { label: "Add $name" }
-        e.paper.button(row.next(e.paper.button_width(one, 16.0)), one, .Add { model: id })
+        let wide = e.paper.button_width(one, 16.0)
+        // Never over the buttons at the other end.
+        if wide > row.rest().w { break }
+        e.paper.button(row.next(wide), one, .Add { model: id })
     }
 }
 

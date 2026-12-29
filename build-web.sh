@@ -17,4 +17,5 @@ cp nako-native/ui/kit/ui/linux/shaders.wgsl.inc "$OUT/ui.wgsl"
 cp $kit/window.js "$OUT/blood-window.js"
 cp $host/js/window.js "$OUT/nako-window.js"
 sh nako-native/renderer/browser/copy.sh "$OUT/webgpu"
-cp assets/registry.json assets/*.vrm "$OUT/"
+cp assets/registry.json "$OUT/"
+for model in assets/*.vrm assets/*.glb; do [ ! -e "$model" ] || cp "$model" "$OUT/"; done
