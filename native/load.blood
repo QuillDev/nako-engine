@@ -1,0 +1,43 @@
+/// Read and decode on the project worker. Only the window thread touches renderer slots.
+namespace editor.native
+
+enum Contents { Model(engine.Model), Sound(Vec<u8>), Unavailable(str) }
+fn read_asset(folder: str, asset: registry.Asset) -> Contents needs { std.sys.Fs } {
+    let file = std.sys.Fs.read(std.path.join(folder, "assets/${asset.file}")) ?? return .Unavailable("${asset.name} couldn't load")
+    if asset.kind == .Sound { return .Sound(move file) }
+    let model = engine.Model.read(file) catch { engine.BadModel { why } => return .Unavailable(move why) }
+    .Model(move model)
+}
+fn install(mut e: editor.Editor, mut win: desktop.Window, id: str, move data: Contents) needs { std.sys.Stdio } {
+    if e.library.state(id) != .Some(.Loading) { return }
+    let model = match move data {
+        .Sound(file) => { if !e.hear(id, file) { std.sys.Stdio.eprintln("$id: ${e.status}") }; return }
+        .Unavailable(why) => { std.sys.Stdio.eprintln("$id: $why"); e.lose(id, why); return }
+        .Model(m) => move m
+    }
+    let .Some(got) = e.install(id, move model) else { return }
+    let editor.Arrived { at, meshes, pictures, fine } = got
+    let (mesh, picture) = (at.mesh, at.picture)
+    for m in move meshes { let _ = win.mesh(mesh, move m); mesh += 1 }
+    for p in move pictures { let _ = win.upload(picture, move p, fine); picture += 1 }
+}
+
+/// At most one model, one thumbnail and one project operation can be outstanding.
+struct Loads { generation: u64 = 0, busy: bool = false, queue: Vec<registry.Asset> = [] }
+fn Loads.request(mut loads: Loads, folder: str, mut e: editor.Editor, mut win: desktop.Window, jobs: std.sync.Channel<Errand>) {
+    if loads.generation != e.generation { loads.queue = []; loads.generation = e.generation }
+    let editor.Errand { free, load } = e.errand()
+    for f in free {
+        for i in 0..f.meshes { let _ = win.mesh(f.mesh + i, gfx.Mesh {}) }
+        for i in 0..f.pictures { let _ = win.forget(f.picture + i) }
+    }
+    for a in move load { loads.queue.push(move a) }
+    if loads.busy { return }
+    while !loads.queue.is_empty() {
+        let asset = loads.queue.pop() ?? break
+        if e.library.state(asset.id) != .Some(.Loading) { continue }
+        loads.busy = true
+        let _ = jobs.send(.Load { folder: folder.clone(), asset: move asset, generation: e.generation })
+        break
+    }
+}

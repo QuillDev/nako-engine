@@ -5,13 +5,15 @@ const THEIRS: str = "refs/remotes/origin/main"
 
 enum Errand {
     Sync { folder: str, action: editor.Sync, choice: Option<editor.Side> }
-    Import { folder: str, list: registry.Registry, files: Vec<str> }
-    Preview { folder: str, asset: registry.Asset }
+    Import { folder: str, list: registry.Registry, file: str }
+    Load { folder: str, asset: registry.Asset, generation: u64 }
+    Preview { folder: str, asset: registry.Asset, generation: u64 }
 }
 /// `Clash` names the files both sides changed. Nothing was merged.
 enum Outcome {
-    Preview { folder: str, id: str, picture: Option<paint.Bitmap> }
-    Imported { list: registry.Registry, last: Option<Imported>, note: str }
+    Preview { generation: u64, id: str, picture: Option<paint.Bitmap> }
+    Loaded { generation: u64, id: str, data: Contents }
+    Imported(Imported), Rejected(str)
     Done { note: str, reload: bool = false }, Clash { files: Vec<str> }, Failed { why: str }
 }
 
@@ -89,10 +91,19 @@ fn run_project(asks: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>) 
     loop {
         let job = asks.recv() ?? return
         let (folder, action, choice) = match move job {
-            .Import { folder, list, files } => { let _ = done.send(import_files(folder, move list, files)); continue }
-            .Preview { folder, asset } => {
+            .Import { folder, list, file } => {
+                let got = bring_in(folder, list, file) catch { Refused { why } => { let _ = done.send(.Rejected(move why)); continue } }
+                let _ = done.send(.Imported(move got))
+                continue
+            }
+            .Load { folder, asset, generation } => {
+                let data = read_asset(folder, asset)
+                let _ = done.send(.Loaded { generation, id: asset.id.clone(), data: move data })
+                continue
+            }
+            .Preview { folder, asset, generation } => {
                 let picture = read_preview(folder, asset)
-                let _ = done.send(.Preview { folder: move folder, id: asset.id.clone(), picture: move picture })
+                let _ = done.send(.Preview { generation, id: asset.id.clone(), picture: move picture })
                 continue
             }
             .Sync { folder, action, choice } => (move folder, action, choice)

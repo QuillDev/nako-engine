@@ -78,16 +78,41 @@ fn bring_in(folder: str, list: registry.Registry, path: str) -> Imported needs {
     }
 }
 
-fn import_files(folder: str, move list: registry.Registry, files: [str]) -> Outcome needs { std.sys.Fs } {
-    let problem = ""
-    let added = 0u64
-    let last: Option<Imported> = .None
-    for file in files {
-        let got = bring_in(folder, list, file) catch { Refused { why } => { problem = why.clone(); continue } }
-        if got.added { list.assets.push(got.asset.clone()); added += 1 }
-        last = .Some(move got)
+/// One file in flight at a time. Each accepted file is in the next request's registry.
+struct Imports {
+    files: Vec<str> = []
+    failures: Vec<str> = []
+}
+fn Imports.start(mut batch: Imports, mut e: editor.Editor, move files: Vec<str>, folder: str, jobs: std.sync.Channel<Errand>) {
+    batch.files = move files
+    batch.failures = []
+    e.shelf.batch = editor.Batch {}
+    for path in batch.files {
+        let file = std.path.file_name_in(std.path.host_flavor(), path) ?? ""
+        let row = if registry.Import.from_file(file) is .Some(a) { editor.Incoming { kind: a.kind, name: a.name.clone() } }
+            else { editor.Incoming { kind: e.shelf.kind, name: file.clone() } }
+        e.shelf.batch.files.push(move row)
     }
-    let note = if added == 0 { "Already in library" } else { "Imported $added" }
-    if !problem.is_empty() { note = if added == 0 { problem.clone() } else { "Imported $added. $problem" } }
-    .Imported { list: move list, last: move last, note }
+    let kind = e.shelf.batch.files[0].kind
+    if e.shelf.draft.is_none() { e.browse(kind) } else { e.filter_assets(e.shelf.query.clone()) }
+    batch.send_next(mut e, folder, jobs)
+}
+fn Imports.send_next(batch: Imports, mut e: editor.Editor, folder: str, jobs: std.sync.Channel<Errand>) {
+    let file = batch.files[e.shelf.batch.done]
+    e.shelf.batch.file = std.path.file_name_in(std.path.host_flavor(), file) ?? ""
+    let _ = jobs.send(.Import { folder: folder.clone(), list: e.library.registry.clone(), file: file.clone() })
+}
+fn Imports.reject(mut batch: Imports, mut e: editor.Editor, why: str) {
+    batch.failures.push(batch.files[e.shelf.batch.done].clone())
+    e.shelf.batch.failed += 1
+    e.shelf.batch.problem = if why.contains(e.shelf.batch.file) { why.clone() } else { "${e.shelf.batch.file}: $why" }
+}
+fn Imports.advance(mut batch: Imports, mut e: editor.Editor, folder: str, jobs: std.sync.Channel<Errand>) {
+    e.shelf.batch.done += 1
+    if e.shelf.batch.running() { batch.send_next(mut e, folder, jobs); return }
+    batch.files = []
+    if !e.shelf.open { e.note = e.shelf.batch.summary(); return }
+    let offset = e.scroll.offset("assets")
+    e.filter_assets(e.shelf.query.clone())
+    e.scroll.set("assets", offset)
 }

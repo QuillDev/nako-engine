@@ -1,7 +1,10 @@
-/// Create and Assets share a searchable library. Only models go in the scene.
+/// The drawer stays below the scene. Only models can be placed.
 namespace editor
 
 struct Shelf {
+    open: bool = false
+    draft: Option<engine.Object> = .None
+    batch: Batch = Batch {}
     kind: registry.Kind = .Model
     query: str = ""
     entries: Vec<Entry> = []
@@ -9,25 +12,21 @@ struct Shelf {
     keyboard: bool = false
     follow: bool = false
     area: nako.ui.Spot = nako.ui.Spot {}
-    columns: u64 = 1
-    visible: Vec<(str, nako.ui.Spot)> = []
+    visible: Vec<(str, nako.ui.Spot, nako.ui.Spot)> = []
     stills: Vec<Still> = []
 }
 
-struct Entry { id: str, label: str }
+struct Entry { id: str, label: str, import: Option<u64> = .None }
+fn Entry.unavailable(a: Entry) -> bool { a.import.is_some() && a.id.is_empty() }
+struct Incoming { kind: registry.Kind, name: str, id: str = "" }
 
-fn Editor.browse(mut e: Editor, kind: registry.Kind, reveal: str = "") {
+fn Editor.browse(mut e: Editor, kind: registry.Kind) {
     e.shelf.kind = kind
     e.typed = .None
     e.filter_assets("")
-    if !reveal.is_empty() {
-        for i in 0..e.shelf.entries.len() {
-            if e.shelf.entries[i].id == reveal { e.shelf.active = i; e.shelf.follow = true; break }
-        }
-    }
 }
 
-/// Keep families together without starting a new row for every id prefix.
+/// Show the current batch first, then keep families together.
 fn Editor.filter_assets(mut e: Editor, query: str) {
     e.shelf.query = query.clone()
     e.shelf.active = 0
@@ -44,36 +43,45 @@ fn Editor.filter_assets(mut e: Editor, query: str) {
         groups.push_entry(id[0..id.find(".") ?? id.len()].clone(), i)
     }
     let rows: Vec<Entry> = []
+    let want = nako.ui.lower_case(query.trim())
+    let incoming = Set.new<str>()
+    for i in 0..e.shelf.batch.files.len() {
+        let file = e.shelf.batch.files[i]
+        if file.kind != e.shelf.kind { continue }
+        if !file.id.is_empty() && !incoming.insert(file.id.clone()) { continue }
+        if !file.id.contains(want) && !nako.ui.lower_case(file.name).contains(want) { continue }
+        rows.push(Entry { id: file.id.clone(), label: file.name.clone(), import: .Some(i) })
+    }
     for group in groups.values_view() {
         for i in group {
             let a = list[i]
+            if incoming.contains(a.id) { continue }
             let label = if repeated.contains(a.name) { "${a.name} (${a.id})" } else { a.name.clone() }
             rows.push(Entry { id: a.id.clone(), label })
         }
     }
-    let want = nako.ui.lower_case(query.trim())
-    if e.shelf.kind == .Model && ("cube".contains(want) || "primitives".contains(want)) { rows.push(Entry { id: "", label: "Cube" }) }
+    if e.shelf.kind == .Model && "cube".contains(want) { rows.push(Entry { id: "", label: "Cube" }) }
     e.shelf.entries = move rows
 }
 
 fn Editor.asset_key(mut e: Editor, key: str, typing: bool) -> bool {
-    if key == "Escape" { e.on(.Workspace(if e.is_narrow() { Mode.Scene } else { Mode.Edit })); return true }
-    if e.shelf.kind != .Model || key == "PageDown" || key == "PageUp" { return !typing && e.scroll.key(e.pointer_x, e.pointer_y, key, false) }
+    if key == "Escape" {
+        if e.shelf.draft.is_some() { e.dismiss() } else { e.close_drawer() }
+        return true
+    }
     if key == "Tab" { e.shelf.keyboard = false; return false }
-    if typing && key != "ArrowDown" && key != "ArrowUp" && key != "Enter" { return false }
+    if typing && (!(e.typed is .Some(d) && d.key == "create search") || key != "ArrowDown" && key != "ArrowUp" && key != "Enter") { return false }
     if e.shelf.entries.is_empty() { return false }
     let i = e.shelf.active
-    let n = e.shelf.columns
     let last = e.shelf.entries.len() - 1
     e.shelf.active = match key {
-        "ArrowUp" => if i >= n { i - n } else { i }
-        "ArrowDown" => std.num.min(i + n, last)
-        "ArrowLeft" => if i > 0 { i - 1 } else { 0 }
-        "ArrowRight" => std.num.min(i + 1, last)
+        "ArrowUp" | "ArrowLeft" => if i > 0 { i - 1 } else { 0 }
+        "ArrowDown" | "ArrowRight" => std.num.min(i + 1, last)
         "Home" => 0u64
         "End" => last
         "Enter" => {
-            if !typing && !e.shelf.keyboard { return false }
+            if e.shelf.kind != .Model || !typing && !e.shelf.keyboard { return false }
+            if e.shelf.entries[i].unavailable() { return true }
             e.on(.Add { model: e.shelf.entries[i].id.clone() })
             return true
         }
@@ -81,73 +89,187 @@ fn Editor.asset_key(mut e: Editor, key: str, typing: bool) -> bool {
     }
     e.shelf.keyboard = true
     e.shelf.follow = true
-    e.choices.has_moved = false
     true
 }
 
+fn Editor.wheel(mut e: Editor, x: f32, y: f32, dx: f32, dy: f32) -> bool {
+    if e.shelf.area.has(x, y) { return e.scroll.wheel(x, y, if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy }, 0.0) }
+    e.scroll.wheel(x, y, dx, dy)
+}
+
+struct Batch {
+    files: Vec<Incoming> = []
+    done: u64 = 0
+    added: u64 = 0
+    failed: u64 = 0
+    file: str = ""
+    problem: str = ""
+}
+fn Batch.running(b: Batch) -> bool { b.done < b.files.len() }
+fn Batch.summary(b: Batch) -> str {
+    if b.running() { return "Importing ${b.done + 1} of ${b.files.len()}  -  ${b.file}" }
+    if b.failed > 0 { return "${b.added} added, ${b.failed} failed  -  ${b.problem}" }
+    if b.added == 0 { "Already in library" } else { "${b.added} added" }
+}
+fn Editor.accept(mut e: Editor, asset: registry.Asset, added: bool) {
+    if added { e.library.registry.assets.push(asset.clone()); e.shelf.batch.added += 1 }
+    let i = e.shelf.batch.done
+    e.shelf.batch.files[i].id = asset.id.clone()
+    e.shelf.batch.files[i].name = asset.name.clone()
+    // Replace just this placeholder. Reconcile duplicates once, after the last file.
+    for j in 0..e.shelf.entries.len() {
+        if e.shelf.entries[j].import == .Some(i) { e.shelf.entries[j] = Entry { id: asset.id.clone(), label: asset.name.clone(), import: .Some(i) }; break }
+    }
+}
+fn Editor.draw_progress(mut e: Editor, at: nako.ui.Spot) {
+    let row = nako.ui.Row { at }
+    let b = e.shelf.batch
+    if b.files.is_empty() && e.next_preview().is_none() { return }
+    if b.files.is_empty() || b.running() { e.loading_mark(row.next(20.0)) }
+    else if b.failed > 0 { e.paper.button(row.last(88.0), nako.ui.Button { label: "Try again", size: 13.0 }, .RetryImport) }
+    let label = if b.files.is_empty() { "Loading previews" } else { b.summary() }
+    let room = row.rest()
+    e.paper.write(room, e.paper.short(label, 13.0, nako.ui.REGULAR, room.w), nako.ui.Type { size: 13.0, ink: nako.ui.GREY })
+    if b.running() {
+        let track = nako.ui.spot(room.x, room.y + room.h - 3.0, room.w, 3.0)
+        e.paper.block(track, nako.ui.FILL, 1.5)
+        track.w *= b.done.to_f32() / b.files.len().to_f32()
+        e.paper.block(track, nako.ui.INK, 1.5)
+    }
+}
+
+fn Editor.stacked(e: Editor) -> bool { e.window.w < 740.0 }
+fn Editor.progress_row(e: Editor) -> bool { !e.shelf.batch.files.is_empty() && e.window.w < 1020.0 }
+fn Editor.drawer_min(e: Editor) -> f32 {
+    150.0 + (if e.stacked() { CONTROL + GAP } else { 0.0 }) + (if e.progress_row() { CONTROL + GAP } else { 0.0 })
+}
+fn Editor.drawer_height(e: Editor) -> f32 { if e.stacked() { 256.0 } else { 228.0 } }
+
+/// The host draws stills below the controls. Clip the panel around their slot.
+fn Editor.picture_panel(mut e: Editor, at: nako.ui.Spot, slot: nako.ui.Spot) {
+    let bottom = slot.y + slot.h
+    for part in [nako.ui.spot(at.x, at.y, at.w, slot.y - at.y), nako.ui.spot(at.x, bottom, at.w, at.y + at.h - bottom),
+        nako.ui.spot(at.x, slot.y, slot.x - at.x, slot.h), nako.ui.spot(slot.x + slot.w, slot.y, at.x + at.w - slot.x - slot.w, slot.h)] {
+        if part.w <= 0.0 || part.h <= 0.0 { continue }
+        e.paper.open(part)
+        e.paper.frame(at, nako.ui.PAPER, nako.ui.LINE, CORNER)
+    }
+    e.paper.open(at)
+}
+
 fn Editor.draw_assets(mut e: Editor, at: nako.ui.Spot) {
-    let col = nako.ui.Column { at, gap: GAP }
+    if e.compact_preview() {
+        e.paper.open(at)
+        e.paper.frame(at, nako.ui.PAPER, nako.ui.LINE, CORNER)
+        e.decision(inset(at, GAP), true)
+        return
+    }
+    let col = nako.ui.Column { at: inset(at, GAP), gap: GAP }
     let head = nako.ui.Row { at: col.next(CONTROL), gap: GAP }
     let kind = e.shelf.kind
-    let tabs = if at.w < 640.0 { col.next(CONTROL) } else { head.next(314.0) }
-    e.paper.segments(tabs, nako.ui.Segments { label: "Assets", words: ["Models", "Textures", "Sounds"], picked: if kind == .Model { 0 } else if kind == .Texture { 1 } else { 2 } }, [Msg.Browse(.Model), .Browse(.Texture), .Browse(.Sound)])
-    if e.can_open {
-        let button = nako.ui.Button { label: "Import", kind: .Main, icon: "M12 16V3M6 9l6-6 6 6M4 15v5h16v-5", is_off: e.is_busy }
-        e.paper.button(head.last(e.paper.button_width(button, 16.0)), button, .Import)
-    }
-    let hint = if kind == .Model { "Search objects and models" } else if kind == .Texture { "Search textures" } else { "Search sounds" }
-    e.paper.text_field(head.rest(), nako.ui.TextField { key: "create search", label: hint.clone(), hint, text: e.shelf.query.clone() })
+    let stacked = e.stacked()
+    let search = if stacked { nako.ui.Spot {} } else { head.next(std.f32.min(310.0, at.w * 0.25)) }
+    let tabs = if stacked { col.next(CONTROL) } else { head.next(280.0) }
+    let progress = e.progress_row()
+    let own = if progress { col.next(CONTROL) } else { nako.ui.Spot {} }
     let area = col.rest()
+    let side = std.f32.max(24.0, area.h - 44.0)
+    let ideal = std.f32.max(112.0, side + 24.0)
+    let pages = e.shelf.entries.len().to_f32() * ideal > area.w && !stacked
+    if pages { area.x += CONTROL; area.w -= 2.0 * CONTROL }
+    let width = if pages { area.w / std.f32.floor(area.w / ideal) } else { ideal }
     e.shelf.area = area
+    let span = std.f32.min(area.w, width * e.shelf.entries.len().to_f32())
+    e.picture_panel(at, nako.ui.spot(area.x, area.y, span, area.h - 38.0))
+    e.paper.segments(tabs, nako.ui.Segments { label: "Assets", words: ["Models", "Textures", "Sounds"], picked: if kind == .Model { 0 } else if kind == .Texture { 1 } else { 2 } }, [Msg.Browse(.Model), .Browse(.Texture), .Browse(.Sound)])
+    e.paper.icon_button(head.last(CONTROL), nako.ui.IconButton { label: "Close drawer", icon: "M6 6l12 12M18 6 6 18" }, .Drawer)
+    if e.can_open {
+        let button = nako.ui.Button { label: if stacked { "Import" } else { "Import files" }, icon: "M12 3v12M6 9l6 6 6-6M4 15v5h16v-5", is_off: e.locked() }
+        e.paper.button(head.last(e.paper.button_width(button, 14.0)), button, .Import)
+    }
+    let hint = if kind == .Model { "Search models" } else if kind == .Texture { "Search textures" } else { "Search sounds" }
+    e.paper.text_field(if stacked { head.rest() } else { search }, nako.ui.TextField { key: "create search", label: hint.clone(), hint, text: e.shelf.query.clone() })
+    e.draw_strip(area, side, width)
+    if pages {
+        e.paper.open(at)
+        let x = e.scroll.offset("assets").x
+        let y = area.y + (side - CONTROL) * 0.5
+        let left = nako.ui.spot(area.x - CONTROL, y, CONTROL, CONTROL)
+        let right = nako.ui.spot(area.x + area.w, y, CONTROL, CONTROL)
+        e.paper.icon_button(left, nako.ui.IconButton { label: "Previous assets", icon: "M15 6l-6 6 6 6", is_off: x < 1.0 }, .Page(false))
+        e.paper.icon_button(right, nako.ui.IconButton { label: "More assets", icon: RIGHT_ARROW, is_off: x + area.w + 1.0 >= e.shelf.entries.len().to_f32() * width }, .Page(true))
+    }
+    if progress || !stacked && head.rest().w > 156.0 {
+        e.paper.open(at)
+        e.draw_progress(if progress { own } else { head.rest() })
+    }
+}
+
+fn Editor.draw_strip(mut e: Editor, area: nako.ui.Spot, side: f32, width: f32) {
     if e.shelf.entries.is_empty() {
-        let empty = if !e.shelf.query.is_empty() { "No matches" } else if kind == .Texture { "No textures" } else { "No sounds" }
+        let empty = if !e.shelf.query.is_empty() { "No matches" } else if e.shelf.kind == .Texture { "No textures" } else { "No sounds" }
         e.paper.write(area.middle(area.w, CONTROL), empty, nako.ui.Type { ink: nako.ui.GREY, align: .Center })
         return
     }
-    // Leave room in the picture cache for a partial row at either edge.
-    let columns = std.num.max(1, (area.w / 172.0).to_u64())
-    while columns > 1 && columns * ((area.h / (area.w / columns.to_f32())).to_u64() + 2) > gfx.OUTSIDE { columns -= 1 }
-    e.shelf.columns = columns
-    let width = std.f32.max(1.0, (area.w - GAP) / columns.to_f32())
-    let side = std.f32.max(1.0, width - GAP)
-    let height = side + CONTROL + 1.5 * GAP
     if e.shelf.follow {
-        let top = (e.shelf.active / columns).to_f32() * height
-        let now = e.scroll.offset("assets").y
-        if top < now || top + height > now + area.h { e.scroll.set("assets", nako.ui.Offset { y: top - std.f32.max(0.0, (area.h - height) * 0.5) }) }
+        let left = e.shelf.active.to_f32() * width
+        let now = e.scroll.offset("assets").x
+        if left < now || left + width > now + area.w { e.scroll.set("assets", nako.ui.Offset { x: left - (area.w - width) * 0.5 }) }
         e.shelf.follow = false
     }
-    let rows = e.shelf.entries.view_of()
-    let moved = e.scroll.area("assets", area, 0.0, ((rows.len() + columns - 1) / columns).to_f32() * height)
+    let n = e.shelf.entries.len()
+    let moved = e.scroll.area("assets", area, n.to_f32() * width, 0.0)
     e.paper.open(area)
-    if kind == .Model && e.choices.has_moved && e.paper.is_pointed(area) {
-        let col = ((e.pointer_x - area.x) / width).to_u64()
-        let row = ((e.pointer_y - area.y + moved.y) / height).to_u64()
-        let i = row * columns + col
-        if col < columns && i < rows.len() { e.shelf.active = i; e.shelf.keyboard = false }
-    }
-    let first = (moved.y / height).to_u64() * columns
-    let end = std.num.min(rows.len(), first + ((area.h / height).to_u64() + 2) * columns)
+    let first = (moved.x / width).to_u64()
+    let end = std.num.min(n, first + (area.w / width).to_u64() + 2)
     for i in first..end {
-        let row = rows[i]
-        let cell = nako.ui.spot(area.x + width * (i % columns).to_f32(), area.y + height * (i / columns).to_f32() - moved.y, width, height - GAP)
+        let cell = nako.ui.spot(area.x + width * i.to_f32() - moved.x + 3.0, area.y + 1.0, width - 6.0, side + CONTROL)
         if !cell.meets(area) { continue }
-        let picture = nako.ui.spot(cell.x + GAP / 2.0, cell.y, side, side)
-        let name = nako.ui.spot(picture.x, picture.y + side + GAP / 2.0, side, CONTROL)
-        if kind == .Model {
-            let active = e.shelf.active == i
-            if active { e.paper.block(name, nako.ui.FILL, CONTROL / 2.0) }
-            e.paper.press(cell.cut(area), row.label, 16.0, active, .Some(nako.ui.INK), .Add { model: row.id.clone() })
+        let row = e.shelf.entries[i].clone()
+        let picture = nako.ui.spot(cell.x + (cell.w - side) * 0.5, cell.y + 3.0, side, side)
+        let name = nako.ui.spot(cell.x, picture.y + side, cell.w, 30.0)
+        e.paper.write(name, e.paper.short(row.label, 14.0, nako.ui.MEDIUM, cell.w - 6.0), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM, align: .Center })
+        if row.unavailable() && row.import is .Some(file) {
+            let busy = file == e.shelf.batch.done
+            let failed = file < e.shelf.batch.done
+            let state = if failed { "Failed" } else if busy { "Importing" } else { "Waiting" }
+            e.paper.block(picture, BACKGROUND, 14.0)
+            let label = picture.middle(side, CONTROL)
+            if busy && side >= 64.0 {
+                let spin = label
+                spin.y -= 12.0
+                e.paper.spinner(spin, 18.0)
+                label.y += 12.0
+            }
+            e.paper.write(label, state, nako.ui.Type { size: 13.0, ink: if failed { nako.ui.RED } else { nako.ui.GREY }, align: .Center })
+            continue
         }
-        e.paper.write(name, e.paper.short(row.label, 14.0, nako.ui.MEDIUM, side - 12.0), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM, align: .Center })
-        if row.id.is_empty() || kind == .Sound {
-            let icon = if kind == .Sound { "M11 5l9-2v12M11 5v12M11 17a3 3 0 1 1 -3-3h3M20 15a3 3 0 1 1 -3-3h3" } else { BOX }
-            e.paper.block(picture, nako.ui.PAPER, 14.0)
-            e.paper.icon(picture.middle(52.0, 52.0), icon, nako.ui.GREY)
-        } else if picture.meets(area) && e.shelf.visible.len() < gfx.OUTSIDE {
-            e.shelf.visible.push((row.id.clone(), picture))
-            if e.shelf.failed(row.id) { e.paper.write(picture.middle(side, CONTROL), "No preview", nako.ui.Type { ink: nako.ui.GREY, align: .Center }) }
+        let selected = e.shelf.draft is .Some(o) && o.model == row.id
+        let focused = e.shelf.keyboard && e.shelf.active == i
+        if e.shelf.kind == .Model {
+            e.paper.press(cell.cut(area), row.label, 14.0, selected, .Some(nako.ui.INK), .Add { model: row.id.clone() })
+        }
+        if focused || selected { e.paper.outline(inset(picture, -3.0), nako.ui.INK, 2.0) }
+        e.thumbnail(row.id, picture, area)
+        if (selected || row.import.is_some()) && side >= 64.0 {
+            let badge = nako.ui.spot(picture.x + picture.w - 25.0, picture.y + 6.0, 19.0, 19.0)
+            e.paper.block(badge, nako.ui.INK, 9.5)
+            e.paper.icon(badge.middle(14.0, 14.0), "M5 12l5 5L20 7", nako.ui.PAPER)
         }
     }
-    e.choices.has_moved = false
+}
+
+fn Editor.thumbnail(mut e: Editor, id: str, picture: nako.ui.Spot, clip: nako.ui.Spot) {
+    if id.is_empty() || e.shelf.kind == .Sound {
+        let icon = if id.is_empty() { BOX } else { "M11 5l9-2v12M11 5v12M11 17a3 3 0 1 1 -3-3h3M20 15a3 3 0 1 1 -3-3h3" }
+        e.paper.block(picture, BACKGROUND, 14.0)
+        e.paper.icon(picture.middle(48.0, 48.0), icon, nako.ui.GREY)
+    } else if picture.meets(clip) && e.shelf.visible.len() < gfx.OUTSIDE {
+        e.shelf.visible.push((id.clone(), picture, clip))
+        if e.shelf.waiting(id) { e.paper.bar(picture) }
+        else if e.shelf.failed(id) {
+            e.paper.block(picture, BACKGROUND, 14.0)
+            e.paper.write(picture.middle(picture.w, CONTROL), "No preview", nako.ui.Type { size: 13.0, ink: nako.ui.GREY, align: .Center })
+        }
+    }
 }

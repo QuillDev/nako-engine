@@ -93,8 +93,8 @@ fn Editor.key(mut e: Editor, key: str, cmd: bool, typing: bool) -> bool {
     }
     if key == "F3" { e.toggle_stats(); return true }
     if key == "F4" { e.record(); return true }
-    if e.mode_shown() == .Assets && !cmd { return e.asset_key(key, typing) }
-    let editing = e.mode != .Assets && e.play.is_none() && (e.mode_shown() != .View || e.is_narrow())
+    if e.shelf.open && !cmd && e.asset_key(key, typing) { return true }
+    let editing = !e.opening && !e.shelf.open && e.play.is_none() && (e.mode_shown() != .View || e.is_narrow())
     if cmd {
         if key == "o" && e.can_open && e.play.is_none() { e.on(.Open); return true }
         if key == "s" { e.on(.Save); return true }
@@ -155,6 +155,12 @@ fn on_level(r: engine.Ray, y: f32) -> Option<engine.V3> {
 fn Editor.press(mut e: Editor, x: f32, y: f32, is_left: bool, pans: bool) {
     if e.play.is_some() { e.free_pointer(false); e.drag = .Orbit; return }
     if pans { e.drag = .Pan; return }
+    if is_left && e.shelf.draft is .Some(o) {
+        let ray = e.ray(x, y)
+        let level = if e.draft_box(o).hit(ray) is .Some(far) { ray.from.y + ray.dir.y * far } else { o.at.y }
+        if on_level(ray, level) is .Some(grab) { e.drag = .Ground { grab, from: o.at } }
+        return
+    }
     if !is_left || !e.is_narrow() && e.mode_shown() == .View { e.drag = .Orbit; return }
     if e.handle_at(x, y) is .Some(axis) && e.picked is .Some(i) {
         e.drag = .Axis { axis, x, y, from: e.world.objects[i].at }
@@ -195,9 +201,11 @@ fn Editor.drag_to(mut e: Editor, x: f32, y: f32, was: (f32, f32)) {
             e.touch(i)
         }
         .Ground { grab, from } => {
-            let .Some(i) = e.picked else { return }
             let .Some(now) = on_level(e.ray(x, y), grab.y) else { return }
-            e.world.objects[i].at = from.add(now.sub(grab))
+            let at = from.add(now.sub(grab))
+            if e.shelf.draft.take() is .Some(o) { e.shelf.draft = .Some(engine.Object { at, ..move o }); return }
+            let .Some(i) = e.picked else { return }
+            e.world.objects[i].at = at
             e.touch(i)
         }
     }
@@ -213,9 +221,14 @@ fn Editor.line(mut e: Editor, a: engine.V3, b: engine.V3, wide: f32, rgb: u32) {
 
 /// The picked object's box and its three handles.
 fn Editor.draw_picked(mut e: Editor) {
-    let .Some(i) = e.picked else { return }
-    let b = e.index.boxes[i]
     e.paper.open(e.view())
+    if e.shelf.draft is .Some(o) { e.draw_draft(o.clone()); return }
+    let .Some(i) = e.picked else { return }
+    e.draw_box(e.index.boxes[i])
+    let from = e.middle(i)
+    for axis in 0..3u64 { e.line(from, e.tip(from, axis), 4.0, AXES[axis]) }
+}
+fn Editor.draw_box(mut e: Editor, b: engine.Aabb) {
     for axis in 0..3u64 { for corner in 0..4u64 {
         let from = b.min
         if corner & 1 != 0 { from.set_axis((axis + 1) % 3, b.max.axis((axis + 1) % 3)) }
@@ -224,8 +237,6 @@ fn Editor.draw_picked(mut e: Editor) {
         to.set_axis(axis, b.max.axis(axis))
         e.line(from, to, 1.5, 0xffffff)
     } }
-    let from = e.middle(i)
-    for axis in 0..3u64 { e.line(from, e.tip(from, axis), 4.0, AXES[axis]) }
 }
 
 /// The scene behind the panels, for any renderer. A host that draws its own panels adds them to this.
@@ -234,11 +245,11 @@ fn Editor.frame(e: Editor, scale: f32) -> gfx.Frame needs { gfx.Trace } {
     gfx.Trace.fact("Objects", e.world.objects.len().to_f32())
     let f = gfx.Frame.new(e.window.w.to_u32(), e.window.h.to_u32(), scale)
     f.clear(SURROUND)
-    if e.mode_shown() == .Assets { e.shelf.place(mut f) }
+    if e.shelf.open { e.shelf.place(mut f) }
     let v = e.view()
     let acting: Option<(u64, gfx.Pose)> = if e.play is .Some(p) { p.acting() } else { .None }
     let (w, h) = (std.f32.round(v.w * scale).to_u32(), std.f32.round(v.h * scale).to_u32())
-    if w > 0 && h > 0 && f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting)) {
+    if !e.opening && w > 0 && h > 0 && f.scene(e.world.scene(e.index, e.models, e.camera, w, h, BACKGROUND, acting, e.shelf.draft)) {
         let rect = std.simd.f32x4.from_array([v.x, v.y, v.w, v.h])
         let _ = f.image(paint.Image { rect, uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, gfx.SCENE, paint.Clip { rect, radii: std.simd.f32x4.splat(CORNER) })
     }

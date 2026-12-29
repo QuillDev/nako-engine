@@ -245,10 +245,10 @@ pub fn nako_draw(at: u64, scale: f32, now: f64) -> u32 {
     let changed = provide { Page } {
         if Page.has_webgpu() != 0 { provide { browser.Canvas } { provide { browser.Renderer } { o.draw(scale, now) } } }
         else {
-            // The direct canvas path has no image clip. Give the canvas the same bounds as the scene.
-            let library = o.app.e.mode_shown() == .Assets
-            let v = if library { o.app.e.shelf.area } else { o.app.e.view() }
-            Page.clip_scene(v.x, v.y, v.w, v.h, if library { 0.0 } else { editor.CORNER }, editor.SURROUND)
+            // The drawer uses the same canvas for the scene and the stills.
+            let drawer = o.app.e.shelf.open
+            let v = if drawer { o.app.e.window } else { o.app.e.view() }
+            Page.clip_scene(v.x, v.y, v.w, v.h, if drawer { 0.0 } else { editor.CORNER }, editor.SURROUND)
             provide { webgl.Gl } { provide { webgl.Renderer } { o.draw(scale, now) } }
         }
     }

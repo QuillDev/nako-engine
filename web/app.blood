@@ -55,7 +55,7 @@ fn App.new(w: f32, h: f32) -> App {
     let resources = gfx.Resources.new()
     let _ = resources.mesh(engine.CUBE, engine.cube())
     let _ = resources.mesh(engine.PATCH, engine.patch())
-    let app = App { e: editor.Editor { world: editor.sample(), has_host_marks: true, window: nako.ui.spot(0.0, 0.0, w, h), status: "Loading" }, resources: move resources, log: gfx.Log.open() }
+    let app = App { e: editor.Editor { world: editor.sample(), has_host_marks: true, window: nako.ui.spot(0.0, 0.0, w, h), waiting_for_list: true, opening: true }, resources: move resources, log: gfx.Log.open() }
     app.e.sort_out()
     app
 }
@@ -121,6 +121,7 @@ fn App.draw(mut s: App, scale: f32, now: f64) -> bool needs { gfx.Driver, gfx.Tr
     let (w, h) = (std.f32.round(s.e.window.w * scale).to_u32(), std.f32.round(s.e.window.h * scale).to_u32())
     s.e.scale = scale
     let was = s.e.status.clone()
+    let opening = s.e.opening
     s.run_errand()
     for c in s.e.index.changes(s.e.world) {
         match c {
@@ -132,7 +133,7 @@ fn App.draw(mut s: App, scale: f32, now: f64) -> bool needs { gfx.Driver, gfx.Tr
     let shown = gfx.show(mut s.renderer, .Canvas, frame, mut s.resources, w, h)
     s.is_late = shown == .Some(false)
     gfx.Trace.stop()
-    if s.is_late { return false }
+    if s.is_late { return s.e.opening != opening }
     if shown.is_none() { if s.e.status.is_empty() { s.e.status = NO_3D } }
     else if s.e.status == NO_3D { s.e.status = "" }
     if s.e.is_measuring() && s.renderer is .Some(r) {
@@ -142,7 +143,7 @@ fn App.draw(mut s: App, scale: f32, now: f64) -> bool needs { gfx.Driver, gfx.Tr
         s.e.measure(now, parts, r.report(s.e.wants_parts()))
         gfx.Trace.stop()
     }
-    s.e.status != was
+    s.e.status != was || s.e.opening != opening
 }
 
 /// Returns 0 when nothing came of an event, and 2 when the editor takes the drag itself.
@@ -150,7 +151,7 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
     let was = (s.e.pointer_x, s.e.pointer_y)
     match kind {
         nako.web.SIZE => { s.e.window = nako.ui.spot(0.0, 0.0, a, b) }
-        nako.web.WHEEL => { if s.e.menu == .Closed && s.e.over_scene(a, b) { s.e.zoom(d / 100.0) } else { return if s.e.scroll.wheel(a, b, c, d) { 1 } else { 0 } } }
+        nako.web.WHEEL => { if s.e.menu == .Closed && s.e.over_scene(a, b) { s.e.zoom(d / 100.0) } else { return if s.e.wheel(a, b, c, d) { 1 } else { 0 } } }
         nako.web.DOWN | GRAB => {
             s.e.pointer_x = a
             s.e.pointer_y = b
@@ -181,10 +182,10 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
         ABOUT => { s.about = text.clone() }
         ASSETS => {
             let read: Option<Vec<str>> = try s.e.use_registry(text)
-            if read.is_none() { s.e.status = "The list of assets can't be read" } else { s.pending = .None }
+            if read.is_none() { s.e.opening = false; s.e.status = "The list of assets can't be read" } else { s.pending = .None }
         }
         LOST => if text.starts_with("preview:") { s.arrive(text, []) } else { s.e.lose(text, "A model couldn't load. Refresh to try again.") }
-        STATUS => { s.e.status = text.clone() }
+        STATUS => { s.e.opening = false; s.e.status = text.clone() }
         nako.web.REMEMBERED => { let saved: Option<engine.World> = try engine.World.load(text); if move saved is .Some(w) { s.e.world = move w; s.e.pick(.None); s.e.sort_out() } }
         CITY => { s.e.world = engine.city(a.to_u64(), ""); s.e.pick(.None); s.e.sort_out() }
         TOWN => { s.e.world = engine.town(text, "", engine.v3(a, b, c), d); s.e.pick(.None); s.e.sort_out() }

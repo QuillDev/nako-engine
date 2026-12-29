@@ -91,7 +91,7 @@ fn World.ground(w: World, index: Index, models: [Loaded], at: V3) -> Option<f32>
 
 /// `acting` is the one object that moves by itself, and how it stands. Every other person stands still.
 /// The cubes are the crowd at `CUBES`, which `Index.changes` keeps up to date.
-pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>) -> gfx.Scene {
+pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, preview: Option<Object> = .None) -> gfx.Scene {
     let sun = if w.shadows { w.sun.unit() } else { v3(0.45, 0.8, 0.6).unit() }
     let people: Vec<(u64, u64)> = []
     let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(w.sky ?? background), w: width, h: height, bloom: w.bloom }
@@ -102,11 +102,20 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
     // Where each see-through part is, and how far away.
     let glass: Vec<(f32, gfx.MeshDraw)> = []
     let still: Vec<Option<u64>> = Vec.filled(models.len(), .None)
-    for at in index.models {
-        let o = w.objects[at]
+    // The extra object is visible without joining the world's index, collisions or shadow casters.
+    if preview is .Some(o) && o.model.is_empty() {
+        let color = linear(o.color)
+        color[3] = 0.72
+        glass.push((o.at.sub(camera.eye()).length(), gfx.MeshDraw { mesh: CUBE, look: .Glass, inst: gfx.MeshInst { model: transform(o.at, NO_TURN, o.size), color, shade: color } }))
+    }
+    let count = index.models.len() + if preview is .Some(o) && !o.model.is_empty() { 1 } else { 0 }
+    for j in 0..count {
+        let extra = j == index.models.len()
+        let at = if extra { w.objects.len() } else { index.models[j] }
+        let o = if extra && preview is .Some(p) { p } else { w.objects[at] }
         let .Some(i) = find(models, o.model) else { continue }
         if acting is .Some(a) && a.0 == at && camera.ghost > 0.98 { continue }
-        let b = index.boxes[at]
+        let b = if extra { o.around(models[i].bounds) } else { index.boxes[at] }
         let mid = b.min.add(b.max).times(0.5)
         // Hair, skirts and arms reach past the box, so it counts as twice the size.
         if !sight.has(gfx.Ball { at: [mid.x, mid.y, mid.z], r: b.max.sub(b.min).length() }) { continue }
@@ -119,7 +128,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                 if still[i].is_none() { out.poses.push(one.still.clone()); still[i] = .Some(out.poses.len() - 1) }
                 pose = still[i]
             }
-            if pose is .Some(p) { people.push((at, p)) }
+            if !extra && pose is .Some(p) { people.push((at, p)) }
         }
         let light: Option<(Daylight, Vec<Lamp>)> = if one.rig.is_some() { w.light_on(index, models, o.at) } else { .None }
         if light is .Some((own, lamps)) {
@@ -129,7 +138,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                 let k = own.gain()
                 out.lamps = [gfx.Lamp { at: [l.at.x, l.at.y, l.at.z], size: std.f32.max(l.size, 0.3), color: [l.color.x * k, l.color.y * k, l.color.z * k] } for l in lamps]
             }
-            if w.ground(index, models, o.at) is .Some(under) {
+            if !extra && w.ground(index, models, o.at) is .Some(under) {
                 // Softer and fainter the higher she jumps.
                 let up = std.f32.max(o.at.y - under, 0.0)
                 let wide = 1.25 + up * 0.5
@@ -179,6 +188,10 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
             }
             // The renderer dissolves it by this much.
             if m.look == .Toon { inst.glow[3] = if acting is .Some(a) && a.0 == at { camera.ghost } else { 0.0 } }
+            if extra && m.look == .Surface && !m.is_cut {
+                m.look = .Glass
+                inst.color[3] *= 0.78
+            }
             let draw = gfx.MeshDraw {
                 mesh: one.mesh + k, picture: offset(m.picture, one.picture), shade_picture: offset(m.shade_picture, one.picture), outlined: m.outline > 0.0, pose, look: m.look, glow_picture: offset(m.glow_picture, one.picture), light_picture: offset(m.light_picture, one.picture)
                 inst
