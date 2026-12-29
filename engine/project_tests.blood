@@ -1,0 +1,86 @@
+namespace engine
+
+test "a keyboard move centers the camera but the top screen button still wins the click" {
+    let p = Project.load("""
+    {"width":100,"height":60,"start":"a","scenes":[
+      {"id":"a","camera":{"follow":"item"},"layers":[
+        {"id":"item","w":12,"h":10}, {"id":"button","screen":true,"x":45,"y":25,"w":10,"h":10}],
+       "events":[{"on":"KeyDown","key":"ArrowRight","set":[{"id":"item","dx":20}]},
+         {"on":"Click","target":"item","set":[{"id":"item","visible":false}]},
+         {"on":"Click","target":"button","scene":"b"}]},
+      {"id":"b","layers":[]}]}
+    """) ?? { assert false; return }
+    let r = p.begin()
+    r.send(p, Signal { phase: .KeyDown, key: "ArrowRight" })
+    assert r.layout.camera.x == -24.0 && r.layout.positions[0].at.x == 44.0
+    r.send(p, Signal { phase: .Down, x: 50.0, y: 30.0 })
+    r.send(p, Signal { phase: .Up, x: 50.0, y: 30.0 })
+    assert p.scenes[r.scene].id == "b"
+}
+
+test "a drag stays captured outside its bounds and a closed path has a distinct release" {
+    let p = Project.load("""
+    {"width":100,"height":60,"start":"a","scenes":[{"id":"a","layers":[
+      {"id":"a","w":8,"h":8,"drag":{"left":0,"top":0,"right":14,"bottom":16,"loop_area":100}},
+      {"id":"b","parent":"a","x":2}],"events":[
+      {"on":"Drop","target":"a","set":[{"id":"a","visible":false}]},
+      {"on":"Loop","target":"a","set":[{"id":"b","visible":false}]}]}]}
+    """) ?? { assert false; return }
+    let r = p.begin()
+    r.send(p, Signal { phase: .Down })
+    r.send(p, Signal { phase: .Move, x: 20.0 })
+    assert r.layout.positions[1].at.x == 16.0
+    r.send(p, Signal { phase: .Move, x: 20.0, y: 20.0 })
+    r.send(p, Signal { phase: .Move, y: 20.0 })
+    r.send(p, Signal { phase: .Up })
+    assert r.layout.positions[0].visible && !r.layout.positions[1].visible
+    r.send(p, Signal { phase: .Down })
+    r.send(p, Signal { phase: .Up, x: 20.0 })
+    assert !r.layout.positions[0].visible
+}
+
+test "a hover starts playback, only its finish shows the overlay and its timer clears it" {
+    let p = Project.load("""
+    {"width":100,"height":60,"start":"a","scenes":[{"id":"a","layers":[
+      {"id":"model","view":{"world":{}},"w":100,"h":60}, {"id":"overlay","visible":false}],
+      "states":[{"id":"idle","events":[{"on":"Hover","target":"model","state":"playing"}]},
+        {"id":"playing","set":[{"id":"model","play":{"clip":"a","to":0.5,"hold":0.1}}],
+         "events":[{"on":"Finish","target":"model","state":"end"}]},
+        {"id":"end","set":[{"id":"overlay","visible":true}],
+         "events":[{"on":"After","seconds":0.5,"set":[{"id":"overlay","visible":false}]}]}]}]}
+    """) ?? { assert false; return }
+    for reduced in [true, false] {
+        let r = p.begin(reduced)
+        r.send(p, Signal { phase: .Move, x: 10.0 })
+        r.advance(p, 0.2)
+        assert r.layout.positions[1].visible == reduced
+        if !reduced { r.advance(p, 0.4); assert r.layout.positions[1].visible }
+        r.advance(p, 0.6)
+        assert !r.layout.positions[1].visible
+    }
+}
+
+test "the frame puts cropped foreground text above the world without stretching the crop" {
+    let p = Project.load("""
+    {"width":100,"height":60,"start":"a","font":{"image":"sheet","chars":"AB","columns":2,"w":10,"h":8,"advance":9},
+      "scenes":[{"id":"a","layers":[{"id":"back","image":"sheet"},
+        {"id":"view","w":100,"h":60,"view":{"world":{},"span":2}},
+        {"id":"front","text":"B","x":10,"y":20,"crop":{"w":15,"h":60}}]}]}
+    """) ?? { assert false; return }
+    let b = Library {}
+    b.pictures.insert("sheet", Picture { slot: 7, w: 20, h: 8 })
+    b.bind(p) ?? { assert false; return }
+    let f = b.frame(p, p.begin(), p.viewport(200, 120)) ?? { assert false; return }
+    assert f.steps().len() == 3 && f.steps()[0].slot == 7 && f.steps()[1].slot == gfx.SCENE && f.steps()[2].slot == 7
+    assert std.simd.f32x4.to_array(f.images()[2].rect) == [20.0, 40.0, 10.0, 16.0]
+    assert std.simd.f32x4.to_array(f.images()[2].uv) == [0.5, 0.0, 0.75, 1.0]
+}
+
+test "validation points to a broken transition even outside the starting scene" {
+    let text = """
+    {"width":100,"height":60,"start":"a","scenes":[{"id":"a","layers":[]},
+      {"id":"b","layers":[],"states":[{"id":"x","events":[{"on":"Press","scene":"missing"}]}]}]}
+    """
+    let result = try Project.load(text)
+    assert result is .Err(e) && e.why.contains("missing")
+}

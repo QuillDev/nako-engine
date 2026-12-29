@@ -289,7 +289,8 @@ fn run(path: Option<str>, home: str, found: std.sync.Channel<Ready>, errands: st
 /// What `run` returns when the new build should take over.
 const RESTART: u8 = 75
 
-fn start(path: Option<str>) -> u8 needs { desktop.Host, nako.desktop.Dialogs, gfx.Driver, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks } {
+fn start(path: Option<str>) -> u8 needs { desktop.Host, nako.desktop.Dialogs, gfx.Driver, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks } {
+    if path is .Some(mode) && (mode == "--play" || mode == "--check-project" || mode == "--trace") { return engine.native.project(mode) }
     let version = built_version()
     let home = std.path.join(nako.platform.config_root(), "NakoEngine")
     let asks = std.sync.Channel.new<Ask>(4)

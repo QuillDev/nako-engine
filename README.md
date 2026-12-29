@@ -6,6 +6,10 @@ Build 3D scenes on desktop or in the browser. Place GLB or VRM models, then swit
 
 ![The Add drawer below a sample room, with a reading chair ready to place](https://github.com/user-attachments/assets/3dfbfcfb-68fa-4065-bd10-a40ffa9bf085)
 
+## File-driven games
+
+Build the native binary as below. `build/editor --play DIR` runs a [layered project](PROJECTS.md) directly, without the editor or a walking player. `--check-project DIR` and `--trace DIR inputs.json` validate and replay it without a window. These projects are separate from the editor's saved worlds.
+
 ## Windows
 
 **Already installed?** Open the editor and save your scene. When **Update to 0.1.7** appears in the top bar, click it to restart with the new version. The editor uses Git to check the `windows` branch and verifies the download's signature before offering the update.

@@ -1,0 +1,199 @@
+/// The host supplies raw input and seconds. Only a scene change replaces the live layers.
+namespace engine
+
+@derive(Copy, Eq, std.Json)
+pub enum Phase { Move, Down, Up, Exit, Cancel, KeyDown, KeyUp, Tick }
+@derive(std.Json)
+pub struct Signal {
+    pub phase: Phase, pub x: f32 = 0.0, pub y: f32 = 0.0, pub seconds: f32 = 0.0, pub key: str = ""
+}
+
+@derive(Copy)
+struct Grab {
+    layer: u64, start: Point, origin: Point, last: Point = Point {}
+    length: f32 = 0.0, area: f32 = 0.0, dragged: bool = false, crossed: bool = false
+}
+
+@derive(std.Json)
+pub struct Playing {
+    pub layer: u64, pub track: Playback, pub time: f32, pub elapsed: f32 = 0.0, pub finished: bool = false
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Reaction {
+    pub turn: V3 = V3 {}, pub mix: f32 = 0.0, focus: f32 = 0.0, swing: f32 = 0.0
+}
+
+pub struct Player {
+    pub scene: u64, pub state: u64 = 0, pub places: Vec<Placement> = []
+    pub layout: Layout, pub playing: Option<Playing> = .None, pub reaction: Reaction = Reaction {}
+    pub reduced: bool = false, pub pointer: Option<Point> = .None
+    capture: Option<Grab> = .None, hovered: Option<u64> = .None
+    elapsed: f32 = 0.0, age: f32 = 0.0, pub dirty: bool = true, settling: bool = false
+}
+
+pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
+    let r = Player { scene: p.scene(p.start) ?? 0, layout: Layout { camera: Point {} }, reduced }
+    r.enter(p, r.scene)
+    r
+}
+fn Player.enter(mut r: Player, p: Project, scene: u64) {
+    let s = p.scenes[scene]
+    let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, image: l.image.clone(), text: l.text.clone() } for l in s.layers]
+    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced }
+    if !s.states.is_empty() { r.edit(s, s.states[0].set) }
+    r.place(p)
+}
+fn Player.place(mut r: Player, p: Project) {
+    r.layout = p.scenes[r.scene].layout(r.places, p.width, p.height)
+    r.dirty = true
+}
+fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
+    for e in edits {
+        let .Some(i) = s.layer(e.id) else { continue }
+        if e.enabled is .Some(on) { r.places[i].enabled = on }
+        if e.visible is .Some(on) { r.places[i].visible = on }
+        if e.image is .Some(image) { r.places[i].image = image.clone() }
+        if e.text is .Some(text) { r.places[i].text = text.clone() }
+        r.places[i].x = (e.x ?? r.places[i].x) + e.dx
+        r.places[i].y = (e.y ?? r.places[i].y) + e.dy
+        if e.play is .Some(a) {
+            r.playing = .Some(Playing { layer: i, track: a.clone(), time: if r.reduced { a.still ?? a.to } else { a.from } })
+        }
+        if e.slide is .Some(t) && !r.reduced { r.places[i].entrance = .Some(Entrance { slide: t, left: 1.0 }) }
+        if e.focus > 0.0 { r.reaction.focus = e.focus }
+    }
+}
+fn Player.apply(mut r: Player, p: Project, e: Event) {
+    let s = p.scenes[r.scene]
+    r.edit(s, e.set)
+    if p.scene(e.scene) is .Some(n) { r.enter(p, n); return }
+    if s.state(e.state) is .Some(n) {
+        r.state = n
+        r.elapsed = 0.0
+        r.hovered = .None
+        r.edit(s, s.states[n].set)
+    }
+    r.place(p)
+    if r.capture is .Some(c) && (!r.layout.positions[c.layer].visible || !r.places[c.layer].enabled) { r.capture = .None }
+}
+
+fn Scene.bindings(s: Scene, state: u64) -> [Event] {
+    if state < s.states.len() { s.states[state].events.view_of() } else { s.events[0..0] }
+}
+fn binding(events: [Event], on: Trigger, id: str, key: str) -> Option<u64> {
+    for i in 0..events.len() {
+        let e = events[i]
+        if e.on == on && e.target == id && e.key == key { return .Some(i) }
+    }
+    .None
+}
+fn Player.fire(mut r: Player, p: Project, on: Trigger, id: str = "", key: str = "") -> bool {
+    let s = p.scenes[r.scene]
+    let events = s.bindings(r.state)
+    if binding(events, on, id, key) is .Some(i) { r.apply(p, events[i]); return true }
+    if binding(s.events, on, id, key) is .Some(i) { r.apply(p, s.events[i]); return true }
+    false
+}
+fn Player.over(r: Player, s: Scene, i: u64) -> bool {
+    r.pointer is .Some(point) && r.places[i].enabled && r.layout.positions[i].hit(s.layers[i], point)
+}
+/// Only interactive layers intercept a pointer. A label above a button doesn't eat the click.
+fn Player.pick(r: Player, s: Scene, hover: bool) -> Option<u64> {
+    let own = s.bindings(r.state)
+    let i = s.layers.len()
+    while i > 0 {
+        i -= 1
+        if !r.over(s, i) { continue }
+        let l = s.layers[i]
+        if !hover && l.drag.is_some() { return .Some(i) }
+        for on in if hover { [Trigger.Hover, Trigger.Leave] } else { [Trigger.Press, Trigger.Click] } {
+            if binding(own, on, l.id, "").is_some() || binding(s.events, on, l.id, "").is_some() { return .Some(i) }
+        }
+    }
+    .None
+}
+fn Player.hover(mut r: Player, p: Project) {
+    if r.pointer.is_none() && r.hovered.is_none() { return }
+    let s = p.scenes[r.scene]
+    let next = r.pick(s, true)
+    if r.hovered == next { return }
+    if r.hovered.take() is .Some(i) && r.fire(p, .Leave, s.layers[i].id) { return }
+    if next is .Some(i) {
+        let id = s.layers[i].id
+        let local = s.bindings(r.state)
+        let wait = if binding(local, .Hover, id, "") is .Some(j) { local[j].seconds } else if binding(s.events, .Hover, id, "") is .Some(j) { s.events[j].seconds } else { 0.0f32 }
+        if !r.reduced && r.elapsed < wait { return }
+        r.hovered = next
+        let _ = r.fire(p, .Hover, id)
+    }
+}
+
+fn Player.drag(mut r: Player, p: Project, at: Point) {
+    let s = p.scenes[r.scene]
+    let .Some(old) = r.capture else { return }
+    let c = old
+    let i = c.layer
+    let .Some(d) = s.layers[i].drag else { return }
+    let (x, y) = (at.x - c.start.x, at.y - c.start.y)
+    let (dx, dy) = (x - c.last.x, y - c.last.y)
+    let step = std.f32.hypot(dx, dy)
+    if step == 0.0 { return }
+    c.length += step
+    c.area += (c.last.x * y - c.last.y * x) * 0.5
+    c.last = Point { x, y }
+    if c.length <= d.threshold { r.capture = .Some(c); return }
+    let first = !c.dragged
+    c.dragged = true
+    let crossed = !c.crossed && d.loop_area > 0.0 && std.f32.abs(c.area) >= d.loop_area && std.f32.hypot(x, y) < c.length * d.closure
+    if crossed { c.crossed = true }
+    r.capture = .Some(c)
+    r.places[i].x = std.f32.clamp(std.f32.round(c.origin.x + x), d.left, d.right)
+    r.places[i].y = std.f32.clamp(std.f32.round(c.origin.y + y), d.top, d.bottom)
+    if r.playing is .Some(a) && a.track.source == s.layers[i].id && s.layers[a.layer].view is .Some(v) {
+        r.places[a.layer].entrance = .None
+        let k = v.impulse
+        r.reaction.swing = if crossed { std.f32.signum(c.area) * k.z } else { std.f32.clamp(r.reaction.swing + dx * k.x + dy * k.y, 0.0 - v.limit.z, v.limit.z) }
+    }
+    r.place(p)
+    if first && r.fire(p, .Drag, s.layers[i].id) && r.capture.is_none() { return }
+    if crossed { let _ = r.fire(p, .Cross, s.layers[i].id) }
+}
+
+/// Grabbing, draggable, or neither. This is just a cursor hint, not input capture.
+pub fn Player.grip(r: Player, p: Project) -> u32 {
+    let s = p.scenes[r.scene]
+    if r.capture is .Some(c) && s.layers[c.layer].drag.is_some() { return 2 }
+    if r.pick(s, false) is .Some(i) && s.layers[i].drag.is_some() { return 1 }
+    0
+}
+
+pub fn Player.send(mut r: Player, p: Project, input: Signal) {
+    let s = p.scenes[r.scene]
+    let at = Point { x: input.x, y: input.y }
+    match input.phase {
+        .Tick => { r.advance(p, input.seconds); return }
+        .KeyDown | .KeyUp => { let _ = r.fire(p, if input.phase == .KeyDown { .KeyDown } else { .KeyUp }, "", input.key); return }
+        .Exit | .Cancel => {
+            if input.phase == .Cancel { r.capture = .None }
+            if r.capture.is_none() { r.pointer = .None; r.hover(p) }
+            return
+        }
+        _ => r.pointer = .Some(at)
+    }
+    if input.phase == .Down {
+        r.capture = .None
+        if r.pick(s, false) is .Some(i) {
+            r.capture = .Some(Grab { layer: i, start: at, origin: Point { x: r.places[i].x, y: r.places[i].y } })
+            let _ = r.fire(p, .Press, s.layers[i].id)
+        } else { let _ = r.fire(p, .Press) }
+    } else if r.capture.is_some() {
+        r.drag(p, at)
+        if input.phase == .Up && r.capture.take() is .Some(c) {
+            let id = s.layers[c.layer].id
+            if c.crossed && r.fire(p, .Loop, id) { return }
+            if c.dragged { let _ = r.fire(p, .Drop, id) }
+            else if r.over(s, c.layer) { let _ = r.fire(p, .Click, id) }
+        }
+    } else if input.phase == .Move { r.hover(p) }
+}

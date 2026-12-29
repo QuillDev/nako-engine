@@ -1,0 +1,115 @@
+namespace engine
+
+fn Player.advance(mut r: Player, p: Project, seconds: f32) {
+    if seconds <= 0.0 { return }
+    let left = std.f32.min(seconds, 60.0)
+    while left > 0.0 {
+        let dt = std.f32.min(1.0 / 60.0, left)
+        r.tick(p, dt)
+        left -= dt
+    }
+}
+
+priv fn settle(value: f32, target: f32, ease: f32) -> f32 {
+    if std.f32.abs(target - value) < 0.0005 { target } else { value + (target - value) * ease }
+}
+fn Player.react(mut r: Player, s: Scene, dt: f32) {
+    r.settling = false
+    let .Some(a) = r.playing else { return }
+    let .Some(v) = s.layers[a.layer].view else { return }
+    let next = r.reaction
+    next.focus = std.f32.max(0.0, next.focus - dt)
+    let aim = V3 {}
+    let attentive = next.focus > 0.0 || r.capture is .Some(c) && s.layers[c.layer].id == a.track.source
+    if r.pointer is .Some(point) && s.layer(a.track.look) is .Some(i) {
+        let at = r.layout.positions[i].at
+        let x = point.x - at.x - s.layers[i].w * 0.5
+        let y = point.y - at.y - s.layers[i].h * 0.5
+        aim.x = std.f32.clamp(y * v.gain.x, 0.0 - v.limit.x, v.limit.x)
+        aim.y = std.f32.clamp(x * v.gain.y, 0.0 - v.limit.y, v.limit.y)
+        if r.over(s, i) { attentive = true }
+    }
+    let k = if r.reduced { 1.0f32 } else { 1.0 - std.f32.exp(0.0 - dt * v.ease) }
+    next.mix = settle(next.mix, if attentive { a.track.weight } else { 0.0 }, k)
+    next.turn.x = settle(next.turn.x, aim.x, k)
+    next.turn.y = settle(next.turn.y, aim.y, k)
+    next.turn.z = if r.reduced { 0.0 } else { settle(next.turn.z, next.swing, k) }
+    next.swing = settle(next.swing, 0.0, 1.0 - std.f32.exp(0.0 - dt * v.damping))
+    if next.turn != r.reaction.turn || next.mix != r.reaction.mix { r.dirty = true; r.settling = true }
+    r.reaction = next
+}
+
+fn Playing.step(mut a: Playing, dt: f32, reduced: bool) -> bool {
+    a.elapsed += dt
+    let t = a.track
+    if reduced { a.time = t.still ?? t.to; return !t.looping && a.elapsed >= t.hold }
+    a.time = t.from + a.elapsed * t.speed
+    if a.time < t.to { return false }
+    if !t.looping { a.time = t.to; return true }
+    a.elapsed = std.f32.rem_euclid(a.elapsed, (t.to - t.from) / t.speed)
+    a.time = t.from + a.elapsed * t.speed
+    false
+}
+fn Player.motion(mut r: Player, dt: f32) -> Option<u64> {
+    let .Some(old) = move r.playing.take() else { return .None }
+    let a = move old
+    let before = a.time
+    let done = !a.finished && a.step(dt, r.reduced)
+    if before != a.time { r.dirty = true }
+    let at = a.layer
+    if done { a.finished = true }
+    r.playing = .Some(move a)
+    if done { .Some(at) } else { .None }
+}
+fn Player.slide(mut r: Player, s: Scene, dt: f32) -> bool {
+    let changed = false
+    for i in 0..s.layers.len() {
+        if r.places[i].entrance is .Some(t) {
+            let left = t.left - dt / t.slide.seconds
+            r.places[i].entrance = if r.reduced || left <= 0.0 { .None } else { .Some(Entrance { slide: t.slide, left }) }
+            changed = true
+        }
+        if s.layers[i].drag is .Some(d) && d.return_y is .Some(y) && !(r.capture is .Some(c) && c.layer == i) && r.places[i].y != y {
+            let delta = r.places[i].y - y
+            r.places[i].y = if r.reduced { y } else { y + std.f32.trunc(delta * std.f32.exp(0.0 - d.ease * dt)) }
+            changed = true
+        }
+    }
+    changed
+}
+/// Simultaneous timers all run in file order until a transition replaces their state.
+fn Player.timers(mut r: Player, p: Project, events: [Event], time: f32, dt: f32) -> bool {
+    for e in events {
+        if e.on == .After && (time == 0.0 || e.seconds > time) && e.seconds <= time + dt {
+            r.apply(p, e)
+            if !e.scene.is_empty() || !e.state.is_empty() { return true }
+        }
+    }
+    false
+}
+fn Player.tick(mut r: Player, p: Project, dt: f32) {
+    let s = p.scenes[r.scene]
+    if r.slide(s, dt) { r.place(p) }
+    let (local, global) = (r.elapsed, r.age)
+    r.elapsed += dt
+    r.age += dt
+    if r.motion(dt) is .Some(i) && r.fire(p, .Finish, s.layers[i].id) && r.elapsed == 0.0 { return }
+    if r.timers(p, s.bindings(r.state), local, dt) || r.timers(p, s.events, global, dt) { return }
+    r.react(s, dt)
+    if r.capture.is_none() { r.hover(p) }
+}
+
+/// An idle scene can wait for input without sampling poses or submitting another frame.
+pub fn Player.active(r: Player, p: Project) -> bool {
+    let s = p.scenes[r.scene]
+    if r.dirty || r.settling || r.playing.is_some() && (r.reaction.focus > 0.0 || r.reaction.swing != 0.0) { return true }
+    if r.playing is .Some(a) && !a.finished && !(r.reduced && a.track.looping) { return true }
+    if r.pointer.is_some() && r.capture.is_none() && r.pick(s, true) != r.hovered { return true }
+    for e in s.events { if e.on == .After && (r.age == 0.0 || e.seconds > r.age) { return true } }
+    for e in s.bindings(r.state) { if e.on == .After && (r.elapsed == 0.0 || e.seconds > r.elapsed) { return true } }
+    for i in 0..r.places.len() {
+        if r.places[i].entrance.is_some() { return true }
+        if s.layers[i].drag is .Some(d) && d.return_y is .Some(y) && r.places[i].y != y && r.capture.is_none() { return true }
+    }
+    false
+}

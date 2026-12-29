@@ -1,0 +1,112 @@
+/// The host reads bytes and uploads the returned resources. Both players resolve the same asset ids.
+namespace engine
+
+pub struct Uploads { pub meshes: Vec<gfx.Mesh> = [], pub pictures: Vec<(paint.Bitmap, bool)> = [] }
+@derive(Copy)
+pub struct Picture { pub slot: u64, pub w: u64, pub h: u64 }
+struct Cast { index: Index, actor: Option<(u64, u64)> }
+pub struct Library {
+    pub pictures: Map<str, Picture> = Map.new<str, Picture>()
+    models: Vec<Loaded> = [], motion: Vec<Animations> = [], casts: Vec<Option<Cast>> = []
+    glyphs: Map<u32, u64> = Map.new<u32, u64>()
+}
+
+pub fn Library.image(mut b: Library, mut data: Uploads, id: str, file: [u8]) fails { BadProject } {
+    let slot = data.pictures.len()
+    if slot >= gfx.PICTURES { fail problem("too many images at $id") }
+    let image.Image { w, h, pixels } = image.decode(file, image.Caps {}) ?? fail problem("cannot decode $id")
+    b.pictures.insert(id.clone(), Picture { slot, w: w.to_u64(), h: h.to_u64() })
+    data.pictures.push((paint.Bitmap { w: w.to_u64(), h: h.to_u64(), px: move pixels }, false))
+}
+fn Project.animated(p: Project, id: str) -> bool {
+    for s in p.scenes { for l in s.layers {
+        if l.view is .Some(v) && !v.actor.is_empty() {
+            for o in v.world.objects { if o.model == id && o.name == v.actor { return true } }
+        }
+    } }
+    false
+}
+pub fn Library.model(mut b: Library, p: Project, mut data: Uploads, id: str, file: [u8]) fails { BadProject } {
+    let (model, motion) = if p.animated(id) {
+        Model.animated(file) catch { BadModel { why } => fail problem("$id: $why") }
+    } else { (Model.read(file) catch { BadModel { why } => fail problem("$id: $why") }, Animations {}) }
+    let (one, meshes, pictures) = Model.place(move model, id, PATCH + 1 + data.meshes.len(), data.pictures.len(), false) ?? fail problem("no room for $id")
+    for m in move meshes { data.meshes.push(move m) }
+    for pic in move pictures { data.pictures.push((move pic, true)) }
+    b.models.push(move one)
+    b.motion.push(move motion)
+}
+fn Library.cast(b: Library, v: View) -> Cast fails { BadProject } {
+    let actor: Option<(u64, u64)> = .None
+    for i in 0..v.world.objects.len() {
+        let o = v.world.objects[i]
+        let m = find(b.models, o.model) ?? fail problem("${o.name}: unknown model ${o.model}")
+        if !v.actor.is_empty() && o.name == v.actor {
+            if actor.is_some() { fail problem("duplicate actor ${v.actor}") }
+            actor = .Some((i, m))
+            let a = b.motion[m]
+            for name in [v.aim.clone(), v.sway.clone()] {
+                if name.is_empty() { continue }
+                let n = a.node(name) ?? fail problem("${o.model}: missing node $name")
+                if a.fixed[n].is_some() { fail problem("${o.model}: fixed node $name") }
+            }
+            if !v.basis.is_empty() && a.skin(v.basis).is_none() { fail problem("${o.model}: missing joint ${v.basis}") }
+        }
+    }
+    if !v.actor.is_empty() && actor.is_none() { fail problem("unknown actor ${v.actor}") }
+    Cast { index: Index.new(v.world, b.models), actor }
+}
+fn Animations.skin(a: Animations, name: str) -> Option<u64> {
+    let node = a.node(name)?
+    for i in 0..a.joints.len() { if a.joints[i].node == node { return .Some(i) } }
+    .None
+}
+fn Animations.clip(a: Animations, name: str) -> Option<u64> {
+    for i in 0..a.clips.len() { if a.clips[i].name == name { return .Some(i) } }
+    .None
+}
+fn Library.content(b: Library, id: str, image: str, text: str) fails { BadProject } {
+    if !image.is_empty() && !b.pictures.contains(image) { fail problem("$id: unknown image $image") }
+    for ch in text.chars() { if ch != 10 && !b.glyphs.contains(ch.to_u64().to_u32()) { fail problem("$id: missing font or character ${std.text.from_scalar(ch.to_u64().to_u32())}") } }
+}
+fn Library.edits(b: Library, cast: Option<Cast>, edits: [Edit]) fails { BadProject } {
+    for e in edits {
+        b.content(e.id, e.image ?? "", e.text ?? "")?
+        if e.play is .Some(t) {
+            let .Some(c) = cast else { fail problem("${e.id}: no view") }
+            let (_, m) = c.actor ?? fail problem("${e.id}: no actor")
+            let a = b.motion[m]
+            let i = a.clip(t.clip) ?? fail problem("${e.id}: unknown clip ${t.clip}")
+            let end = a.clips[i].seconds + 0.0001
+            if t.to > end || t.blend > end || (t.still ?? 0.0) > end { fail problem("${t.clip}: time outside clip") }
+        }
+    }
+}
+/// Resolve all reachable and unreachable scenes before play, including alternate events.
+pub fn Library.bind(mut b: Library, p: Project) fails { BadProject } {
+    if p.font is .Some(f) {
+        let sheet = b.pictures.lookup(f.image) ?? fail problem("missing font ${f.image}")
+        for ch in f.chars.chars() {
+            let i = b.glyphs.len()
+            let key = ch.to_u64().to_u32()
+            if b.glyphs.contains(key) { fail problem("duplicate font character") }
+            b.glyphs.insert(key, i)
+        }
+        let columns = f.columns.to_u64()
+        let rows = (b.glyphs.len() + columns - 1) / columns
+        if sheet.w != f.w.to_u64() * columns || sheet.h != f.h.to_u64() * rows { fail problem("wrong font sheet size") }
+    }
+    for s in p.scenes {
+        let cast: Option<Cast> = .None
+        for l in s.layers {
+            b.content(l.id, l.image, l.text)?
+            if l.view is .Some(v) { cast = .Some(b.cast(v)?) }
+        }
+        for e in s.events { b.edits(cast, e.set)? }
+        for a in s.states {
+            b.edits(cast, a.set)?
+            for e in a.events { b.edits(cast, e.set)? }
+        }
+        b.casts.push(move cast)
+    }
+}
