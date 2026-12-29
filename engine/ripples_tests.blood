@@ -1,0 +1,19 @@
+namespace engine
+
+test "an impact dents the surface locally, travels across it, then dies away" {
+    let water = Ripples {}
+    water.push(1.1, 0.0, 0.2, 0.1)
+    assert !water.moving()
+    water.push(0.5, -0.25, 0.24, 0.12)
+    assert water.height(0.5, -0.25) < -0.1
+    assert water.normal(0.58, -0.25).x < -0.2
+    assert water.height(-0.5, -0.25) == 0.0
+    let largest = 0.0f32
+    for _ in 0..45 {
+        water.advance(1.0 / 60.0)
+        largest = std.f32.max(largest, std.f32.abs(water.height(-0.5, -0.25)))
+    }
+    assert largest > 0.001
+    for _ in 0..24 { water.advance(0.25) }
+    assert !water.moving() && water.height(0.5, -0.25) == 0.0
+}
