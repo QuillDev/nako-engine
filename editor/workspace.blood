@@ -8,6 +8,8 @@ const GAP: f32 = 10.0
 const CONTROL: f32 = 34.0
 const CORNER: f32 = GAP + CONTROL / 2.0
 const BAR: f32 = GAP * 4.0 + CONTROL
+const FOOT_PAD: f32 = 6.0
+const FOOT: f32 = CONTROL + FOOT_PAD * 2.0
 const LEFT: f32 = 236.0
 const RIGHT: f32 = 296.0
 
@@ -27,7 +29,8 @@ fn Editor.mode_shown(e: Editor) -> Mode {
 }
 fn Editor.workspace(e: Editor) -> nako.ui.Spot {
     let top = if e.is_narrow() && e.play.is_none() { BAR + CONTROL + GAP } else { BAR }
-    nako.ui.spot(GAP, top, std.f32.max(1.0, e.window.w - 2.0 * GAP), std.f32.max(1.0, e.window.h - top - GAP))
+    let bottom = if e.can_sync && e.play.is_none() { FOOT + GAP } else { 0.0f32 }
+    nako.ui.spot(GAP, top, std.f32.max(1.0, e.window.w - 2.0 * GAP), std.f32.max(1.0, e.window.h - top - GAP - bottom))
 }
 fn Editor.view(e: Editor) -> nako.ui.Spot {
     let at = e.workspace()
@@ -94,26 +97,21 @@ fn Editor.draw_bar(mut e: Editor) {
         side = nako.ui.spot(right, row.at.y, end - right, CONTROL)
         row.at.w = tabs.x - GAP - row.at.x
     }
-    if !e.update.is_empty() && e.note.is_empty() {
+    if !e.update.is_empty() && (e.can_sync || e.note.is_empty()) {
         let update = nako.ui.Button { label: "Update to ${e.update}" }
         let w = e.paper.button_width(update, 14.0)
         if e.is_narrow() && row.rest().w >= w + 150.0 { e.paper.button(row.last(w), update, .Update) }
         else if side.w >= w { e.paper.button(nako.ui.spot(end - w, row.at.y, w, CONTROL), update, .Update) }
     }
     e.draw_project(mut row)
-    if !e.note.is_empty() {
+    if e.can_sync { e.draw_sync_bar() }
+    else if !e.note.is_empty() {
         let room = if e.is_narrow() { row.rest() } else { side }
         e.paper.write(room, e.paper.short(e.note, 13.0, nako.ui.REGULAR, room.w), nako.ui.Type { ink: nako.ui.GREY, align: .Center })
     }
 }
 
 fn Editor.draw_project(mut e: Editor, mut row: nako.ui.Row) {
-    if e.can_sync && row.rest().w >= 340.0 {
-        for (label, icon, action) in [("Push", "M12 17V3M6 9l6-6 6 6M4 17v4h16v-4", Msg.Push), ("Pull", "M12 3v14M6 11l6 6 6-6M4 17v4h16v-4", Msg.Pull)] {
-            let button = nako.ui.Button { label: label.clone(), icon: icon.clone(), kind: .Plain, is_off: e.is_busy }
-            e.paper.button(row.last(e.paper.button_width(button, 10.0)), button, action.clone())
-        }
-    }
     let save = nako.ui.Button { label: "Save", icon: SAVE, kind: if e.changed { nako.ui.ButtonKind.Quiet } else { .Plain } }
     let compact = row.rest().w < 188.0
     let save_w = if compact { CONTROL } else { e.paper.button_width(save, 10.0) }
@@ -121,7 +119,7 @@ fn Editor.draw_project(mut e: Editor, mut row: nako.ui.Row) {
         let title = if e.project.is_empty() { "Open project" } else { e.project.clone() }
         let room = row.rest().w - save_w - row.gap
         let label = e.paper.short(title, 14.0, nako.ui.SEMIBOLD, room - 48.0)
-        if room < 82.0 || e.is_narrow() && !e.note.is_empty() { e.paper.icon_button(row.next(CONTROL), nako.ui.IconButton { label: "Open project", icon: FOLDER, is_off: e.is_busy }, .Open) }
+        if room < 82.0 || !e.can_sync && e.is_narrow() && !e.note.is_empty() { e.paper.icon_button(row.next(CONTROL), nako.ui.IconButton { label: "Open project", icon: FOLDER, is_off: e.is_busy }, .Open) }
         else {
             let open = nako.ui.Button { label, icon: FOLDER, face: nako.ui.SEMIBOLD, is_off: e.is_busy }
             e.paper.button_named(row.next(e.paper.button_width(open, 12.0)), open, "Open project", .Open)
@@ -129,4 +127,30 @@ fn Editor.draw_project(mut e: Editor, mut row: nako.ui.Row) {
     }
     if compact { e.paper.icon_button(row.next(save_w), nako.ui.IconButton { label: "Save", icon: SAVE }, .Save) }
     else { e.paper.button(row.next(save_w), save, .Save) }
+}
+
+fn Editor.draw_sync_bar(mut e: Editor) {
+    let bar = nako.ui.spot(GAP, e.window.h - GAP - FOOT, e.window.w - 2.0 * GAP, FOOT)
+    e.paper.frame(bar, nako.ui.PAPER, nako.ui.LINE, FOOT / 2.0)
+    let row = nako.ui.Row { at: inset(bar, FOOT_PAD), gap: 4.0 }
+    let compact = bar.w < 540.0
+    let sync = nako.ui.Button { label: "Commit & sync", icon: "M20 4v6h-6M4 20v-6h6M20 10a8 8 0 0 0-14-3M4 14a8 8 0 0 0 14 3", size: 13.0, is_off: e.is_busy }
+    e.paper.button(row.last(e.paper.button_width(sync, 14.0)), sync, .Sync(.CommitAndSync))
+    for (label, icon, action) in [("Push", "M12 17V3M6 9l6-6 6 6M4 17v4h16v-4", Sync.Push), ("Pull", "M12 3v14M6 11l6 6 6-6M4 17v4h16v-4", Sync.Pull)] {
+        if compact { e.paper.icon_button(row.last(CONTROL), nako.ui.IconButton { label: label.clone(), icon: icon.clone(), is_off: e.is_busy }, .Sync(action)) }
+        else {
+            let button = nako.ui.Button { label: label.clone(), icon: icon.clone(), kind: .Plain, size: 13.0, is_off: e.is_busy }
+            e.paper.button(row.last(e.paper.button_width(button, 10.0)), button, .Sync(action))
+        }
+    }
+    row.skip(14.0)
+    if row.rest().w >= 360.0 {
+        e.paper.icon(row.next(18.0).middle(16.0, 16.0), "M6 3v12M6 21a3 3 0 1 1 0-6 3 3 0 1 1 0 6M18 9a3 3 0 1 1 0-6 3 3 0 1 1 0 6M9 18Q18 18 18 9", nako.ui.GREY)
+        e.paper.write(row.next(88.0), "origin/main", nako.ui.Type { size: 13.0, face: nako.ui.SEMIBOLD })
+        e.paper.block(row.next(1.0).middle(1.0, 16.0), nako.ui.LINE, 0.0)
+        row.skip(10.0)
+    }
+    let note = if !e.note.is_empty() { e.note.clone() } else if e.changed { "Unsaved changes" } else { "Saved locally" }
+    let room = row.rest()
+    e.paper.write(room, e.paper.short(note, 13.0, nako.ui.REGULAR, room.w), nako.ui.Type { size: 13.0, ink: nako.ui.GREY })
 }

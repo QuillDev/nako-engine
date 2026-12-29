@@ -1,13 +1,11 @@
-/// The project folder as a git repository: Pull and Push, with the git login this computer already has.
+/// The project folder as a git repository: Pull, Push and Commit & sync, with the git login this computer already has.
 namespace editor.native
 
 const THEIRS: str = "refs/remotes/origin/main"
 
-@derive(Copy, Eq, Show)
-enum Side { Mine, Theirs }
-struct Errand { folder: str, action: editor.Sync }
+struct Errand { folder: str, action: editor.Sync, choice: Option<editor.Side> }
 /// `Clash` names the files both sides changed. Nothing was merged.
-enum Outcome { Pulled, Pushed, Clash { files: Vec<str> }, Failed { why: str } }
+enum Outcome { Done { note: str, reload: bool = false }, Clash { files: Vec<str> }, Failed { why: str } }
 
 fn lines(text: str) -> Vec<str> { [l.trim().clone() for l in text.split("\n") if !l.trim().is_empty()] }
 /// The files in both lists.
@@ -27,11 +25,9 @@ fn keep(folder: str) -> bool needs { std.sys.Process } {
     changed.trim().is_empty() || here(folder, ["commit", "-q", "-m", "Edit the project"]).is_some()
 }
 
-fn pull(folder: str, side: Option<Side>) -> Outcome needs { std.sys.Process } {
-    if here(folder, ["fetch", "-q", "origin", "+refs/heads/main:$THEIRS"]).is_none() { return .Failed { why: "Couldn't reach the project" } }
-    if !keep(folder) { return .Failed { why: "Git couldn't keep your changes" } }
+fn pull(folder: str, side: Option<editor.Side>) -> Outcome needs { std.sys.Process } {
     if here(folder, ["rev-parse", "-q", "--verify", "HEAD"]).is_none() {
-        return if here(folder, ["reset", "-q", "--hard", THEIRS]).is_some() { .Pulled } else { .Failed { why: "Couldn't pull" } }
+        return if here(folder, ["reset", "-q", "--hard", THEIRS]).is_some() { .Done { note: "Pulled", reload: true } } else { .Failed { why: "Couldn't pull" } }
     }
     let base = here(folder, ["merge-base", "HEAD", THEIRS])
     let both = if base is .Some(b) {
@@ -56,20 +52,34 @@ fn pull(folder: str, side: Option<Side>) -> Outcome needs { std.sys.Process } {
         if here(folder, ["checkout", from, "--", f.clone()]).is_none() && here(folder, ["rm", "-q", "-f", "--", f.clone()]).is_none() { let _ = here(folder, ["merge", "--abort"]); return .Failed { why: "Couldn't pull" } }
     }
     if here(folder, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_some() && here(folder, ["commit", "-q", "--no-edit"]).is_none() { let _ = here(folder, ["merge", "--abort"]); return .Failed { why: "Couldn't pull" } }
-    if here(folder, ["merge-base", "--is-ancestor", THEIRS, "HEAD"]).is_some() { .Pulled } else { .Failed { why: "Couldn't pull" } }
+    if here(folder, ["merge-base", "--is-ancestor", THEIRS, "HEAD"]).is_some() { .Done { note: "Pulled", reload: true } } else { .Failed { why: "Couldn't pull" } }
 }
 
-fn push(folder: str) -> Outcome needs { std.sys.Process } {
-    if !keep(folder) { return .Failed { why: "Git couldn't keep your changes" } }
-    if here(folder, ["fetch", "-q", "origin", "+refs/heads/main:$THEIRS"]).is_none() { return .Failed { why: "Couldn't reach the project" } }
-    if here(folder, ["merge-base", "--is-ancestor", THEIRS, "HEAD"]).is_none() { return .Failed { why: "Pull first" } }
-    if here(folder, ["push", "-q", "origin", "HEAD:refs/heads/main"]).is_some() { .Pushed } else { .Failed { why: "Couldn't push" } }
+fn sync_project(folder: str, action: editor.Sync, choice: Option<editor.Side>) -> Outcome needs { std.sys.Process } {
+    if choice.is_none() {
+        if action != .Pull && !keep(folder) { return .Failed { why: "Git couldn't keep your changes" } }
+        if here(folder, ["fetch", "-q", "origin", "+refs/heads/main:$THEIRS"]).is_none() { return .Failed { why: "Couldn't reach the project" } }
+        if action == .Pull && !keep(folder) { return .Failed { why: "Git couldn't keep your changes" } }
+    }
+    if action == .Pull { return pull(folder, choice) }
+    let behind = here(folder, ["merge-base", "--is-ancestor", THEIRS, "HEAD"]).is_none()
+    if behind {
+        if action == .Push { return .Failed { why: "Pull first" } }
+        let result = pull(folder, choice)
+        if !(result is .Done { .. }) { return move result }
+    }
+    // A rejected push must not leave the old scene on screen after a successful pull.
+    let sent = here(folder, ["push", "-q", "origin", "HEAD:refs/heads/main"]).is_some()
+    if !sent && !behind { return .Failed { why: "Couldn't push" } }
+    let note = if !sent { "Pulled, couldn't push" } else if action == .Push { "Pushed" } else { "Synced" }
+    .Done { note, reload: behind }
 }
 
 /// Runs one errand at a time until `asks` closes.
 fn run_project(asks: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>) needs { std.sys.Process } {
+    let compared = ""
     loop {
-        let Errand { folder, action } = asks.recv() ?? return
+        let Errand { folder, action, choice } = asks.recv() ?? return
         // Never let git walk up to a parent repository or push another branch as main.
         let prefix = here(folder, ["rev-parse", "--show-prefix"])
         let branch = here(folder, ["symbolic-ref", "--short", "HEAD"]) ?? ""
@@ -77,11 +87,13 @@ fn run_project(asks: std.sync.Channel<Errand>, done: std.sync.Channel<Outcome>) 
             let _ = done.send(.Failed { why: "Open a project on main with an origin" })
             continue
         }
-        let _ = done.send(match action {
-            .Push => push(folder)
-            .Pull => pull(folder, .None)
-            .KeepMine => pull(folder, .Some(.Mine))
-            .KeepTheirs => pull(folder, .Some(.Theirs))
-        })
+        // A response to a conflict only applies to the two versions the user was shown.
+        if choice.is_some() && (compared.is_empty() || here(folder, ["rev-parse", "HEAD", THEIRS]) != .Some(compared.clone()) || here(folder, ["status", "--porcelain"]) != .Some("")) {
+            let _ = done.send(.Failed { why: "Project changed. Try again" })
+            continue
+        }
+        let result = sync_project(folder, action, choice)
+        compared = if result is .Clash { .. } { here(folder, ["rev-parse", "HEAD", THEIRS]) ?? "" } else { "" }
+        let _ = done.send(move result)
     }
 }

@@ -67,7 +67,7 @@ In **Edit**, choose **Create** in the Scene panel. Search for a cube or a projec
 
 Select an object and type a name in **Group** or use the arrow to pick an existing folder. Folders organize the scene without moving objects. **View** gives the scene the whole workspace. On small screens, switch between **Scene**, **View** and **Inspector**.
 
-To sync a project, clone its repo first and open its `scene.json`. Pull and Push use that folder's own `origin` and `main` branch. When both sides changed the same file, Pull asks whose to keep before it merges anything.
+On desktop, open `scene.json` at the root of a cloned project. The bottom bar shows the save or sync status. **Commit & sync** saves the scene, commits the project's changes, pulls from `origin/main` and pushes the result. **Pull** and **Push** also commit local changes but only transfer in one direction. If both sides changed a file, Pull and Commit & sync ask which version to keep. Push stops if you need to pull first.
 
 ## Credits
 
