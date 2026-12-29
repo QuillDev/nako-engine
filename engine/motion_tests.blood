@@ -122,3 +122,53 @@ test "a raised leg lifts the skirt in front of it straight ahead" {
     assert r.colliders[0].gap(r, s, w.now[0], 0.0) > -0.005
     assert w.now[0].z > 0.2 && std.f32.abs(w.now[0].x) < 0.001
 }
+
+// The point at (1,0,0) is bound to a child a metre from its turning parent.
+priv fn pivot() -> Vec<u8> {
+    let text = """
+    {"asset":{"version":"2.0"},"buffers":[{"byteLength":260}],"bufferViews":[{"buffer":0,"byteLength":260}],
+     "nodes":[{"translation":[1,0,0]},{"mesh":0,"skin":0},{"name":"pivot","children":[0]}],
+     "skins":[{"joints":[0],"inverseBindMatrices":4}],
+     "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3}}]}],
+     "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+      {"bufferView":0,"byteOffset":36,"componentType":5126,"count":3,"type":"VEC3"},
+      {"bufferView":0,"byteOffset":72,"componentType":5121,"count":3,"type":"VEC4"},
+      {"bufferView":0,"byteOffset":84,"componentType":5126,"count":3,"type":"VEC4"},
+      {"bufferView":0,"byteOffset":132,"componentType":5126,"count":1,"type":"MAT4"},
+      {"bufferView":0,"byteOffset":196,"componentType":5126,"count":2,"type":"SCALAR"},
+      {"bufferView":0,"byteOffset":204,"componentType":5126,"count":2,"type":"VEC3"},
+      {"bufferView":0,"byteOffset":228,"componentType":5126,"count":2,"type":"VEC4"}],
+     "animations":[{"samplers":[{"input":5,"output":6},{"input":5,"output":7}],"channels":[
+      {"sampler":0,"target":{"node":2,"path":"translation"}},{"sampler":1,"target":{"node":2,"path":"rotation"}}]}]}
+    """
+    let b = std.bytes.Bytes.new()
+    let n = ((text.len() + 3) / 4 * 4).to_u32()
+    b.push_str("glTF"); b.push_u32_le(2); b.push_u32_le(n + 288); b.push_u32_le(n); b.push_str("JSON"); b.push_str(text)
+    while b.len() % 4 != 0 { b.push_byte(32) }
+    b.push_u32_le(260); b.push_u32_le(0x004e4942)
+    for x in [1.0f32,0.0,0.0, 2.0,0.0,0.0, 1.0,1.0,0.0] { b.push_u32_le(x.to_bits()) }
+    for _ in 0..3 { b.push_u32_le(0); b.push_u32_le(0); b.push_u32_le(1.0f32.to_bits()) }
+    for _ in 0..3 { b.push_u32_le(0) }
+    for _ in 0..3 { for x in [1.0f32,0.0,0.0,0.0] { b.push_u32_le(x.to_bits()) } }
+    for x in transform(v3(-1.0, 0.0, 0.0), NO_TURN, v3(1.0, 1.0, 1.0)) { b.push_u32_le(x.to_bits()) }
+    for x in [0.0f32,2.0, 0.0,0.0,0.0, 4.0,0.0,0.0, 0.0,0.0,0.0,1.0, 0.0,0.0,1.0,0.0] { b.push_u32_le(x.to_bits()) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "a bound point follows its parent around an arc when playing, looping or blending poses" {
+    let file = pivot()
+    let (text, bin) = chunks(file)?
+    let (_, a) = assemble(std.json.decode_bytes<Gltf>(text)?, text, bin, [], true)?
+    let p = v3(1.0, 0.0, 0.0)
+    let start = Sample { clip: 0, time: 0.0 }
+    let end = Sample { clip: 0, time: 3.0 }
+    let held = a.pose(end) ?? { assert false; return }
+    assert alike(apply(held.joints[0], p), v3(3.0, 0.0, 0.0))
+    let looped = a.pose(Sample { looping: true, ..end }) ?? { assert false; return }
+    assert alike(apply(looped.joints[0], p), v3(2.0, 1.0, 0.0))
+    let half = a.pose(start, .Some(end), 0.5) ?? { assert false; return }
+    assert alike(apply(half.joints[0], p), v3(2.0, 1.0, 0.0))
+    let node = a.node("pivot") ?? { assert false; return }
+    let adjusted = a.pose(start, .None, 0.0, [Adjustment { node, turn: turn_y(90.0) }]) ?? { assert false; return }
+    assert alike(apply(adjusted.joints[0], p), v3(0.0, 0.0, -1.0))
+}
