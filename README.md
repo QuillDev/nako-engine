@@ -53,7 +53,7 @@ For the browser build (requires WebGL 2 and `assets/nako.vrm`):
 
 ## Windows
 
-`native/windows/publish.sh VERSION` builds, signs and pushes the editor to the `windows` branch. Installed editors look there with the PC's own git login and offer the new version. The first install, in PowerShell:
+Use `native/windows/build.sh VERSION OUT.exe` to test a branch. From a clean checkout of remote `main`, `native/windows/publish.sh VERSION` builds, signs and pushes the editor to the `windows` branch. Installed editors look there with the PC's own git login and offer the new version. The first install, in PowerShell:
 
 ```powershell
 $from = Join-Path $env:TEMP ('nako-engine-' + [guid]::NewGuid()); git clone -q --depth 1 -b windows https://github.com/QuillDev/nako-engine.git $from; if ($?) { iex (Get-Content -Raw "$from\install.ps1") }
