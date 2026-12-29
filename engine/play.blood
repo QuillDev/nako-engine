@@ -20,7 +20,7 @@ pub fn World.player(w: World, index: Index, models: [Loaded]) -> Option<u64> {
 pub fn Play.new(w: World, index: Index, models: [Loaded], mut c: Camera, who: u64, run: u64) -> Play {
     let body = w.body(who)
     let start = Moment { run, body }
-    let p = Play { at: w.objects[who].at, turn: w.objects[who].turn, view: c, who, run, body, before: start.clone(), after: start, camera: Follow.new() }
+    let p = Play { at: w.objects[who].at, turn: w.objects[who].turn, view: c, who, run, body, before: start.clone(), after: start, camera: Follow { at: V3 {}, who: .Some(who) } }
     c.yaw = body.turn + std.f32.PI
     c.pitch = 0.25
     // Wider than the editor's, so it can stay close in small rooms.
@@ -72,7 +72,7 @@ pub fn Play.follow(mut p: Play, mut c: Camera, w: World, index: Index, models: [
 pub fn Play.listen(mut p: Play, c: Camera, w: World, index: Index, models: [Loaded]) -> Vec<Noise> {
     let b = index.boxes[p.who]
     let ear = p.body.at.add(v3(0.0, (b.max.y - b.min.y) * 0.85, 0.0))
-    let out: Vec<Noise> = [.Around { heard: w.heard(index, models, ear, c.right()) }]
+    let out: Vec<Noise> = [.Around { heard: w.heard(index, models, ear, c.right(), .Some(p.who)) }]
     if p.after.steps != p.heard {
         p.heard = p.after.steps
         if w.footfall(p.body.at, p.body.speed, p.heard) is .Some(h) { out.push(.Once { heard: h.clone() }) }

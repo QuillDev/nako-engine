@@ -1,0 +1,53 @@
+/// A vertical capsule fitted inside an object's box. A sphere has its two ends together.
+namespace engine
+
+@derive(Copy)
+pub struct Round { center: V3, half: f32, radius: f32 }
+
+fn Aabb.round(b: Aabb, shape: Collision) -> Round {
+    let h = b.max.sub(b.min).times(0.5)
+    let r = std.f32.min(h.y, std.f32.min(h.x, h.z))
+    Round { center: b.min.add(h), half: if shape == .Capsule { h.y - r } else { 0.0 }, radius: r }
+}
+
+/// First entry into the straight part or either end, along a unit direction.
+fn Round.hit(s: Round, ray: Ray, room: f32) -> Option<f32> {
+    let p = ray.from.sub(s.center)
+    let d = ray.dir
+    let r = s.radius + room
+    let flat = p.x * p.x + p.z * p.z
+    let past = std.f32.max(std.f32.abs(p.y) - s.half, 0.0)
+    if flat + past * past <= r * r { return .None }
+    let a = d.x * d.x + d.z * d.z
+    let b = p.x * d.x + p.z * d.z
+    let disc = b * b - a * (flat - r * r)
+    if s.half > 0.0 && a > 0.0 && disc >= 0.0 {
+        let t = (0.0 - b - std.f32.sqrt(disc)) / a
+        if t >= 0.0 && std.f32.abs(p.y + t * d.y) <= s.half { return .Some(t) }
+    }
+    let best: Option<f32> = .None
+    for y in [s.half, 0.0 - s.half] {
+        let q = v3(p.x, p.y - y, p.z)
+        let along = q.dot(d)
+        let side = q.cross(d)
+        let left = r * r - side.dot(side)
+        if left >= 0.0 {
+            let t = 0.0 - along - std.f32.sqrt(left)
+            if t >= 0.0 && t < (best ?? std.f32.MAX) { best = .Some(t) }
+        }
+        if s.half == 0.0 { break }
+    }
+    best
+}
+
+/// Slide the walking body's middle line past the closest part of this capsule.
+fn Round.push(s: Round, mut at: V3, low: f32, high: f32, r: f32) {
+    let p = at.sub(s.center)
+    let gap = std.f32.max(0.0, std.f32.max(p.y + low, 0.0 - p.y - high) - s.half)
+    let reach = (s.radius + r) * (s.radius + r) - gap * gap
+    let flat = p.x * p.x + p.z * p.z
+    if flat >= reach || flat == 0.0 { return }
+    let scale = std.f32.sqrt(reach / flat)
+    at.x = s.center.x + p.x * scale
+    at.z = s.center.z + p.z * scale
+}

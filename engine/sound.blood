@@ -71,13 +71,13 @@ pub fn Sound.once(s: Sound, c: Camera) -> Noise {
 }
 
 /// Every sound of the scene that reaches an ear.
-pub fn World.heard(w: World, index: Index, models: [Loaded], ear: V3, right: V3) -> Vec<Heard> {
+pub fn World.heard(w: World, index: Index, models: [Loaded], ear: V3, right: V3, skip: Option<u64> = .None) -> Vec<Heard> {
     let out: Vec<Heard> = []
     for i in 0..w.sounds.len() {
         let one = w.sounds[i]
         let l = loudness(ear, right, one.at, one.reach, one.loud)
         if l.left + l.right <= 0.0 { continue }
-        if one.reach > 0.0 && index.open(w, models, ear, one.at, 0.0) < one.at.sub(ear).length() - 0.1 {
+        if one.reach > 0.0 && index.open(w, models, ear, one.at, 0.0, skip) < one.at.sub(ear).length() - 0.1 {
             l = Level { left: l.left * THROUGH, right: l.right * THROUGH, dull: 1.0 }
         }
         out.push(Heard { key: i, clip: one.sound.clone(), level: l })

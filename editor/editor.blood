@@ -1,7 +1,7 @@
 /// The editor's state and its panels.
 namespace editor
 
-pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Solid, Save, Play, Figures, Record, Keep, Inside { part: u64 }, Update, Pull, Push, KeepMine, KeepTheirs, Cancel }
+pub enum Msg { Typed { key: str, text: str }, Pick { index: u64 }, Color { rgb: u32 }, Add { model: str }, Copy, Remove, Shapes, Shape(Option<engine.Collision>), Save, Play, Figures, Record, Keep, Inside { part: u64 }, Update, Pull, Push, KeepMine, KeepTheirs, Cancel }
 
 struct Editor {
     paper: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
@@ -10,6 +10,8 @@ struct Editor {
     pointer_x: f32 = -1.0
     pointer_y: f32 = -1.0
     scroll: nako.ui.Scrolls = nako.ui.Scrolls {}
+    shapes_open: bool = false
+    shapes: nako.ui.ListState = nako.ui.ListState {}
     typed: Option<nako.ui.Draft> = .None
     /// Whether the host draws paths and pictures itself.
     has_host_marks: bool = false
@@ -110,7 +112,7 @@ fn Editor.type_in(mut e: Editor, key: str, text: str) {
 fn Editor.touch(mut e: Editor, i: u64) { e.index.touch(e.world, e.models, i) }
 fn Editor.sort_out(mut e: Editor) { e.index = engine.Index.new(e.world, e.models); e.is_checked = false }
 
-fn Editor.pick(mut e: Editor, i: Option<u64>) { e.picked = i; e.typed = .None }
+fn Editor.pick(mut e: Editor, i: Option<u64>) { e.picked = i; e.typed = .None; e.shapes_open = false }
 
 fn Editor.add(mut e: Editor, move o: engine.Object) {
     e.world.objects.push(move o)
@@ -134,7 +136,15 @@ fn Editor.on(mut e: Editor, msg: Msg) {
             e.add(move o)
         }
         .Remove => if e.picked is .Some(i) { let _ = try e.world.objects.remove(i); e.sort_out(); e.pick(.None) }
-        .Solid => if e.picked is .Some(i) { e.world.objects[i].is_solid = !e.world.objects[i].is_solid }
+        .Shapes => {
+            e.shapes_open = !e.shapes_open
+            e.shapes = nako.ui.ListState { seeks: true }
+        }
+        .Shape(shape) => if e.picked is .Some(i) {
+            e.world.objects[i].is_solid = shape.is_some()
+            if shape is .Some(chosen) { e.world.objects[i].collision = chosen }
+            e.shapes_open = false
+        }
         .Save => { e.wants_save = true }
         .Play => e.toggle_play()
         .Inside { part } => { e.profile.inside = part }
@@ -186,7 +196,7 @@ fn Editor.draw_clash(mut e: Editor) {
 
 fn Editor.draw_panels(mut e: Editor) {
     e.draw_picked()
-    if e.is_narrow() { return }
+    if e.is_narrow() { e.shapes_open = false; return }
     e.draw_objects()
     e.draw_details()
     e.paper.problem_tip(e.window)
@@ -273,11 +283,36 @@ fn Editor.draw_details(mut e: Editor) {
         e.paper.swatches(col.next(28.0), "Color", COLORS, picked, { (j: u64) -> Msg => .Color { rgb: COLORS[j].1 } })
         col.skip(8.0)
     }
-    e.paper.button(col.next(34.0), nako.ui.Button { label: "Solid", is_on: o.is_solid }, .Solid)
+    let line = col.next(32.0)
+    let drop = nako.ui.spot(line.x + 80.0, line.y, line.w - 80.0, line.h)
+    e.paper.write(line, "Collision", nako.ui.Type { size: 13.0, ink: nako.ui.GREY })
+    let text = if o.is_solid { shape_name(o.shape(e.models)) } else { "Off" }
+    e.paper.dropdown(drop, nako.ui.Dropdown { label: "Collision", text, size: 13.0, is_open: e.shapes_open }, .Shapes)
+    col.skip(8.0)
     let row = nako.ui.Row { at: col.next(34.0) }
     let half = (RIGHT - 36.0) * 0.5
     e.paper.button(row.next(half), nako.ui.Button { label: "Duplicate" }, .Copy)
     e.paper.button(row.next(half), nako.ui.Button { label: "Delete" }, .Remove)
+    if e.shapes_open {
+        let choices = e.shape_choices(i)
+        e.paper.cover(e.window, 0.0, .Shapes)
+        e.paper.dropdown_list(e.window, nako.ui.DropdownList { from: drop, min_width: 160.0 }, "collision", choices, nako.ui.ListLook {}, mut e.shapes, mut e.scroll)
+    }
+}
+
+fn shape_name(shape: engine.Collision) -> str {
+    match shape { .Box => "Box", .Sphere => "Sphere", .Capsule => "Capsule", .Mesh => "Model mesh", .Auto => "Auto" }
+}
+
+fn Editor.shape_choices(e: Editor, i: u64) -> Vec<nako.ui.Choice<Msg>> {
+    let o = e.world.objects[i]
+    let rows: Vec<nako.ui.Choice<Msg>> = [nako.ui.Choice<Msg> { label: "Off", msg: .Shape(.None), is_current: !o.is_solid }]
+    let current = o.shape(e.models)
+    for shape in [engine.Collision.Box, .Sphere, .Capsule, .Mesh] {
+        if shape == .Mesh && !o.has_mesh(e.models) { continue }
+        rows.push(nako.ui.Choice<Msg> { label: shape_name(shape), msg: .Shape(.Some(shape)), is_current: o.is_solid && current == shape })
+    }
+    rows
 }
 
 impl ui.App<Msg> for Editor {

@@ -137,12 +137,13 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
         nako.web.DOWN | GRAB => {
             s.e.pointer_x = a
             s.e.pointer_y = b
-            if !s.e.view().has(a, b) || s.e.is_on_stats(a, b) { return 0 }
+            if s.e.shapes_open || !s.e.view().has(a, b) || s.e.is_on_stats(a, b) { return 0 }
             s.e.press(a, b, kind == nako.web.DOWN, if kind == GRAB { c == 1.0 } else { mods & 2 != 0 })
             s.asks.push(nako.web.Ask { kind: "blur" })
             return 2
         }
         nako.web.MOVE => {
+            s.e.shapes.has_moved = true
             s.e.pointer_x = a
             s.e.pointer_y = b
             s.e.drag_to(a, b, was)
