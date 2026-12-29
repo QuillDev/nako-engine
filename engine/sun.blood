@@ -19,10 +19,15 @@ pub fn Camera.suns(c: Camera, aspect: f32, way: V3) -> Vec<[f32; 16]> {
         let far = std.f32.min(to, (from + to) * 0.5 * (1.0 + wide))
         let r = std.f32.ceil(std.f32.sqrt((to - far) * (to - far) + to * to * wide) * 16.0) / 16.0
         let mid = c.eye().sub(c.back().times(far))
-        let step = 2.0 * r / gfx.SUN_SIDE.to_f32()
+        // Keep the sharpest shadow boundary moving one texel at a time. The
+        // wider maps can stay put over small camera movements on all three axes.
+        let near = from == 0.0
+        let step = (if near { 2.0f32 } else { 32.0f32 }) * r / gfx.SUN_SIDE.to_f32()
         let (a, b, d) = (std.f32.round(mid.dot(x) / step) * step, std.f32.round(mid.dot(y) / step) * step, mid.dot(z))
         let (k, deep) = (1.0 / r, 0.5 / BEHIND)
-        out.push([x.x * k, y.x * k, 0.0 - z.x * deep, 0.0, x.y * k, y.y * k, 0.0 - z.y * deep, 0.0, x.z * k, y.z * k, 0.0 - z.z * deep, 0.0, 0.0 - a * k, 0.0 - b * k, (d + BEHIND) * deep, 1.0])
+        let depth = (d + BEHIND) * deep
+        let origin = if near { depth } else { std.f32.round(depth * 1024.0) / 1024.0 }
+        out.push([x.x * k, y.x * k, 0.0 - z.x * deep, 0.0, x.y * k, y.y * k, 0.0 - z.y * deep, 0.0, x.z * k, y.z * k, 0.0 - z.z * deep, 0.0, 0.0 - a * k, 0.0 - b * k, origin, 1.0])
         from = to * 0.9
     }
     out

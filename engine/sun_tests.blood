@@ -23,3 +23,18 @@ test "only a thing wholly inside a view is left out of the wider ones" {
     assert holds(sun, gfx.Ball { at: [0.0, 0.0, 0.0], r: 0.5 })
     assert !holds(sun, gfx.Ball { at: [0.0, 0.0, 0.0], r: 30.0 })
 }
+
+test "a small camera step tracks nearby shadows without moving the distant views" {
+    let c = Camera { target: V3 {}, yaw: 0.0, pitch: 0.0, distance: 0.0, lens: 0.6 }
+    let sun = v3(0.0, 0.0, 1.0)
+    let start = c.suns(1.8, sun)
+    c.target = v3(0.03, 0.03, 0.03)
+    let step = c.suns(1.8, sun)
+    assert apply(step[0], V3 {}).x < apply(start[0], V3 {}).x
+    c.target = v3(8.0, 0.0, 0.0)
+    let moved = c.suns(1.8, sun)
+    for i in 1..start.len() {
+        assert step[i] == start[i]
+        assert apply(moved[i], V3 {}).x < apply(start[i], V3 {}).x
+    }
+}
