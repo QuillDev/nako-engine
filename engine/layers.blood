@@ -34,8 +34,7 @@ fn Library.world(b: Library, v: View, r: Player, w: u32, h: u32) -> Option<gfx.S
     let acting: Option<(u64, gfx.Pose)> = if c.actor is .Some((i, m)) && r.playing is .Some(a) {
         .Some((i, b.motion[m].live(v, a, r.reaction)?))
     } else { .None }
-    let camera = Camera { target: v.target, yaw: v.yaw, pitch: v.pitch, distance: v.distance, span: v.span }
-    if v.stand(v.follow).is_some() { camera.target = r.gaze.add(v.target) }
+    let camera = v.camera(r.gaze)
     let world = v.world.scene(c.index, b.models, camera, w, h, 0, acting)
     if v.world.sky.is_none() { world.background = [0.0; 4] }
     v.stand_in(mut world, c.cards, r.stands, camera)

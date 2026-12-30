@@ -13,9 +13,9 @@ pub struct TileMap {
     pub grids: Vec<Vec<u32>>, pub solid: Vec<u32> = []
 }
 
-/// Cells to show in turn, each for `seconds`.
+/// Cells to show in turn, each for `seconds`. One that names `next` plays once and then changes to that clip.
 @derive(std.Json)
-pub struct SpriteClip { pub id: str, pub cells: Vec<u32>, pub seconds: f32 = 0.125, pub looping: bool = true }
+pub struct SpriteClip { pub id: str, pub cells: Vec<u32>, pub seconds: f32 = 0.125, pub looping: bool = true, pub next: str = "" }
 
 /// One way to walk: any of `keys` held down. `clip` plays on the move and `stand` after it stops.
 @derive(std.Json)
@@ -64,7 +64,7 @@ fn Sprite.check(s: Sprite, layer: str) fails { BadProject } {
     if s.body is .Some(b) && (b.w <= 0.0 || b.h <= 0.0 || b.ellipse) { fail problem("${s.id}: body needs a rectangle") }
     for i in 0..s.clips.len() {
         let c = s.clips[i]
-        if c.id.is_empty() || s.clip(c.id) != .Some(i) || c.cells.is_empty() || c.seconds <= 0.0 { fail problem("${s.id}: invalid clip ${c.id}") }
+        if c.id.is_empty() || s.clip(c.id) != .Some(i) || c.cells.is_empty() || c.seconds <= 0.0 || !c.next.is_empty() && (c.looping || s.clip(c.next).is_none()) { fail problem("${s.id}: invalid clip ${c.id}") }
     }
     if s.walk is .Some(w) {
         if w.speed <= 0.0 { fail problem("${s.id}: walking needs a speed") }
@@ -292,7 +292,7 @@ fn Walk.walks(w: Walk, a: SpriteNow) -> bool {
 /// Whether time alone changes what a sprite shows. Reduced motion holds looping clips still.
 fn Sprite.moves(s: Sprite, a: SpriteNow, reduced: bool) -> bool {
     let c = s.clips[s.clip(a.clip) ?? 0]
-    if c.cells.len() < 2 { false } else if c.looping { !reduced } else { a.time < c.seconds * (c.cells.len() - 1).to_f32() }
+    if !c.next.is_empty() { true } else if c.cells.len() < 2 { false } else if c.looping { !reduced } else { a.time < c.seconds * (c.cells.len() - 1).to_f32() }
 }
 
 /// Walk and animate the sprites on every visible layer.

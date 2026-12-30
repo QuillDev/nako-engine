@@ -28,7 +28,7 @@ pub struct Scene {
 pub struct Camera2 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub follow: str = "" }
 
 @derive(std.Json)
-pub struct State { pub id: str, pub set: Vec<Edit> = [], pub events: Vec<Event> = [] }
+pub struct State { pub id: str, pub holds: bool = false, pub set: Vec<Edit> = [], pub events: Vec<Event> = [] }
 
 @derive(Copy, std.Json)
 pub struct Area { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32, pub h: f32, pub ellipse: bool = false }
@@ -65,6 +65,8 @@ pub struct View {
     pub sway: str = "", pub impulse: V3 = V3 {}, pub ease: f32 = 12.0, pub damping: f32 = 8.0
     /// Drawings standing in the world. With `follow` naming one, `target` is measured from its feet.
     pub stands: Vec<Standee> = [], pub follow: str = ""
+    /// A screen layer shown above the followed drawing while it has something to use.
+    pub prompt: str = ""
 }
 
 /// Times are seconds within a named animation, except `hold` (real seconds in reduced motion).
@@ -93,6 +95,8 @@ pub struct Edit {
     pub id: str, pub enabled: Option<bool> = .None, pub visible: Option<bool> = .None, pub image: Option<str> = .None, pub text: Option<str> = .None
     pub x: Option<f32> = .None, pub y: Option<f32> = .None, pub dx: f32 = 0.0, pub dy: f32 = 0.0
     pub play: Option<Playback> = .None, pub slide: Option<SlideIn> = .None, pub focus: f32 = 0.0
+    /// With `id` naming a standing drawing, the clip it changes to.
+    pub clip: str = ""
 }
 
 pub struct BadProject { pub why: str }
@@ -124,6 +128,10 @@ pub fn Scene.sprite(s: Scene, id: str) -> Option<(u64, u64)> {
 
 fn Scene.check_edits(s: Scene, edits: [Edit]) fails { BadProject } {
     for e in edits {
+        if !e.clip.is_empty() {
+            if !s.has_clip(e.id, e.clip) { fail problem("${s.id}: unknown clip ${e.clip} of ${e.id}") }
+            continue
+        }
         let i = s.layer(e.id) ?? fail problem("${s.id}: unknown layer ${e.id}")
         if e.slide is .Some(t) && t.seconds <= 0.0 { fail problem("${e.id}: slide needs a duration") }
         if e.play is .Some(a) {
@@ -184,6 +192,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
             }
             if l.view is .Some(v) {
                 v.check_stands(l.id)?
+                s.check_uses(v)?
                 if live || v.span < 0.0 || v.distance <= 0.05 || l.w < 1.0 || l.h < 1.0 || l.w > 16384.0 || l.h > 16384.0 || v.ease <= 0.0 || v.damping <= 0.0 || v.limit.x < 0.0 || v.limit.y < 0.0 || v.limit.z < 0.0 { fail problem("${l.id}: expected one valid world view") }
                 live = true
             }

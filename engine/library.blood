@@ -77,6 +77,7 @@ fn Library.content(b: Library, id: str, image: str, text: str) fails { BadProjec
 }
 fn Library.edits(b: Library, cast: Option<Cast>, edits: [Edit]) fails { BadProject } {
     for e in edits {
+        if !e.clip.is_empty() { continue }
         b.content(e.id, e.image ?? "", e.text ?? "")?
         if e.play is .Some(t) {
             let .Some(c) = cast else { fail problem("${e.id}: no view") }
@@ -111,6 +112,7 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
             if l.view is .Some(v) {
                 let one = b.cast(v)?
                 one.cards = b.cards(mut data, v)?
+                for a in v.stands { for u in a.uses { b.content(a.sprite.id, u.hint, "")? } }
                 cast = .Some(move one)
             }
         }

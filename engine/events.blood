@@ -61,6 +61,7 @@ fn Player.place(mut r: Player, p: Project) {
 }
 fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
     for e in edits {
+        if !e.clip.is_empty() { for i in 0..r.stands.len() { if r.stands[i].now.id == e.id { r.stands[i].now.show(e.clip, r.stands[i].now.flip); r.dirty = true } }; continue }
         let .Some(i) = s.layer(e.id) else { continue }
         if e.enabled is .Some(on) { r.places[i].enabled = on }
         if e.visible is .Some(on) { r.places[i].visible = on }
@@ -186,7 +187,7 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
         .Tick => { r.advance(p, input.seconds); return }
         .KeyDown | .KeyUp => {
             if input.phase == .KeyUp { r.held.retain { k => k != input.key } } else if !r.held.contains(input.key) { r.held.push(input.key.clone()) }
-            let _ = r.fire(p, if input.phase == .KeyDown { .KeyDown } else { .KeyUp }, "", input.key)
+            if !r.fire(p, if input.phase == .KeyDown { .KeyDown } else { .KeyUp }, "", input.key) && input.phase == .KeyDown { r.use_near(p, input.key) }
             return
         }
         .Exit | .Cancel => {
