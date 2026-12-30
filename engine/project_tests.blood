@@ -98,7 +98,7 @@ test "two sizes of one panel keep their own art and separately clickable bottom 
     let b = Library {}
     b.pictures.insert("a", Picture { slot: 1, w: 5, h: 5 })
     b.pictures.insert("b", Picture { slot: 2, w: 5, h: 5 })
-    b.bind(p) ?? { assert false; return }
+    b.bind(p, mut Uploads {}) ?? { assert false; return }
     let r = p.begin()
     let port = p.viewport(100, 60)
     let before = b.frame(p, r, port) ?? { assert false; return }

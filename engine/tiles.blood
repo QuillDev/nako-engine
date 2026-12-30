@@ -170,7 +170,7 @@ pub fn Layer.walk(l: Layer, actors: [SpriteNow], who: u64, dx: f32, dy: f32) -> 
         if s.meets(from) { continue }
         x = if dx > 0.0 { std.f32.min(x, s.x - from.x - from.w) } else { std.f32.max(x, s.x + s.w - from.x) }
     }
-    if l.tiles is .Some(m) { x = inside(from.x, from.w, x, (m.width * m.size).to_f32()) }
+    if l.tiles is .Some(m) { x = kept_on_map(from.x, from.w, x, (m.width * m.size).to_f32()) }
     to.x += x
     from = body.at(to.x, to.y)
     let along = Area { x: from.x, y: from.y + std.f32.min(dy, 0.0), w: from.w, h: from.h + std.f32.abs(dy) }
@@ -179,13 +179,13 @@ pub fn Layer.walk(l: Layer, actors: [SpriteNow], who: u64, dx: f32, dy: f32) -> 
         if s.meets(from) { continue }
         y = if dy > 0.0 { std.f32.min(y, s.y - from.y - from.h) } else { std.f32.max(y, s.y + s.h - from.y) }
     }
-    if l.tiles is .Some(m) { y = inside(from.y, from.h, y, (m.rows() * m.size.to_u64()).to_f32()) }
+    if l.tiles is .Some(m) { y = kept_on_map(from.y, from.h, y, (m.rows() * m.size.to_u64()).to_f32()) }
     to.y += y
     to
 }
 
 /// How much of a step keeps a stretch from leaving the map. One already past an edge can still come back.
-fn inside(at: f32, length: f32, step: f32, size: f32) -> f32 {
+fn kept_on_map(at: f32, length: f32, step: f32, size: f32) -> f32 {
     if step > 0.0 { std.f32.min(step, std.f32.max(0.0, size - at - length)) } else { std.f32.max(step, std.f32.min(0.0, 0.0 - at)) }
 }
 
