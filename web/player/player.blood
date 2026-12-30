@@ -38,7 +38,7 @@ fn open(bytes: [u8], reduced: bool) -> Option<Session> {
     for m in move meshes { if !resources.mesh(slot, move m) { return .None }; slot += 1 }
     slot = 0
     for (pic, fine) in move pictures { if !resources.upload(slot, move pic, fine) { return .None }; slot += 1 }
-    let player = p.begin(reduced)
+    let player = b.begin(p, reduced)
     .Some(Session { project: move p, library: move b, player: move player, resources: move resources })
 }
 fn close(move s: Session) needs { webgl.Gl } {

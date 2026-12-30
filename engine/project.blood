@@ -63,6 +63,8 @@ pub struct View {
     pub distance: f32 = 5.0, pub span: f32 = 0.0, pub smooth: bool = true
     pub aim: str = "", pub basis: str = "", pub gain: V3 = V3 {}, pub limit: V3 = V3 {}
     pub sway: str = "", pub impulse: V3 = V3 {}, pub ease: f32 = 12.0, pub damping: f32 = 8.0
+    /// Drawings standing in the world. With `follow` naming one, `target` is measured from its feet.
+    pub stands: Vec<Standee> = [], pub follow: str = ""
 }
 
 /// Times are seconds within a named animation, except `hold` (real seconds in reduced motion).
@@ -181,6 +183,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
                 a.check(l.id)?
             }
             if l.view is .Some(v) {
+                v.check_stands(l.id)?
                 if live || v.span < 0.0 || v.distance <= 0.05 || l.w < 1.0 || l.h < 1.0 || l.w > 16384.0 || l.h > 16384.0 || v.ease <= 0.0 || v.damping <= 0.0 || v.limit.x < 0.0 || v.limit.y < 0.0 || v.limit.z < 0.0 { fail problem("${l.id}: expected one valid world view") }
                 live = true
             }

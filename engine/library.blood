@@ -4,7 +4,7 @@ namespace engine
 pub struct Uploads { pub meshes: Vec<gfx.Mesh> = [], pub pictures: Vec<(paint.Bitmap, bool)> = [] }
 @derive(Copy)
 pub struct Picture { pub slot: u64, pub w: u64, pub h: u64 }
-struct Cast { index: Index, actor: Option<(u64, u64)> }
+struct Cast { index: Index, actor: Option<(u64, u64)>, cards: Vec<Card> = [] }
 pub struct Library {
     pub pictures: Map<str, Picture> = Map.new<str, Picture>()
     models: Vec<Loaded> = [], motion: Vec<Animations> = [], casts: Vec<Option<Cast>> = []
@@ -28,11 +28,15 @@ fn Project.animated(p: Project, id: str) -> bool {
     } }
     false
 }
+fn Project.has_stands(p: Project) -> bool {
+    for s in p.scenes { for l in s.layers { if l.view is .Some(v) && !v.stands.is_empty() { return true } } }
+    false
+}
 pub fn Library.model(mut b: Library, p: Project, mut data: Uploads, id: str, file: [u8]) fails { BadProject } {
     let (model, motion) = if p.animated(id) {
         Model.animated(file) catch { BadModel { why } => fail problem("$id: $why") }
     } else { (Model.read(file) catch { BadModel { why } => fail problem("$id: $why") }, Animations {}) }
-    let (one, meshes, pictures) = Model.place(move model, id, PATCH + 1 + data.meshes.len(), data.pictures.len(), false) ?? fail problem("no room for $id")
+    let (one, meshes, pictures) = Model.place(move model, id, PATCH + 1 + data.meshes.len(), data.pictures.len(), p.has_stands()) ?? fail problem("no room for $id")
     for m in move meshes { data.meshes.push(move m) }
     for pic in move pictures { data.pictures.push((move pic, true)) }
     b.models.push(move one)
@@ -104,7 +108,11 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
         for l in s.layers {
             grounds.push(b.ground(mut data, l)?)
             b.content(l.id, l.image, l.text)?
-            if l.view is .Some(v) { cast = .Some(b.cast(v)?) }
+            if l.view is .Some(v) {
+                let one = b.cast(v)?
+                one.cards = b.cards(mut data, v)?
+                cast = .Some(move one)
+            }
         }
         for e in s.events { b.edits(cast, e.set)? }
         for a in s.states {

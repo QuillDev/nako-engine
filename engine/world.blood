@@ -49,6 +49,8 @@ pub struct World {
     /// How bright loaded surfaces are in the light and out of it, how strongly they glow, and where that light comes from. People keep their own.
     pub light: f32 = 1.0
     pub dark: f32 = 0.6
+    /// The colour of what is out of the light.
+    pub dark_color: u32 = 0xffffff
     pub glow: f32 = 1.0
     /// The colour far things fade into, and how much of it each metre adds.
     pub haze: u32 = 0

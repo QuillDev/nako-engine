@@ -35,7 +35,7 @@ fn report(p: engine.Project, b: engine.Library, r: engine.Player) -> bool needs 
     true
 }
 fn trace_project(p: engine.Project, b: engine.Library, path: str, reduced: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
-    let r = p.begin(reduced)
+    let r = b.begin(p, reduced)
     if !report(p, b, r) { return 1 }
     let text = std.sys.Fs.read_text(path) ?? { std.sys.Stdio.eprintln("cannot read $path"); return 1 }
     let inputs = std.json.decode<Vec<engine.Signal>>(text) ?? { std.sys.Stdio.eprintln("invalid input trace"); return 1 }
@@ -69,7 +69,7 @@ fn play_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
     for m in move meshes { if !win.mesh(slot, move m) { return 3 }; slot += 1 }
     slot = 0
     for (pic, fine) in move pictures { if !win.upload(slot, move pic, fine) { return 3 }; slot += 1 }
-    let r = p.begin(reduced)
+    let r = b.begin(p, reduced)
     let port = p.viewport(p.width, p.height)
     let paused = false
     let wait = false
@@ -110,6 +110,6 @@ pub fn project(mode: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, st
     if args.len() != required && !reduced { std.sys.Stdio.eprintln("usage: --play folder | --check-project folder | --trace folder input.json [--reduced]"); return 1 }
     let (p, b, data) = open_project(args[1]) catch { engine.BadProject { why } => { std.sys.Stdio.eprintln(why); return 1 } }
     if mode == "--trace" { return trace_project(p, b, args[2], reduced) }
-    if mode == "--check-project" { return if report(p, b, p.begin(reduced)) { 0 } else { 1 } }
+    if mode == "--check-project" { return if report(p, b, b.begin(p, reduced)) { 0 } else { 1 } }
     play_project(p, b, move data, reduced)
 }

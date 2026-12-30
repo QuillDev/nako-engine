@@ -278,6 +278,17 @@ fn SpriteNow.show(mut a: SpriteNow, clip: str, flip: bool) {
     a.flip = flip
 }
 
+/// Show the walk for the way it goes, or stand when it stops.
+fn SpriteNow.pace(mut a: SpriteNow, w: Walk, way: Option<(f32, f32, u64)>) {
+    if way is .Some((_, _, n)) { a.show(w.stride(n).clip, w.stride(n).flip); return }
+    for n in 0..4u64 { if w.stride(n).clip == a.clip { a.show(w.stride(n).stand, a.flip); return } }
+}
+/// Whether it still shows a walk that has a pose to stop in.
+fn Walk.walks(w: Walk, a: SpriteNow) -> bool {
+    for n in 0..4u64 { if w.stride(n).clip == a.clip && w.stride(n).stand != a.clip { return true } }
+    false
+}
+
 /// Whether time alone changes what a sprite shows. Reduced motion holds looping clips still.
 fn Sprite.moves(s: Sprite, a: SpriteNow, reduced: bool) -> bool {
     let c = s.clips[s.clip(a.clip) ?? 0]
@@ -294,21 +305,13 @@ fn Player.stroll(mut r: Player, p: Project, dt: f32) {
             let sprite = s.layers[i].sprites[j]
             let before = sprite.cell(r.places[i].actors[j])
             if sprite.walk is .Some(w) {
-                if w.way(r.held) is .Some((x, y, n)) {
+                if w.way(r.held) is .Some((x, y, _)) {
                     let to = s.layers[i].walk(r.places[i].actors, j, x * w.speed * dt, y * w.speed * dt)
                     if to.x != r.places[i].actors[j].x || to.y != r.places[i].actors[j].y { moved = true }
                     r.places[i].actors[j].x = to.x
                     r.places[i].actors[j].y = to.y
-                    r.places[i].actors[j].show(w.stride(n).clip, w.stride(n).flip)
-                } else {
-                    for n in 0..4u64 {
-                        if w.stride(n).clip == r.places[i].actors[j].clip {
-                            let flip = r.places[i].actors[j].flip
-                            r.places[i].actors[j].show(w.stride(n).stand, flip)
-                            break
-                        }
-                    }
                 }
+                r.places[i].actors[j].pace(w, w.way(r.held))
             }
             if sprite.moves(r.places[i].actors[j], r.reduced) { r.places[i].actors[j].time += dt }
             if sprite.cell(r.places[i].actors[j]) != before { r.dirty = true }
@@ -327,7 +330,7 @@ fn Player.strolling(r: Player, s: Scene) -> bool {
             if sprite.moves(now, r.reduced) { return true }
             if sprite.walk is .Some(w) {
                 if w.way(r.held).is_some() { return true }
-                for n in 0..4u64 { if w.stride(n).clip == now.clip && w.stride(n).stand != now.clip { return true } }
+                if w.walks(now) { return true }
             }
         }
     }

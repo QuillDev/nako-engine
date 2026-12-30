@@ -32,6 +32,9 @@ pub struct Player {
     elapsed: f32 = 0.0, age: f32 = 0.0, pub dirty: bool = true, settling: bool = false
     /// Keys down now, oldest first. They stay held through a scene change.
     held: Vec<str> = []
+    pub stands: Vec<StandNow> = [], gaze: V3 = V3 {}
+    /// The solid ground of each scene. `Library.begin` fills it.
+    floors: Vec<Solid> = []
 }
 
 pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
@@ -42,7 +45,13 @@ pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
     let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
-    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone() }
+    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors) }
+    for l in s.layers {
+        if l.view is .Some(v) {
+            r.stands = v.starts()
+            if v.stand(v.follow) is .Some(i) { r.gaze = v.stands[i].at }
+        }
+    }
     if !s.states.is_empty() { r.edit(s, s.states[0].set) }
     r.place(p)
 }
