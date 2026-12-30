@@ -83,6 +83,8 @@ pub struct View {
     pub sway: str = "", pub impulse: V3 = V3 {}, pub ease: f32 = 12.0, pub damping: f32 = 8.0
     /// Drawings standing in the world. With `follow` naming one, `target` is measured from its feet.
     pub stands: Vec<Standee> = [], pub follow: str = ""
+    /// How quickly the camera catches up with it. Twice as much takes half as long.
+    pub pull: f32 = 10.0
     /// A screen layer shown above the followed drawing while it has something to use.
     pub prompt: str = ""
 }
