@@ -21,7 +21,7 @@ pub struct ChoiceSlot { pub layer: str, pub text: str }
 @derive(std.Json)
 pub struct TalkVoice { pub who: str = "", pub sounds: Vec<str>, pub every: u64 = 2, pub loud: f32 = 1.0 }
 
-/// `over` is its picture under the pointer and `on` while its mode is running.
+/// `over` is its picture under the pointer and `on` while its mode is running. For a layer with a box they name boxes instead.
 @derive(std.Json)
 pub struct TalkButton { pub layer: str, pub does: TalkControl, pub over: str = "", pub on: str = "" }
 @derive(std.Json)
@@ -34,7 +34,7 @@ pub struct TalkBox {
     pub panel: str, pub tag: str, pub name: str, pub text: str, pub more: str
     pub log: str, pub log_names: str, pub log_text: str
     pub buttons: Vec<TalkButton> = [], pub keys: Vec<TalkKey> = [], pub pace: f32 = 45.0
-    /// `over` is the picture of the answer that is picked out. `you` is who the log says gave it.
+    /// `over` is the picture of the answer that is picked out, or its box when the layer has one. `you` is who the log says gave it.
     pub choices: Vec<ChoiceSlot> = [], pub over: str = "", pub you: str = "", pub voices: Vec<TalkVoice> = []
     /// Whether answers show the number key that picks them. The keys work either way.
     pub numbers: bool = true
@@ -108,6 +108,13 @@ fn Scene.check_talks(s: Scene, font: bool, counts: [Count]) fails { BadProject }
 
 fn Player.turn_on(mut r: Player, s: Scene, id: str, on: bool) { if s.layer(id) is .Some(i) { r.places[i].visible = on } }
 fn Player.write(mut r: Player, s: Scene, id: str, text: str) { if s.layer(id) is .Some(i) { r.places[i].text = text.clone() } }
+
+/// Change a layer's box if it has one, and its picture otherwise. An empty `look` puts its own back.
+fn Player.wear(mut r: Player, s: Scene, i: u64, look: str) {
+    let l = s.layers[i]
+    if l.box.is_empty() { r.places[i].image = if look.is_empty() { l.image.clone() } else { look.clone() } }
+    else { r.places[i].box = if look.is_empty() { l.box.clone() } else { look.clone() } }
+}
 
 /// What the box says now, wrapped.
 fn Player.words(r: Player, p: Project, t: Talking) -> str {
@@ -192,7 +199,7 @@ fn Player.lay_out(mut r: Player, p: Project) {
         let n = k + all.len() - b.choices.len()
         let said = s.talks[t.talk].choices[all[n]].text
         r.write(s, b.choices[k].text, if b.numbers { "${n + 1}. $said" } else { said.clone() })
-        if s.layer(b.choices[k].layer) is .Some(i) { r.places[i].image = if t.pick == .Some(n) && !b.over.is_empty() { b.over.clone() } else { s.layers[i].image.clone() } }
+        if s.layer(b.choices[k].layer) is .Some(i) { if t.pick == .Some(n) { r.wear(s, i, b.over) } else { r.wear(s, i, "") } }
     }
     r.write(s, b.name, who)
     if s.layer(b.name) is .Some(i) { r.places[i].x = s.layers[i].x + std.f32.round((s.layers[i].w - f.wide(who)) * 0.5) }
@@ -224,7 +231,7 @@ fn Player.lay_out(mut r: Player, p: Project) {
         let a = b.buttons[k]
         let .Some(i) = s.layer(a.layer) else { continue }
         let runs = a.does == .Auto && r.auto || a.does == .Skip && t.skip
-        r.places[i].image = if runs && !a.on.is_empty() { a.on.clone() } else if t.over == .Some(k) && !a.over.is_empty() { a.over.clone() } else { s.layers[i].image.clone() }
+        r.wear(s, i, if runs && !a.on.is_empty() { a.on.clone() } else if t.over == .Some(k) { a.over.clone() } else { "" })
     }
     r.place(p)
 }

@@ -82,10 +82,18 @@ fn Library.content(b: Library, id: str, image: str, text: str) fails { BadProjec
     if !image.is_empty() && !b.pictures.contains(image) { fail problem("$id: unknown image $image") }
     for ch in text.chars() { if ch != 10 && !b.glyphs.contains(ch.to_u64().to_u32()) { fail problem("$id: missing font or character ${std.text.from_scalar(ch.to_u64().to_u32())}") } }
 }
-fn Library.edits(b: Library, cast: Option<Cast>, edits: [Edit]) fails { BadProject } {
+fn Project.check_box(p: Project, id: str, box: str) fails { BadProject } {
+    if !box.is_empty() && p.box(box).is_none() { fail problem("$id: unknown box $box") }
+}
+/// What a layer can change to: a box when it has one, a picture otherwise.
+fn Library.look(b: Library, p: Project, s: Scene, id: str, look: str) fails { BadProject } {
+    if s.layer(id) is .Some(i) && !s.layers[i].box.is_empty() { p.check_box(id, look)? } else { b.content(id, look, "")? }
+}
+fn Library.edits(b: Library, p: Project, cast: Option<Cast>, edits: [Edit]) fails { BadProject } {
     for e in edits {
         if !e.clip.is_empty() || !e.stage.is_empty() { continue }
         b.content(e.id, e.image ?? "", e.text ?? "")?
+        p.check_box(e.id, e.box ?? "")?
         if e.play is .Some(t) {
             let .Some(c) = cast else { fail problem("${e.id}: no view") }
             let (_, m) = c.actor ?? fail problem("${e.id}: no actor")
@@ -117,6 +125,7 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
         for l in s.layers {
             grounds.push(b.ground(mut data, l)?)
             b.content(l.id, l.image, l.text)?
+            p.check_box(l.id, l.box)?
             if l.view is .Some(v) {
                 let one = b.cast(v)?
                 one.cards = b.cards(mut data, v)?
@@ -124,19 +133,21 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
                 cast = .Some(move one)
             }
         }
-        for e in s.events { b.edits(cast, e.set)? }
+        for e in s.events { b.edits(p, cast, e.set)? }
         for t in s.talks {
-            for l in t.lines { b.content(t.id, "", l.who)?; b.content(t.id, "", l.text)?; b.edits(cast, l.set)? }
-            for c in t.choices { b.content(t.id, "", c.text)?; b.edits(cast, c.set)? }
-            b.edits(cast, t.set)?
+            for l in t.lines { b.content(t.id, "", l.who)?; b.content(t.id, "", l.text)?; b.edits(p, cast, l.set)? }
+            for c in t.choices { b.content(t.id, "", c.text)?; b.edits(p, cast, c.set)? }
+            b.edits(p, cast, t.set)?
         }
         if s.talk_box is .Some(box) {
-            b.content(s.id, box.over, box.you)?
+            b.content(s.id, "", box.you)?
+            for c in box.choices { b.look(p, s, c.layer, box.over)? }
             for v in box.voices { for id in v.sounds { if !b.sounds.contains(id) { fail problem("${s.id}: unknown sound $id") } } }
-            for a in box.buttons { b.content(a.layer, a.over, "")?; b.content(a.layer, a.on, "")? } }
+            for a in box.buttons { b.look(p, s, a.layer, a.over)?; b.look(p, s, a.layer, a.on)? }
+        }
         for a in s.states {
-            b.edits(cast, a.set)?
-            for e in a.events { b.edits(cast, e.set)? }
+            b.edits(p, cast, a.set)?
+            for e in a.events { b.edits(p, cast, e.set)? }
         }
         b.casts.push(move cast)
         b.grounds.push(move grounds)

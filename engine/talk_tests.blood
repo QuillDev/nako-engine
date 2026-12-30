@@ -17,6 +17,7 @@ priv fn tap(mut r: Player, p: Project, key: str) {
     r.send(p, Signal { phase: .KeyUp, key: key.clone() })
 }
 priv fn shows_now(r: Player, id: str) -> bool { for i in 0..r.places.len() { if r.places[i].id == id { return r.layout.positions[i].visible } }; false }
+priv fn wears_now(r: Player, id: str) -> str { for a in r.places { if a.id == id { return a.box.clone() } }; "" }
 priv fn reads_now(r: Player, id: str) -> str { for a in r.places { if a.id == id { return a.text.clone() } }; "" }
 
 test "a line types out, the mark waits for it, and the next press finishes before it moves on" {
@@ -102,6 +103,27 @@ test "pressing on, clicking elsewhere, auto and skip never answer for the player
     r.send(p, Signal { phase: .Down, x: 190.0, y: 5.0 })
     r.send(p, Signal { phase: .Tick, seconds: 30.0 })
     assert shows_now(r, "one") && r.count("apple") == 1 && r.count("fond") == 5
+}
+
+test "one card fits however many answers there are, and only the picked answer wears the highlight" {
+    let p = asking()
+    for id in ["one", "two"] { if p.scenes[0].layer(id) is .Some(i) { p.scenes[0].layers[i].box = "row" } }
+    p.scenes[0].layers.insert(1, Layer { id: "card", parent: "panel", box: "card", around: ["one", "two"], pad: Point { x: 4.0, y: 6.0 } })?
+    if p.scenes[0].talk_box is .Some(b) { let own = b.clone(); own.over = "lit"; p.scenes[0].talk_box = .Some(own) }
+    let r = p.begin()
+    tap(mut r, p, "t")
+    assert !shows_now(r, "card")
+    for key in ["e", "e", "e"] { tap(mut r, p, key) }
+    let both = r.layout.positions[1]
+    assert both.visible && both.at == Point { x: -4.0, y: 4.0 } && both.w == 58.0 && both.h == 42.0
+    r.send(p, Signal { phase: .Move, x: 5.0, y: 15.0 })
+    assert wears_now(r, "one") == "lit" && wears_now(r, "two") == "row"
+    r.send(p, Signal { phase: .Move, x: 5.0, y: 35.0 })
+    assert wears_now(r, "one") == "row" && wears_now(r, "two") == "lit"
+    tap(mut r, p, "1")
+    for key in ["e", "e", "t", "e", "e", "e"] { tap(mut r, p, key) }
+    let last = r.layout.positions[1]
+    assert last.visible && last.at.y == 24.0 && last.h == 22.0
 }
 
 test "letters sound while they type and not once the line is out" {

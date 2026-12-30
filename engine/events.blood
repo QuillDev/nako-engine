@@ -54,7 +54,7 @@ pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
 }
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
-    let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
+    let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, box: l.box.clone(), image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
     r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds) }
     for l in s.layers {
         let own: Vec<u64> = []
@@ -81,6 +81,9 @@ fn Player.place(mut r: Player, p: Project) {
         let under = if s.layer(l.parent) is .Some(j) { r.layout.positions[j].visible } else { true }
         if !under || !r.meets(l.needs) || l.saved && r.saved.is_none() { r.layout.positions[i].visible = false }
     }
+    // What one reaches around comes later in the file.
+    let i = s.layers.len()
+    while i > 0 { i -= 1; if !s.layers[i].around.is_empty() { r.layout.wrap(s, i) } }
     r.dirty = true
 }
 fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
@@ -97,6 +100,7 @@ fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
         let .Some(i) = s.layer(e.id) else { continue }
         if e.enabled is .Some(on) { r.places[i].enabled = on }
         if e.visible is .Some(on) { r.places[i].visible = on }
+        if e.box is .Some(box) { r.places[i].box = box.clone() }
         if e.image is .Some(image) { r.places[i].image = image.clone() }
         if e.text is .Some(text) { r.places[i].text = text.clone() }
         r.places[i].x = (e.x ?? r.places[i].x) + e.dx
