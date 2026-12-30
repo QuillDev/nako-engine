@@ -33,6 +33,8 @@ pub struct Sprite {
     pub x: f32 = 0.0, pub y: f32 = 0.0
     pub body: Option<Area> = .None, pub clips: Vec<SpriteClip>
     pub walk: Option<Walk> = .None
+    /// How it changes over world time, starting with the first. Without any, clips alone say how it looks.
+    pub stages: Vec<Stage> = []
 }
 
 /// Where a sprite is now, and how long its clip has played.
@@ -66,6 +68,7 @@ fn Sprite.check(s: Sprite, layer: str) fails { BadProject } {
         let c = s.clips[i]
         if c.id.is_empty() || s.clip(c.id) != .Some(i) || c.cells.is_empty() || c.seconds <= 0.0 || !c.next.is_empty() && (c.looping || s.clip(c.next).is_none()) { fail problem("${s.id}: invalid clip ${c.id}") }
     }
+    s.check_stages()?
     if s.walk is .Some(w) {
         if w.speed <= 0.0 { fail problem("${s.id}: walking needs a speed") }
         for i in 0..4u64 {
@@ -316,6 +319,7 @@ fn Player.stroll(mut r: Player, p: Project, dt: f32) {
                 r.places[i].actors[j].pace(w, go)
             }
             if sprite.moves(r.places[i].actors[j], r.reduced) { r.places[i].actors[j].time += dt }
+            if r.world.looks.row(r.flat[i][j]) is .Some(k) { r.world.looks.items[k] = r.places[i].actors[j].clone() }
             if sprite.cell(r.places[i].actors[j]) != before { r.dirty = true }
         }
     }

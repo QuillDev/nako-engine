@@ -11,6 +11,8 @@ pub struct Project {
     pub counts: Vec<Count> = []
     /// The folder a host keeps this game's save in, in small letters, digits and dashes. Without one nothing is saved.
     pub save: str = ""
+    /// Seconds of play between saves. Closing the game saves too, and at 0 only that does.
+    pub save_every: f32 = 180.0
 }
 
 /// Equal cells, left to right then down. `chars` is in Unicode scalar order on the sheet. `widths` gives each one its own advance.
@@ -113,9 +115,9 @@ pub struct Edit {
     pub id: str = "", pub enabled: Option<bool> = .None, pub visible: Option<bool> = .None, pub image: Option<str> = .None, pub text: Option<str> = .None
     pub x: Option<f32> = .None, pub y: Option<f32> = .None, pub dx: f32 = 0.0, pub dy: f32 = 0.0
     pub play: Option<Playback> = .None, pub slide: Option<SlideIn> = .None, pub focus: f32 = 0.0
-    /// With `id` naming a standing drawing, the clip it changes to.
+    /// With `id` naming a sprite or standing drawing, the clip it changes to.
     pub clip: str = ""
-    /// With `id` naming a standing drawing, the stage it enters.
+    /// With `id` naming a sprite or standing drawing, the stage it enters.
     pub stage: str = ""
     /// Add `by` to a count instead.
     pub count: str = "", pub by: i64 = 0
@@ -155,11 +157,11 @@ fn Scene.check_edits(s: Scene, edits: [Edit], counts: [Count]) fails { BadProjec
             continue
         }
         if !e.stage.is_empty() {
-            if !s.has_stage(e.id, e.stage) { fail problem("${s.id}: unknown stage ${e.stage} of ${e.id}") }
+            if !(s.drawing(e.id) is .Some(a) && a.stage(e.stage).is_some()) { fail problem("${s.id}: unknown stage ${e.stage} of ${e.id}") }
             continue
         }
         if !e.clip.is_empty() {
-            if !s.has_clip(e.id, e.clip) { fail problem("${s.id}: unknown clip ${e.clip} of ${e.id}") }
+            if !(s.drawing(e.id) is .Some(a) && a.clip(e.clip).is_some()) { fail problem("${s.id}: unknown clip ${e.clip} of ${e.id}") }
             continue
         }
         let i = s.layer(e.id) ?? fail problem("${s.id}: unknown layer ${e.id}")
@@ -199,13 +201,11 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
     if p.font is .Some(f) && (f.columns == 0 || f.w == 0 || f.h == 0 || f.advance == 0 || f.detail == 0 || f.chars.is_empty() || !f.widths.is_empty() && f.widths.len() != letters(f.chars).len()) { fail problem("invalid bitmap font") }
     p.compose()?
     p.check_counts()?
-    for i in 0..p.save.len() {
-        let b = p.save.byte(i)
-        if !(b >= 97u8 && b <= 122u8 || b >= 48u8 && b <= 57u8 || b == 45u8) { fail problem("invalid save folder ${p.save}") }
-    }
+    if p.save_every < 0.0 { fail problem("negative save_every") }
+    if !p.save.is_empty() && !is_save_folder(p.save) { fail problem("invalid save folder ${p.save}") }
     for n in 0..p.scenes.len() {
         let s = p.scenes[n]
-        if s.id.is_empty() || p.scene(s.id) != .Some(n) { fail problem("empty or duplicate scene ${s.id}") }
+        if s.id.is_empty() || s.id.contains("/") || p.scene(s.id) != .Some(n) { fail problem("empty or duplicate scene ${s.id}") }
         if !s.camera.follow.is_empty() {
             let who = s.camera_layer() ?? fail problem("${s.id}: unknown camera target ${s.camera.follow}")
             if s.layers[who].screen { fail problem("${s.id}: camera cannot follow a screen layer") }
@@ -231,6 +231,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
             }
             if l.view is .Some(v) {
                 v.check_stands(l.id)?
+                for a in v.stands { if s.sprite(a.sprite.id).is_some() { fail problem("${s.id}: duplicate drawing ${a.sprite.id}") } }
                 s.check_uses(v, p.counts)?
                 if live || v.span < 0.0 || v.distance <= 0.05 || l.w < 1.0 || l.h < 1.0 || l.w > 16384.0 || l.h > 16384.0 || v.ease <= 0.0 || v.damping <= 0.0 || v.limit.x < 0.0 || v.limit.y < 0.0 || v.limit.z < 0.0 { fail problem("${l.id}: expected one valid world view") }
                 live = true

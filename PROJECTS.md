@@ -63,9 +63,13 @@ Use `parts` to override `image`, `text`, `color` or `visible` on an instance. At
 
 ## World time and saves
 
-Every standing drawing and count is an entity that lasts for the whole run, so a scene is as it was left when someone comes back. Give a drawing `stages:[{id,clip,seconds,next}]` for anything that changes over time. It starts in the first, and an edit with `stage` moves it to another. Stages run on world time, also in scenes nobody is in. World time stops during a conversation and in a state with `holds:true`.
+Every sprite, standing drawing and count is an entity that lasts for the whole run, so a scene is as it was left when someone comes back. Give a drawing `stages:[{id,clip,seconds,next}]` for anything that changes over time, such as a plant or a lamp. It starts in the first, and an edit with `stage` moves it to another. Stages run on world time, also in scenes nobody is in. World time stops during a conversation and in a state with `holds:true`.
 
-To save, give the project a `save` folder name and put `saves:true` on the scenes to save in. An event with `resume:true` goes on from the saved game, and a layer with `saved:true` only shows while there is one. A save holds only positions, clips, stages and counts that changed, by id, so art and text can change under it. Renaming a scene, drawing or count loses what was saved for it. The native player saves every three minutes and on closing, under `nako-games` in the local application data folder. The browser player doesn't save yet.
+To save, give the project a `save` folder name and put `saves:true` on the scenes to save in. An event with `resume:true` goes on from the saved game, and a layer with `saved:true` only shows while there is one. A save holds only positions, clips, stages and counts that changed, by id, so art and text can change under it. Layers, 3D model animation and the conversation log aren't saved. Renaming a scene, drawing or count loses what was saved for it.
+
+Both players save every `save_every` seconds of play (180 unless set) and on closing. The native one writes under `nako-games` in the local application data folder, the browser one to local storage. A save that can't be used is moved aside.
+
+A game written in code gets the same file handling. Implement `save` and `resume` on its `engine.native.Program` and call `play(state, "My game", "scene.json", false, SavePlan { folder: "my-game" })`. What the text holds is up to the game.
 
 ## Events
 

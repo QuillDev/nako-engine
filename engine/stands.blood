@@ -7,8 +7,6 @@ namespace engine
 pub struct Standee { pub sprite: Sprite, pub at: V3 = V3 {}, pub tall: f32 = 1.7, pub radius: f32 = 0.0, pub casts_shadow: bool = true
     /// How near the followed drawing must be to use this one, and what it can do. The first that fits counts.
     pub reach: f32 = 1.2, pub uses: Vec<Use> = []
-    /// How it changes over world time, starting with the first. Without any, clips alone say how it looks.
-    pub stages: Vec<Stage> = []
 }
 
 /// What one of `keys` does while this drawing shows `clip`, or any clip when that is empty. `hint` is the prompt's picture.
@@ -30,19 +28,10 @@ fn View.check_stands(v: View, layer: str) fails { BadProject } {
         let s = v.stands[i]
         if s.sprite.id.is_empty() || v.stand(s.sprite.id) != .Some(i) || s.tall <= 0.0 || s.radius < 0.0 { fail problem("$layer: invalid or duplicate stand ${s.sprite.id}") }
         s.sprite.check(layer)?
-        s.check_stages()?
     }
     if !v.follow.is_empty() && v.stand(v.follow).is_none() { fail problem("$layer: unknown stand ${v.follow}") }
 }
 
-fn Scene.has_clip(s: Scene, id: str, clip: str) -> bool {
-    for l in s.layers { if l.view is .Some(v) && v.stand(id) is .Some(i) { return v.stands[i].sprite.clip(clip).is_some() } }
-    false
-}
-fn Scene.has_stage(s: Scene, id: str, stage: str) -> bool {
-    for l in s.layers { if l.view is .Some(v) && v.stand(id) is .Some(i) { return v.stands[i].stage(stage).is_some() } }
-    false
-}
 fn Scene.check_uses(s: Scene, v: View, counts: [Count]) fails { BadProject } {
     if !v.prompt.is_empty() && (v.follow.is_empty() || s.layer(v.prompt).is_none()) { fail problem("${s.id}: invalid prompt ${v.prompt}") }
     for a in v.stands { for u in a.uses {

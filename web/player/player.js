@@ -21,6 +21,30 @@ async function play() {
   }
   const at = pass(data, (start, n) => e.nako_open(start, n, +reduced.matches))
   if (!at) return failed()
+  function read(call) {
+    const n = call(0, 0)
+    if (!n) return ''
+    const start = e.blood_alloc(n, 16) >>> 0
+    try { call(start, n); return new TextDecoder().decode(new Uint8Array(e.memory.buffer, start, n).slice()) } finally { e.blood_free(start, n) }
+  }
+  // Storage can be blocked or full. The game still plays without it.
+  const name = read((start, n) => e.nako_save_name(at, start, n))
+  const slot = name && `nako-games/${name}`
+  let played = 0
+  function keep() {
+    played = 0
+    if (!slot || lost) return
+    const text = read((start, n) => e.nako_save(at, start, n))
+    if (text) try { localStorage.setItem(slot, text) } catch (error) { console.warn('Could not save', error) }
+  }
+  if (slot) try {
+    const text = localStorage.getItem(slot)
+    if (text && !pass(encoder.encode(text), (start, n) => e.nako_offer(at, start, n))) {
+      localStorage.setItem(`${slot}.unusable`, text)
+      localStorage.removeItem(slot)
+    }
+  } catch (error) { console.warn('Could not read the save', error) }
+  const every = e.nako_save_every(at)
   function wake() {
     if (!request && !lost && visible && !document.hidden) request = requestAnimationFrame(step)
   }
@@ -32,6 +56,8 @@ async function play() {
     redraw = !result
     if (!result && ++retries > 2) { lost = true; failed(); return }
     if (result) retries = 0
+    played += seconds
+    if (every > 0 && played >= every) keep()
     if (result === 1) last = null
     else wake()
   }
@@ -68,8 +94,8 @@ async function play() {
     if (!event.repeat) send({phase:name === 'keydown' ? 'KeyDown' : 'KeyUp', key:event.key})
   })
   addEventListener('blur', () => { pointer = null; send({phase:'Cancel'}) })
-  addEventListener('pagehide', event => { if (!event.persisted) { lost = true; cancelAnimationFrame(request); e.nako_close(at) } })
-  document.addEventListener('visibilitychange', resume)
+  addEventListener('pagehide', event => { keep(); if (!event.persisted) { lost = true; cancelAnimationFrame(request); e.nako_close(at) } })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); resume() })
   canvas.addEventListener('webglcontextlost', () => { lost = true; resume() })
   reduced.addEventListener('change', resume)
   new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; resume() }).observe(canvas)

@@ -92,7 +92,7 @@ fn Player.tick(mut r: Player, p: Project, dt: f32) {
     if r.slide(s, dt) { r.place(p) }
     let still = r.is_still(s)
     if !r.is_paused(s) { r.stroll(p, dt) }
-    if !still && r.world.grow(p, dt) { r.dirty = true }
+    if !still && r.world.grow(p, dt) { r.show_sprites(); r.dirty = true }
     r.tread(p, dt)
     r.speak(p, dt)
     let (local, global) = (r.elapsed, r.age)

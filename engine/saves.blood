@@ -9,11 +9,22 @@ pub struct Save { pub version: u32, pub scene: str, pub kept: Vec<Kept> = [] }
 pub struct Kept {
     pub id: str
     @std.Json(omit_empty) pub on: Option<Footing> = .None
+    /// Where a flat sprite's feet are.
+    @std.Json(omit_empty) pub spot: Option<Point> = .None
     @std.Json(omit_empty) pub clip: str = ""
     /// Whether its drawing is turned round. It goes with `clip`.
     pub flip: bool = false
     @std.Json(omit_empty) pub growth: Option<Growth> = .None
     @std.Json(omit_empty) pub count: Option<i64> = .None
+}
+
+/// Safe as a folder name on every system.
+pub fn is_save_folder(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(b >= 97u8 && b <= 122u8 || b >= 48u8 && b <= 57u8 || b == 45u8) { return false }
+    }
+    !name.is_empty() && name.len() <= 64
 }
 
 /// Nothing outside a scene that `saves`. A conversation isn't kept halfway, so during one this is how things were before it.
@@ -28,6 +39,7 @@ pub fn Player.save(r: Player, p: Project) -> Option<Save> {
         let changed = false
         if w.tallies.row(who) is .Some(k) && w.tallies.items[k].value != start.tallies.items[k].value { one.count = .Some(w.tallies.items[k].value); changed = true }
         if w.footings.row(who) is .Some(k) && w.footings.items[k] != start.footings.items[k] { one.on = .Some(w.footings.items[k]); changed = true }
+        if w.looks.row(who) is .Some(k) && (w.looks.items[k].x != start.looks.items[k].x || w.looks.items[k].y != start.looks.items[k].y) { one.spot = .Some(Point { x: w.looks.items[k].x, y: w.looks.items[k].y }); changed = true }
         if w.growths.row(who) is .Some(k) {
             let g = w.growths.items[k]
             if g.stage != start.growths.items[k].stage || g.age != start.growths.items[k].age { one.growth = .Some(g.clone()); changed = true }
@@ -45,6 +57,12 @@ pub fn Player.offer(mut r: Player, p: Project, move s: Save) -> bool {
     r.place(p)
     true
 }
+/// The save as text for a host to keep, or empty when there is nothing to save now.
+pub fn Player.save_text(r: Player, p: Project) -> str { if r.save(p) is .Some(s) { std.json.encode(s) } else { "" } }
+pub fn Player.offer_text(mut r: Player, p: Project, text: str) -> bool {
+    let s = std.json.decode<Save>(text) ?? return false
+    r.offer(p, move s)
+}
 /// Names, clips and stages that are gone keep what the project starts with.
 fn Player.resume(mut r: Player, p: Project) {
     let .Some(s) = move r.saved.take() else { return }
@@ -55,11 +73,13 @@ fn Player.resume(mut r: Player, p: Project) {
         let .Some(who) = r.world.ids.lookup(one.id) else { continue }
         if one.count is .Some(v) && r.world.tallies.row(who) is .Some(k) { r.world.tallies.items[k].set(v) }
         let .Some(o) = r.world.origins.row(who) else { continue }
-        let .Some(a) = p.stand_of(r.world.origins.items[o]) else { continue }
+        let .Some(a) = p.drawing_of(r.world.origins.items[o]) else { continue }
         if one.on is .Some(on) && r.world.footings.row(who) is .Some(k) { r.world.footings.items[k] = on }
+        if one.spot is .Some(at) && r.world.looks.row(who) is .Some(k) { r.world.looks.items[k].x = at.x; r.world.looks.items[k].y = at.y }
         if one.growth is .Some(g) { r.world.enter_stage(a, who, g.stage, g.age) }
-        if a.sprite.clip(one.clip).is_some() && r.world.looks.row(who) is .Some(k) { r.world.looks.items[k].show(one.clip, one.flip) }
+        if a.clip(one.clip).is_some() && r.world.looks.row(who) is .Some(k) { r.world.looks.items[k].show(one.clip, one.flip) }
     }
+    r.show_sprites()
     r.look_at_followed(p)
     r.place(p)
 }

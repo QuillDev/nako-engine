@@ -34,7 +34,9 @@ pub struct Player {
     held: Vec<str> = []
     world: Entities = Entities {}
     /// The entities of this scene's view, in its order.
-    here: Vec<u64> = [], gaze: V3 = V3 {}
+    here: Vec<u64> = []
+    /// The entities of each layer's sprites. `places` shows a copy of how they look.
+    flat: Vec<Vec<u64>> = [], gaze: V3 = V3 {}
     /// The solid ground of each scene. `Library.begin` fills it.
     floors: Vec<Solid> = []
     talking: Option<Talking> = .None, pub said: Vec<Said> = [], pub auto: bool = false
@@ -55,10 +57,14 @@ fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
     r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds) }
     for l in s.layers {
+        let own: Vec<u64> = []
+        for a in l.sprites { if r.world.ids.lookup(s.name_of(a.id)) is .Some(who) { own.push(who) } }
+        r.flat.push(move own)
         if l.view is .Some(v) {
             for a in v.stands { if r.world.ids.lookup(s.name_of(a.sprite.id)) is .Some(who) { r.here.push(who) } }
         }
     }
+    r.show_sprites()
     r.look_at_followed(p)
     if !s.states.is_empty() { r.edit(s, s.states[0].set) }
     r.place(p)
@@ -83,7 +89,8 @@ fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
         if !e.clip.is_empty() || !e.stage.is_empty() {
             let .Some(who) = r.world.ids.lookup(s.name_of(e.id)) else { continue }
             if e.stage.is_empty() { if r.world.looks.row(who) is .Some(k) { r.world.looks.items[k].show(e.clip, r.world.looks.items[k].flip) } }
-            else { for l in s.layers { if l.view is .Some(v) && v.stand(e.id) is .Some(i) { r.world.enter_stage(v.stands[i], who, e.stage) } } }
+            else if s.drawing(e.id) is .Some(a) { r.world.enter_stage(a, who, e.stage) }
+            r.show_sprites()
             r.dirty = true
             continue
         }

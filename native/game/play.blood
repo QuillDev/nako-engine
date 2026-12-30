@@ -18,6 +18,10 @@ fn Controls.consume(mut c: Controls) { c.pressed = Set.new<str>(); c.dx = 0.0; c
 pub trait Program {
     fn tick(mut state: Self, controls: Controls, dt: f32, mut sounds: Vec<engine.Noise>) from {}
     fn view(state: Self, before: Self, share: f32, mut stage: Stage, w: u32, h: u32) -> Option<gfx.Frame>
+    /// The game as text to keep, or empty when there is nothing to save now. It runs on the display thread, from the newest state.
+    fn save(_state: Self) -> str { "" }
+    /// Go on from saved text before the first tick. False when it can't be used, and then nothing may have changed.
+    fn resume(mut _state: Self, _text: str) -> bool { false }
 }
 
 struct Snapshot<S> { state: S, time: u64, tick_ns: u64 = 0 }
@@ -82,7 +86,7 @@ fn Controls.event(mut c: Controls, win: desktop.Window, e: input.Event) -> bool 
     true
 }
 
-fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title: str, debug: bool, mut stage: Stage, move data: Assets, keys: std.sync.Channel<Controls>, screen: std.sync.Channel<Snapshot<S>>, audio: std.sync.Channel<engine.Noise>) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs } {
+fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title: str, debug: bool, mut keeper: Keeper, mut stage: Stage, move data: Assets, keys: std.sync.Channel<Controls>, screen: std.sync.Channel<Snapshot<S>>, audio: std.sync.Channel<engine.Noise>) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
     let win = desktop.Window.open(title, 1280, 720) ?? return 2
     defer desktop.Window.close(move win)
     if debug { stage.catalogue(data) }
@@ -102,6 +106,7 @@ fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title
     defer { if debug { gfx.Log.close(log) } }
     let wait = false
     let step = engine.Ticks.new(stage.world.ticks).step
+    let saved_at = std.perf.now_ns()
     loop {
         stage.start("Window events")
         while win.next(wait) is .Some(e) {
@@ -109,6 +114,8 @@ fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title
             if !controls.event(win, e) {
                 let _ = win.hold_pointer(false)
                 recorder.finish(mut stage, win)
+                while screen.try_recv().ok() is .Some(new) { last = new.clone() }
+                keeper.keep(last.state.save())
                 return 0
             }
         }
@@ -142,6 +149,8 @@ fn display<S: Program + std.Portable + std.Clone + std.Storable>(start: S, title
         }
         stage.stop()
         let now = std.perf.now_ns()
+        if !controls.paused && keeper.is_due((now - saved_at).to_f32() * 0.000000001) { keeper.keep(last.state.save()) }
+        saved_at = now
         if (stage.profiler == .Saved || stage.profiler == .Failed) && now >= recorder.notice_until { stage.profiler = .Ready }
         let recording = stage.profiler == .Recording
         let share = std.f32.min((std.num.max(now, last.time) - last.time).to_f32() / step.to_f32(), 1.0)
@@ -191,17 +200,21 @@ fn draw<S: Program>(mut win: desktop.Window, state: S, before: S, share: f32, mu
 
 pub bundle Host = { desktop.Host, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse }
 
-pub fn play<S: Program + std.Portable + std.Clone + std.Storable>(state: S, title: str, path: str = "scene.json", debug: bool = false) -> u8 needs { Host, gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+pub fn play<S: Program + std.Portable + std.Clone + std.Storable>(state: S, title: str, path: str = "scene.json", debug: bool = false, saves: SavePlan = SavePlan {}) -> u8 needs { Host, gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
     let .Some((stage, data)) = load(path) else { std.sys.Stdio.eprintln("Cannot load $path"); return 1 }
     let stage = move stage
+    let (keeper, saved) = Keeper.open(saves)
+    let keeper = move keeper
+    let first = state.clone()
+    if !saved.is_empty() && !first.resume(saved) { keeper.set_aside() }
     let rate = stage.world.ticks
     let keys = std.sync.Channel.unbounded<Controls>()
     let screen = std.sync.Channel.new<Snapshot<S>>(32)
     let audio = std.sync.Channel.unbounded<engine.Noise>()
     let result = scope {
-        let game = fork { simulate(state.clone(), rate, keys, screen, audio) }
+        let game = fork { simulate(first.clone(), rate, keys, screen, audio) }
         let sound = fork { run_sound(audio) }
-        let code = provide { gfx.Driver.Performance } { display(state, title, debug, mut stage, move data, keys, screen, audio) }
+        let code = provide { gfx.Driver.Performance } { display(first, title, debug, mut keeper, mut stage, move data, keys, screen, audio) }
         keys.close()
         game.join_ok()
         audio.close()

@@ -20,9 +20,9 @@ pub struct Stage { pub id: str, pub clip: str, pub seconds: f32 = 0.0, pub next:
 @derive(std.Json)
 pub struct Growth { pub stage: str, pub age: f32 = 0.0 }
 
-/// Which drawing of the project an entity came from.
+/// Which drawing of the project an entity came from: a sprite on a flat layer, or one that stands in its view.
 @derive(Copy)
-struct Origin { scene: u64, layer: u64, stand: u64 }
+struct Origin { scene: u64, layer: u64, place: u64, stands: bool }
 
 struct Entities {
     names: Vec<str> = [], ids: Map<str, u64> = Map.new<str, u64>()
@@ -35,7 +35,7 @@ fn Entities.spawn(mut w: Entities, name: str) -> u64 {
     w.ids.insert(name.clone(), who)
     who
 }
-fn Scene.name_of(s: Scene, stand: str) -> str { "${s.id}/$stand" }
+fn Scene.name_of(s: Scene, drawing: str) -> str { "${s.id}/$drawing" }
 
 /// Everything in the project as it is at the start. What stands in one scene is still there after a visit to another.
 fn Project.entities(p: Project) -> Entities {
@@ -47,42 +47,55 @@ fn Project.entities(p: Project) -> Entities {
     for n in 0..p.scenes.len() {
         let s = p.scenes[n]
         for k in 0..s.layers.len() {
+            for i in 0..s.layers[k].sprites.len() { let _ = w.draw(s, s.layers[k].sprites[i], Origin { scene: n, layer: k, place: i, stands: false }) }
             let .Some(v) = s.layers[k].view else { continue }
             for i in 0..v.stands.len() {
-                let a = v.stands[i]
-                let who = w.spawn(s.name_of(a.sprite.id))
-                w.origins.put(who, Origin { scene: n, layer: k, stand: i })
-                w.footings.put(who, Footing { at: a.at })
-                w.looks.put(who, a.first_look())
-                if !a.stages.is_empty() { w.growths.put(who, Growth { stage: a.stages[0].id.clone() }) }
+                let who = w.draw(s, v.stands[i].sprite, Origin { scene: n, layer: k, place: i, stands: true })
+                w.footings.put(who, Footing { at: v.stands[i].at })
             }
         }
     }
     w
 }
-fn Standee.first_look(a: Standee) -> SpriteNow {
-    let out = a.sprite.actor()
+fn Entities.draw(mut w: Entities, s: Scene, a: Sprite, from: Origin) -> u64 {
+    let who = w.spawn(s.name_of(a.id))
+    w.origins.put(who, from)
+    w.looks.put(who, a.first_look())
+    if !a.stages.is_empty() { w.growths.put(who, Growth { stage: a.stages[0].id.clone() }) }
+    who
+}
+fn Sprite.first_look(a: Sprite) -> SpriteNow {
+    let out = a.actor()
     if !a.stages.is_empty() { out.clip = a.stages[0].clip.clone() }
     out
 }
-fn Standee.stage(a: Standee, id: str) -> Option<u64> {
+fn Sprite.stage(a: Sprite, id: str) -> Option<u64> {
     for i in 0..a.stages.len() { if a.stages[i].id == id { return .Some(i) } }
     .None
 }
-fn Standee.check_stages(a: Standee) fails { BadProject } {
+fn Sprite.check_stages(a: Sprite) fails { BadProject } {
     for i in 0..a.stages.len() {
         let g = a.stages[i]
-        if g.id.is_empty() || a.stage(g.id) != .Some(i) || a.sprite.clip(g.clip).is_none() || g.seconds < 0.0 || (g.seconds == 0.0) != g.next.is_empty() || !g.next.is_empty() && a.stage(g.next).is_none() {
-            fail problem("${a.sprite.id}: invalid stage ${g.id}")
+        if g.id.is_empty() || a.stage(g.id) != .Some(i) || a.clip(g.clip).is_none() || g.seconds < 0.0 || (g.seconds == 0.0) != g.next.is_empty() || !g.next.is_empty() && a.stage(g.next).is_none() {
+            fail problem("${a.id}: invalid stage ${g.id}")
         }
     }
 }
 
-fn Project.stand_of(p: Project, o: Origin) -> Option<view Standee> {
-    if p.scenes[o.scene].layers[o.layer].view is .Some(v) { v.stands.get_view(o.stand) } else { .None }
+fn Project.drawing_of(p: Project, o: Origin) -> Option<view Sprite> {
+    if !o.stands { return p.scenes[o.scene].layers[o.layer].sprites.get_view(o.place) }
+    if p.scenes[o.scene].layers[o.layer].view is .Some(v) { .Some(v.stands[o.place].sprite) } else { .None }
+}
+/// A sprite or standing drawing of this scene.
+fn Scene.drawing(s: Scene, id: str) -> Option<view Sprite> {
+    for l in s.layers {
+        for i in 0..l.sprites.len() { if l.sprites[i].id == id { return l.sprites.get_view(i) } }
+        if l.view is .Some(v) && v.stand(id) is .Some(i) { return .Some(v.stands[i].sprite) }
+    }
+    .None
 }
 /// Put an entity in a stage. Its drawing follows.
-fn Entities.enter_stage(mut w: Entities, a: Standee, who: u64, id: str, age: f32 = 0.0) {
+fn Entities.enter_stage(mut w: Entities, a: Sprite, who: u64, id: str, age: f32 = 0.0) {
     let (.Some(g), .Some(l), .Some(n)) = (w.growths.row(who), w.looks.row(who), a.stage(id)) else { return }
     w.growths.items[g] = Growth { stage: id.clone(), age }
     let flip = w.looks.items[l].flip
@@ -94,7 +107,7 @@ fn Entities.grow(mut w: Entities, p: Project, dt: f32) -> bool {
     for k in 0..w.growths.items.len() {
         let who = w.growths.who[k]
         let .Some(o) = w.origins.row(who) else { continue }
-        let .Some(a) = p.stand_of(w.origins.items[o]) else { continue }
+        let .Some(a) = p.drawing_of(w.origins.items[o]) else { continue }
         let .Some(n) = a.stage(w.growths.items[k].stage) else { continue }
         let g = a.stages[n]
         if g.next.is_empty() { continue }
@@ -108,9 +121,16 @@ fn Entities.grow(mut w: Entities, p: Project, dt: f32) -> bool {
 }
 fn Entities.grows(w: Entities, p: Project) -> bool {
     for k in 0..w.growths.items.len() {
-        if w.origins.row(w.growths.who[k]) is .Some(o) && p.stand_of(w.origins.items[o]) is .Some(a) && a.stage(w.growths.items[k].stage) is .Some(n) && !a.stages[n].next.is_empty() { return true }
+        if w.origins.row(w.growths.who[k]) is .Some(o) && p.drawing_of(w.origins.items[o]) is .Some(a) && a.stage(w.growths.items[k].stage) is .Some(n) && !a.stages[n].next.is_empty() { return true }
     }
     false
+}
+
+/// Show the flat sprites of this scene as they are in the world.
+fn Player.show_sprites(mut r: Player) {
+    for i in 0..r.flat.len() { for j in 0..r.flat[i].len() {
+        if r.world.looks.row(r.flat[i][j]) is .Some(k) { r.places[i].actors[j] = r.world.looks.items[k].clone() }
+    } }
 }
 
 /// The drawings of this scene as they stand now, in the view's order.

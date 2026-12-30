@@ -84,7 +84,9 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
     slot = 0
     for (pic, fine) in move pictures { if !win.upload(slot, move pic, fine) { return 3 }; slot += 1 }
     let r = b.begin(p, reduced)
-    let keeper = Keeper.open(p, mut r)
+    let (keeper, saved) = Keeper.open(SavePlan { folder: p.save.clone(), every: p.save_every })
+    let keeper = move keeper
+    if !saved.is_empty() && !r.offer_text(p, saved) { keeper.set_aside() }
     let port = p.viewport(p.width, p.height)
     let paused = false
     let wait = false
@@ -94,7 +96,7 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
             if wait { last = std.perf.now_ns() }
             wait = false
             match e {
-                .Close => { keeper.keep(p, r); return 0 }
+                .Close => { keeper.keep(r.save_text(p)); return 0 }
                 .Focus { active } => { paused = !active; if paused { r.send(p, engine.Signal { phase: .Cancel }) }; r.dirty = true }
                 .Redraw | .Resize { .. } => r.dirty = true
                 _ => if signal(win, e, port) is .Some(input) { r.send(p, input) }
@@ -107,7 +109,7 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
         if !paused {
             let seconds = std.f32.min(0.05, (now - last).to_f32() * 0.000000001)
             r.send(p, engine.Signal { phase: .Tick, seconds })
-            keeper.pass(p, r, seconds)
+            if keeper.is_due(seconds) { keeper.keep(r.save_text(p)) }
         }
         last = now
         for s in std.mem.take(mut r.sounds) { let _ = audio.send(s.once(engine.Camera {})) }
