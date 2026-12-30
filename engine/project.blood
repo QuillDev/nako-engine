@@ -12,8 +12,9 @@ pub struct Project {
 }
 
 /// Equal cells, left to right then down. `chars` is in Unicode scalar order on the sheet. `widths` gives each one its own advance.
+/// The sheet has `detail` pixels for each one of these sizes, each way, so letters stay sharp in a larger window.
 @derive(std.Json)
-pub struct BitmapFont { pub image: str, pub chars: str, pub columns: u32, pub w: u32, pub h: u32, pub advance: u32, pub widths: Vec<u32> = [] }
+pub struct BitmapFont { pub image: str, pub chars: str, pub columns: u32, pub w: u32, pub h: u32, pub advance: u32, pub widths: Vec<u32> = [], pub detail: u32 = 1 }
 
 @derive(std.Json)
 pub struct Scene {
@@ -180,7 +181,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
     let p = std.json.decode<Project>(text) catch { std.json.Bad { at, expected, .. } => fail problem("project byte $at: expected $expected") }
     if p.width == 0 || p.width > 16384 || p.height == 0 || p.height > 16384 { fail problem("invalid project dimensions") }
     if p.scene(p.start).is_none() { fail problem("unknown start scene ${p.start}") }
-    if p.font is .Some(f) && (f.columns == 0 || f.w == 0 || f.h == 0 || f.advance == 0 || f.chars.is_empty() || !f.widths.is_empty() && f.widths.len() != letters(f.chars).len()) { fail problem("invalid bitmap font") }
+    if p.font is .Some(f) && (f.columns == 0 || f.w == 0 || f.h == 0 || f.advance == 0 || f.detail == 0 || f.chars.is_empty() || !f.widths.is_empty() && f.widths.len() != letters(f.chars).len()) { fail problem("invalid bitmap font") }
     p.compose()?
     p.check_counts()?
     for n in 0..p.scenes.len() {

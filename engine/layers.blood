@@ -61,7 +61,8 @@ fn Library.label(b: Library, port: Viewport, mut f: gfx.Frame, font: BitmapFont,
     let sheet = b.pictures.lookup(font.image) ?? return false
     let columns = font.columns.to_u64()
     let (w, h) = (font.w.to_f32(), font.h.to_f32())
-    let (du, dv) = (w / sheet.w.to_f32(), h / sheet.h.to_f32())
+    let k = font.detail.to_f32()
+    let (du, dv) = (w * k / sheet.w.to_f32(), h * k / sheet.h.to_f32())
     let pen = at
     for ch in text.chars() {
         if ch == 10 { pen.y += h; pen.x = at.x; continue }

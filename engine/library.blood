@@ -108,7 +108,8 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
         }
         let columns = f.columns.to_u64()
         let rows = (b.glyphs.len() + columns - 1) / columns
-        if sheet.w != f.w.to_u64() * columns || sheet.h != f.h.to_u64() * rows { fail problem("wrong font sheet size") }
+        let k = f.detail.to_u64()
+        if sheet.w != f.w.to_u64() * k * columns || sheet.h != f.h.to_u64() * k * rows { fail problem("wrong font sheet size") }
     }
     for s in p.scenes {
         let cast: Option<Cast> = .None
