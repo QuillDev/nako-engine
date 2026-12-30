@@ -6,7 +6,7 @@ pub struct Component { pub id: str, pub layers: Vec<Layer> }
 
 @derive(std.Json)
 pub struct PartStyle {
-    pub id: str, pub image: Option<str> = .None, pub text: Option<str> = .None
+    pub id: str, pub box: Option<str> = .None, pub image: Option<str> = .None, pub text: Option<str> = .None
     pub color: Option<u32> = .None, pub visible: Option<bool> = .None
 }
 
@@ -35,6 +35,7 @@ fn expand(move layers: Vec<Layer>, kit: [Component], mut budget: u64) -> Vec<Lay
             child.id = "$id.${part.id}"
             child.parent = if part.parent.is_empty() { id.clone() } else { "$id.${part.parent}" }
             if !part.beside.is_empty() { child.beside = "$id.${part.beside}" }
+            child.around = ["$id.$one" for one in part.around]
             out.push(move child)
         }
         for style in styles {
@@ -42,6 +43,7 @@ fn expand(move layers: Vec<Layer>, kit: [Component], mut budget: u64) -> Vec<Lay
             let i = start
             while i < out.len() && out[i].id != name { i += 1 }
             if i == out.len() { fail problem("unknown part $name") }
+            if style.box is .Some(s) { out[i].box = s.clone() }
             if style.image is .Some(s) { out[i].image = s.clone() }
             if style.text is .Some(s) { out[i].text = s.clone() }
             if style.color is .Some(c) { out[i].color = c }

@@ -76,6 +76,40 @@ test "the frame puts cropped foreground text above the world without stretching 
     assert std.simd.f32x4.to_array(f.images()[2].uv) == [0.5, 0.0, 0.75, 1.0]
 }
 
+priv fn four(v: simd<f16, 4>) -> [f32; 4] { std.simd.f32x4.to_array(v.to_f32()) }
+
+test "a box fills its layer at the window's scale, behind a label in its own color, and an edit restyles both" {
+    let p = Project.load("""
+    {"width":100,"height":60,"start":"a","boxes":[{"id":"plain","fill":255,"ink":16711680,"border":2,"round":5},{"id":"lit","fill":65280,"color":0}],
+      "scenes":[{"id":"a","layers":[{"id":"button","x":10,"y":20,"w":30,"h":10,"box":"plain","image":"label"},{"id":"cut","w":50,"h":10,"box":"plain","crop":{"w":20,"h":60}}],
+       "events":[{"on":"Press","set":[{"id":"button","box":"lit"}]}]}]}
+    """) ?? { assert false; return }
+    let b = Library {}
+    b.pictures.insert("label", Picture { slot: 7, w: 30, h: 10 })
+    b.bind(p, mut Uploads {}) ?? { assert false; return }
+    let r = p.begin()
+    let f = b.frame(p, r, p.viewport(200, 140)) ?? { assert false; return }
+    assert f.steps().len() == 3 && f.steps()[0].what == .Quad && f.steps()[1].slot == 7
+    let q = f.quads()[0]
+    assert std.simd.f32x4.to_array(q.rect) == [20.0, 50.0, 60.0, 20.0] && four(q.radii) == [10.0; 4] && four(q.border)[0] == 4.0
+    assert four(q.fill) == [0.0, 0.0, 1.0, 1.0] && four(q.second_ink) == [1.0, 0.0, 0.0, 1.0]
+    assert four(f.images()[0].tint) == [1.0, 1.0, 1.0, 1.0]
+    assert std.simd.f32x4.to_array(f.quads()[1].rect)[2] == 100.0 && std.simd.f32x4.to_array(f.clips()[0].rect) == [0.0, 10.0, 40.0, 120.0]
+    r.send(p, Signal { phase: .Down, x: 90.0, y: 50.0 })
+    let lit = b.frame(p, r, p.viewport(200, 140)) ?? { assert false; return }
+    assert four(lit.quads()[0].fill) == [0.0, 1.0, 0.0, 1.0] && four(lit.images()[0].tint) == [0.0, 0.0, 0.0, 1.0]
+}
+
+test "a misspelled box is refused instead of drawing nothing" {
+    let p = Project.load("""
+    {"width":100,"height":60,"start":"a","boxes":[{"id":"card"}],"scenes":[{"id":"a","layers":[{"id":"one","w":5,"h":5,"box":"card"}],
+      "events":[{"on":"Press","set":[{"id":"one","box":"crad"}]}]}]}
+    """) ?? { assert false; return }
+    let b = Library {}
+    let result = try b.bind(p, mut Uploads {})
+    assert result is .Err(e) && e.why.contains("crad")
+}
+
 test "validation points to a broken transition even outside the starting scene" {
     let text = """
     {"width":100,"height":60,"start":"a","scenes":[{"id":"a","layers":[]},

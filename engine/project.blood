@@ -7,7 +7,7 @@ pub struct Project {
     pub title: str = "Nako Engine"
     pub components: Vec<Component> = []
     pub scenes: Vec<Scene>
-    pub font: Option<BitmapFont> = .None
+    pub font: Option<BitmapFont> = .None, pub boxes: Vec<Box> = []
     pub counts: Vec<Count> = []
     /// The folder a host keeps this game's save in, in small letters, digits and dashes. Without one nothing is saved.
     pub save: str = ""
@@ -19,6 +19,11 @@ pub struct Project {
 /// The sheet has `detail` pixels for each one of these sizes, each way, so letters stay sharp in a larger window.
 @derive(std.Json)
 pub struct BitmapFont { pub image: str, pub chars: str, pub columns: u32, pub w: u32, pub h: u32, pub advance: u32, pub widths: Vec<u32> = [], pub detail: u32 = 1 }
+
+/// How a rectangle looks, for any layer to use by name. It fills the layer. Colours are 0xRRGGBB, and `border` is inside the edge, in `ink`.
+/// Without a `fill` only the border shows. `round` is the radius of its corners. `color` replaces the layer's own on the picture and text it shows over the box.
+@derive(std.Json)
+pub struct Box { pub id: str, pub fill: Option<u32> = .None, pub border: f32 = 0.0, pub ink: u32 = 0, pub round: f32 = 0.0, pub color: Option<u32> = .None }
 
 @derive(std.Json)
 pub struct Scene {
@@ -57,13 +62,17 @@ pub struct Layer {
     pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0
     pub component: str = "", pub parts: Vec<PartStyle> = []
     pub right: Option<f32> = .None, pub bottom: Option<f32> = .None
-    pub image: str = "", pub text: str = "", pub color: u32 = 0xffffff
+    pub box: str = "", pub image: str = "", pub text: str = "", pub color: u32 = 0xffffff
+    /// Later layers this one grows and shrinks around, counting only those that show. Without any it hides.
+    pub around: Vec<str> = []
+    /// How far in its text starts, and the room it leaves on each side of what it is `around`.
+    pub pad: Point = Point {}
     pub view: Option<View> = .None
     pub tiles: Option<TileMap> = .None, pub sprites: Vec<Sprite> = []
     pub hit: Vec<Area> = [], pub drag: Option<Drag> = .None
     /// Screen-space crop. `beside` docks a panel to either side of another layer at the given gap.
     pub crop: Option<Area> = .None, pub beside: str = "", pub gap: f32 = 0.0
-    /// It only shows while these hold. `meter` names a count, and shows as much of the picture from its left as that is full.
+    /// It only shows while these hold. `meter` names a count, and shows as much of the box and picture from the left as that is full.
     pub needs: Vec<Need> = [], pub meter: str = ""
     /// It only shows while there is a saved game to resume.
     pub saved: bool = false
@@ -114,7 +123,7 @@ pub struct SlideIn { pub dy: f32, pub seconds: f32, pub reveal: Option<f32> = .N
 /// Missing fields leave the live layer alone. Text is literal, including newlines.
 @derive(std.Json)
 pub struct Edit {
-    pub id: str = "", pub enabled: Option<bool> = .None, pub visible: Option<bool> = .None, pub image: Option<str> = .None, pub text: Option<str> = .None
+    pub id: str = "", pub enabled: Option<bool> = .None, pub visible: Option<bool> = .None, pub box: Option<str> = .None, pub image: Option<str> = .None, pub text: Option<str> = .None
     pub x: Option<f32> = .None, pub y: Option<f32> = .None, pub dx: f32 = 0.0, pub dy: f32 = 0.0
     pub play: Option<Playback> = .None, pub slide: Option<SlideIn> = .None, pub focus: f32 = 0.0
     /// With `id` naming a sprite or standing drawing, the clip it changes to.
@@ -128,6 +137,11 @@ pub struct Edit {
 pub struct BadProject { pub why: str }
 fn problem(why: str) -> BadProject { BadProject { why: why.clone() } }
 
+fn Layer.has_size(l: Layer) -> bool { !l.around.is_empty() || l.w > 0.0 && l.h > 0.0 }
+fn Project.box(p: Project, id: str) -> Option<u64> {
+    for i in 0..p.boxes.len() { if p.boxes[i].id == id { return .Some(i) } }
+    .None
+}
 pub fn Project.scene(p: Project, id: str) -> Option<u64> {
     for i in 0..p.scenes.len() { if p.scenes[i].id == id { return .Some(i) } }
     .None
@@ -167,6 +181,7 @@ fn Scene.check_edits(s: Scene, edits: [Edit], counts: [Count]) fails { BadProjec
             continue
         }
         let i = s.layer(e.id) ?? fail problem("${s.id}: unknown layer ${e.id}")
+        if (e.box ?? "") != "" && !s.layers[i].has_size() { fail problem("${e.id}: a box needs a size") }
         if e.slide is .Some(t) && t.seconds <= 0.0 { fail problem("${e.id}: slide needs a duration") }
         if e.play is .Some(a) {
             if s.layers[i].view.is_none() || a.clip.is_empty() || a.from < 0.0 || a.from > a.to || a.speed <= 0.0 || a.hold < 0.0 || a.blend < 0.0 || (a.still ?? 0.0) < 0.0 || a.weight < 0.0 || a.weight > 1.0 || a.looping && a.to == a.from {
@@ -203,6 +218,10 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
     if p.font is .Some(f) && (f.columns == 0 || f.w == 0 || f.h == 0 || f.advance == 0 || f.detail == 0 || f.chars.is_empty() || !f.widths.is_empty() && f.widths.len() != letters(f.chars).len()) { fail problem("invalid bitmap font") }
     p.compose()?
     p.check_counts()?
+    for i in 0..p.boxes.len() {
+        let x = p.boxes[i]
+        if x.id.is_empty() || p.box(x.id) != .Some(i) || x.border < 0.0 || x.round < 0.0 { fail problem("invalid or duplicate box ${x.id}") }
+    }
     if p.save_every < 0.0 { fail problem("negative save_every") }
     if !p.save.is_empty() && !is_save_folder(p.save) { fail problem("invalid save folder ${p.save}") }
     for n in 0..p.scenes.len() {
@@ -218,7 +237,10 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
             if l.id.is_empty() || s.layer(l.id) != .Some(i) { fail problem("${s.id}: empty or duplicate layer ${l.id}") }
             for id in [l.parent.clone(), l.beside.clone()] {
                 if !id.is_empty() && (s.layer(id) ?? i) >= i { fail problem("${l.id}: expected earlier layer $id") }
+                if s.layer(id) is .Some(j) && !s.layers[j].around.is_empty() { fail problem("${l.id}: $id has no place of its own") }
             }
+            for id in l.around { if (s.layer(id) ?? 0) <= i { fail problem("${l.id}: expected later layer $id") } }
+            if !l.box.is_empty() && !l.has_size() { fail problem("${l.id}: a box needs a size") }
             check_needs(p.counts, l.needs, l.id)?
             if !l.meter.is_empty() && !has_count(p.counts, l.meter) { fail problem("${l.id}: unknown count ${l.meter}") }
             if l.w < 0.0 || l.h < 0.0 { fail problem("${l.id}: negative size") }

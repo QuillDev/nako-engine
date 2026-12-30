@@ -57,6 +57,21 @@ fn Viewport.quad(port: Viewport, mut f: gfx.Frame, slot: u64, rect: Area, clip: 
         tint: std.simd.f32x4.from_array(linear(color)).to_f16()
     }, slot, paint.Clip {})
 }
+fn Viewport.area(port: Viewport, a: Area) -> simd<f32, 4> {
+    let k = port.scale
+    std.simd.f32x4.from_array([port.x + a.x * k, port.y + a.y * k, a.w * k, a.h * k])
+}
+/// Draw a box, cut to `clip`.
+fn Viewport.box(port: Viewport, mut f: gfx.Frame, x: Box, rect: Area, clip: Area) -> bool {
+    if rect.w <= 0.0 || rect.h <= 0.0 || clip.w <= 0.0 || clip.h <= 0.0 { return true }
+    let k = port.scale
+    let fill = if x.fill is .Some(c) { linear(c) } else { [0.0f32; 4] }
+    let whole = rect.x >= clip.x && rect.y >= clip.y && rect.x + rect.w <= clip.x + clip.w && rect.y + rect.h <= clip.y + clip.h
+    f.quad(paint.Quad {
+        rect: port.area(rect), fill: std.simd.f32x4.from_array(fill).to_f16(), second_ink: std.simd.f32x4.from_array(linear(x.ink)).to_f16()
+        radii: std.simd.f32x4.splat(x.round * k).to_f16(), border: std.simd.f32x4.from_array([x.border * k, 0.0, 0.0, 0.0]).to_f16()
+    }, if whole { paint.Clip {} } else { paint.Clip { rect: port.area(clip) } })
+}
 fn Library.label(b: Library, port: Viewport, mut f: gfx.Frame, font: BitmapFont, text: str, at: Point, clip: Area, color: u32) -> bool {
     let sheet = b.pictures.lookup(font.image) ?? return false
     let columns = font.columns.to_u64()
@@ -83,21 +98,27 @@ pub fn Library.frame(b: Library, p: Project, r: Player, port: Viewport) -> Optio
         if !pos.visible { continue }
         let l = s.layers[i]
         let live = r.places[i]
-        let rect = Area { x: pos.at.x, y: pos.at.y, w: l.w, h: l.h }
+        let rect = Area { x: pos.at.x, y: pos.at.y, w: pos.w, h: pos.h }
         let clip = Area { w: p.width.to_f32(), h: std.f32.min(p.height.to_f32(), pos.bottom) }
         if l.crop is .Some(c) {
             let (x, y) = (std.f32.max(0.0, c.x), std.f32.max(0.0, c.y))
             clip = Area { x, y, w: std.f32.min(clip.w, c.x + c.w) - x, h: std.f32.min(clip.h, c.y + c.h) - y }
         }
         let full = [0.0f32, 0.0, 1.0, 1.0]
+        let color = l.color
+        let part = clip
+        if !l.meter.is_empty() && rect.w > 0.0 { part.w = std.f32.min(part.w, rect.x + rect.w * r.fullness(l.meter) - part.x) }
+        if p.box(live.box) is .Some(n) {
+            if !port.box(mut f, p.boxes[n], rect, part) { return .None }
+            color = p.boxes[n].color ?? color
+        }
         if !live.image.is_empty() {
             let pic = b.pictures.lookup(live.image)?
             let box = rect
             if box.w == 0.0 { box.w = pic.w.to_f32() }
             if box.h == 0.0 { box.h = pic.h.to_f32() }
-            let part = clip
             if !l.meter.is_empty() { part.w = std.f32.min(part.w, box.x + box.w * r.fullness(l.meter) - part.x) }
-            if part.w > 0.0 && !port.quad(mut f, pic.slot, box, part, full, l.color) { return .None }
+            if part.w > 0.0 && !port.quad(mut f, pic.slot, box, part, full, color) { return .None }
         }
         if !b.tiled(port, mut f, l, b.grounds[r.scene][i], live.actors, pos.at, clip) { return .None }
         if l.view is .Some(v) {
@@ -105,7 +126,7 @@ pub fn Library.frame(b: Library, p: Project, r: Player, port: Viewport) -> Optio
             let scene = b.world(v, r, std.f32.round(l.w * k).to_u32(), std.f32.round(l.h * k).to_u32())?
             if !f.scene(move scene) || !port.quad(mut f, gfx.SCENE, rect, clip, full, l.color) { return .None }
         }
-        if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.filled(live.text), pos.at, clip, l.color) { return .None }
+        if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.filled(live.text), Point { x: pos.at.x + l.pad.x, y: pos.at.y + l.pad.y }, clip, color) { return .None }
     }
     .Some(move f)
 }

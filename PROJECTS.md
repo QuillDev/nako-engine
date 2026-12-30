@@ -36,6 +36,15 @@ For the example above, this `inputs.json` visits `a`, `b`, then `a`:
 
 For dialogue, layer a panel, portrait and `text` over a running world, or put them in a separate scene. Supply `font:{image,chars,columns,w,h,advance}`: a white transparent bitmap sheet of equal cells in `chars` order, left to right, then down. With `detail:2` the sheet is drawn at twice those sizes, so letters stay sharp in a larger window. `color` is a decimal RGB integer. Use explicit newlines. The frame budget is 1024 images including glyphs.
 
+`boxes` describe panels and buttons without a picture. Each has an `id`, a `fill`, a `border` width in `ink`, and `round` corners. A layer names one in `box`, and it fills that layer beneath its image and text. `color` on a box replaces the layer's, so a highlight can recolor a white label too. Leave out `fill` for only a border, or for nothing until it changes. `pad:{x,y}` moves the layer's text in from the corner. Set `box` in an edit to change it. For hand-drawn UI, use `image` as before.
+
+```json
+"boxes":[{"id":"card", "fill":16777215, "ink":0, "border":6, "round":20},
+         {"id":"row"}, {"id":"row-over", "fill":14737632, "round":12}]
+```
+
+`around` lists later layers that a layer grows and shrinks to fit, leaving `pad` on each side. It counts only the ones showing, and hides when there are none. Nothing can use such a layer as its `parent` or `beside`.
+
 A layer with `view:{world,actor,...}` places a live 3D world at `x,y,w,h`. Use model objects, not editor cubes. There is one such view per scene, with one animated object named by `actor`. The sky is transparent unless specified. `span` selects orthographic height; zero uses perspective. `play:{clip,from,to}` selects a named GLB animation range. `looping` repeats it. `still` and `hold` select a reduced motion sample and duration. For pointer tracking, `look` names a layer whose center is the origin, `source` a draggable layer. `aim` and `sway` name nodes in the view, `basis` a joint for reorienting the axes, `gain` radians per pixel, `limit` maximum rotations. `blend` is a second sample time in the clip; `weight` controls how much to mix in on focus, hover or drag.
 
 ## Components
@@ -59,7 +68,7 @@ Define reusable groups in `components` alongside `scenes`. An instance is a laye
 
 On a child, `right` with a fixed `w` pins its right edge that many pixels from its parent's right edge, ignoring `x`. Without `w`, it stretches from `x` to that inset. `bottom` works the same way with `h` and `y`. Give the parent a size on that axis. For a resizable frame, pin fixed corners and stretch only the strips between them.
 
-Use `parts` to override `image`, `text`, `color` or `visible` on an instance. At load, parts become ordinary layers with dotted ids for input, edits and traces. Keep these ids unique. Expansion allows up to 4096 added layers across definitions and scenes. The frame budget still applies.
+Use `parts` to override `box`, `image`, `text`, `color` or `visible` on an instance. At load, parts become ordinary layers with dotted ids for input, edits and traces. Keep these ids unique. Expansion allows up to 4096 added layers across definitions and scenes. The frame budget still applies.
 
 ## Sprites, standing drawings and talks
 
@@ -69,7 +78,7 @@ In a `view`, `stands` puts flat drawings upright in the 3D world. They walk on i
 
 `counts` are whole numbers kept through every scene. Edits add to them with `count` and `by`, `needs` tests them, `{id}` in text shows one and `meter` fills a picture by it. See [Count and Need](engine/counts.blood).
 
-`talks` are conversations with lines that type out, and choices that change counts or lead to another talk. `talk_box` names the layers, buttons, keys and voices they use. A key or button that does `Leave` lets the player back out at any point. See [Talk and TalkBox](engine/talk.blood).
+`talks` are conversations with lines that type out, and choices that change counts or lead to another talk. `talk_box` names the layers, buttons, keys and voices they use. Its highlights (`over` and `on`) name boxes for layers that have a `box`, and images otherwise. A key or button that does `Leave` lets the player back out at any point. See [Talk and TalkBox](engine/talk.blood).
 
 `talk_box` also sets the pacing: `pauses` after chosen letters, `auto_wait`, `auto_letter` and `skip_wait`. `bob` moves the waiting mark, `name_side` places the name, and `remembers` limits the log.
 
@@ -85,7 +94,7 @@ A game written in code gets the same file handling. Implement `save` and `resume
 
 ## Events
 
-The first `states` entry runs its `set` on arrival. An event applies `set` edits in order, then enters `state` (preserve layers and playback) or `scene` (fresh layers and clocks). Only explicit links change scenes. Edits name a layer by `id`; missing fields stay unchanged. Use `x,y` to place or `dx,dy` to move, `text` for dialogue, `image` to swap assets, `visible` to reveal a group, `play` to start an animation. Local bindings take priority over scene bindings. For the same input and target the first matching binding wins.
+The first `states` entry runs its `set` on arrival. An event applies `set` edits in order, then enters `state` (preserve layers and playback) or `scene` (fresh layers and clocks). Only explicit links change scenes. Edits name a layer by `id`; missing fields stay unchanged. Use `x,y` to place or `dx,dy` to move, `text` for dialogue, `image` to swap assets, `box` to restyle a panel, `visible` to reveal a group, `play` to start an animation. Local bindings take priority over scene bindings. For the same input and target the first matching binding wins.
 
 `Down` sends `Press` to the top interactive target or an untargeted background binding. `Up` on the same target sends `Click` unless dragged. `Move` updates `Hover` and `Leave`. Hits default to the layer bounds or use local rectangles in `hit`, with optional `ellipse:true`. A `drag` specifies left/top/right/bottom limits on the layer origin. `Drag` fires when movement first passes `threshold`, `Drop` on release. For a positive `loop_area` in square pixels, `Cross` fires once when the path encloses enough area and returns within `closure` times its length of the start. `Loop` overrides `Drop` on that release. `Exit` clears uncaptured pointers; `Cancel` also abandons capture.
 

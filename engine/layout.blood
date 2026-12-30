@@ -10,13 +10,14 @@ struct Entrance { slide: SlideIn, left: f32 }
 @derive(std.Json)
 pub struct Placement {
     pub id: str, pub x: f32, pub y: f32, pub enabled: bool, pub visible: bool, pub image: str, pub text: str
+    @std.Json(omit_empty) pub box: str = ""
     @std.Json(omit_empty) entrance: Option<Entrance> = .None
     /// One for each of the layer's sprites, in the same order.
     @std.Json(omit_empty) pub actors: Vec<SpriteNow> = []
 }
 
 @derive(Copy, std.Json)
-pub struct Position { pub at: Point, pub visible: bool, pub bottom: f32 }
+pub struct Position { pub at: Point, pub w: f32, pub h: f32, pub visible: bool, pub bottom: f32 }
 
 pub struct Layout { pub camera: Point, pub positions: Vec<Position> = [] }
 
@@ -28,7 +29,7 @@ fn Area.has(a: Area, x: f32, y: f32) -> bool {
 fn Position.hit(p: Position, l: Layer, point: Point) -> bool {
     if !p.visible || point.y >= p.bottom || l.crop is .Some(c) && !c.has(point.x, point.y) { return false }
     let (x, y) = (point.x - p.at.x, point.y - p.at.y)
-    if l.hit.is_empty() { return x >= 0.0 && y >= 0.0 && x < l.w && y < l.h }
+    if l.hit.is_empty() { return x >= 0.0 && y >= 0.0 && x < p.w && y < p.h }
     for a in l.hit { if a.has(x, y) { return true } }
     false
 }
@@ -60,7 +61,7 @@ pub fn Scene.layout(s: Scene, places: [Placement], width: u32, height: u32) -> L
     for i in 0..s.layers.len() {
         let l = s.layers[i]
         let p = places[i]
-        let a = Position { at: Point { x: p.x, y: p.y }, visible: p.visible, bottom: h }
+        let a = Position { at: Point { x: p.x, y: p.y }, w: l.w, h: l.h, visible: p.visible, bottom: h }
         if s.layer(l.parent) is .Some(j) {
             let parent = out.positions[j]
             a.at.x += parent.at.x
@@ -82,4 +83,23 @@ pub fn Scene.layout(s: Scene, places: [Placement], width: u32, height: u32) -> L
         out.positions.push(a)
     }
     out
+}
+
+/// Reach around the layers that show, once every other place is known.
+fn Layout.wrap(mut out: Layout, s: Scene, i: u64) {
+    let l = s.layers[i]
+    let (x, y, right, bottom) = (std.f32.MAX, std.f32.MAX, -std.f32.MAX, -std.f32.MAX)
+    for id in l.around {
+        let .Some(j) = s.layer(id) else { continue }
+        let a = out.positions[j]
+        if !a.visible { continue }
+        x = std.f32.min(x, a.at.x)
+        y = std.f32.min(y, a.at.y)
+        right = std.f32.max(right, a.at.x + a.w)
+        bottom = std.f32.max(bottom, a.at.y + a.h)
+    }
+    if right < x { out.positions[i].visible = false; return }
+    out.positions[i].at = Point { x: x - l.pad.x, y: y - l.pad.y }
+    out.positions[i].w = right - x + l.pad.x * 2.0
+    out.positions[i].h = bottom - y + l.pad.y * 2.0
 }
