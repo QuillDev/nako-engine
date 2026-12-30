@@ -5,6 +5,16 @@ priv fn every(boxes: [Aabb], b: Aabb) -> Vec<u64> {
     [i for i in 0..boxes.len() if boxes[i].min.x <= b.max.x && b.min.x <= boxes[i].max.x && boxes[i].min.y <= b.max.y && b.min.y <= boxes[i].max.y && boxes[i].min.z <= b.max.z && b.min.z <= boxes[i].max.z]
 }
 
+priv fn first(boxes: [Aabb], r: Ray) -> Option<u64> {
+    let best: Option<(u64, f32)> = .None
+    for i in 0..boxes.len() {
+        let .Some(far) = boxes[i].hit(r) else { continue }
+        if best is .Some(b) && b.1 <= far { continue }
+        best = .Some((i, far))
+    }
+    best.map { move b => b.0 }
+}
+
 test "a city finds the same neighbours and clicks as looking at every object, also after one moves" {
     let w = city(2000, "")
     let x = Index.new(w, [])
@@ -16,7 +26,7 @@ test "a city finds the same neighbours and clicks as looking at every object, al
             found.sort()
             assert !found.is_empty() && found == every(x.boxes, area)
             let ray = Camera { target: at, yaw: i.to_f32(), pitch: 0.4, distance: 60.0 }.ray(400.0, 300.0, 800.0, 600.0)
-            assert x.pick(ray) == pick(x.boxes, ray)
+            assert x.pick(ray) == first(x.boxes, ray)
         }
         if turn == 0 { w.objects[3].at = v3(500.0, 90.0, 0.0); x.touch(w, [], 3) }
     }

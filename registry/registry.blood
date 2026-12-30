@@ -60,14 +60,6 @@ pub fn Registry.add(mut r: Registry, move a: Asset) -> Option<Problem> {
     if wrong.is_none() { r.assets.push(move a) }
     wrong
 }
-/// Gives an asset another id. Whoever calls this also changes what names the old one.
-pub fn Registry.rename(mut r: Registry, from: str, to: str) -> Option<Problem> {
-    if !is_id(to) { return .Some(.BadId) }
-    if from == to { return .None }
-    if r.find(to).is_some() { return .Some(.TakenId) }
-    if r.find(from) is .Some(i) { r.assets[i].id = to.clone() }
-    .None
-}
 
 priv fn lower(text: str) -> str {
     let out = std.bytes.of_str(text)
@@ -80,7 +72,6 @@ pub fn Registry.search(r: Registry, text: str, kind: Option<Kind>) -> Vec<u64> {
     [i for i in 0..r.assets.len() if (kind.is_none() || kind == .Some(r.assets[i].kind)) && (r.assets[i].id.contains(want) || lower(r.assets[i].name).contains(want))]
 }
 
-pub fn Registry.save(r: Registry) -> str { std.json.encode_pretty(r) }
 /// Entries that can't be used are left out and returned by id.
 pub fn Registry.load(text: str) -> (Registry, Vec<str>) fails { std.json.Bad } {
     let Registry { assets } = std.json.decode<Registry>(text)?

@@ -1,7 +1,3 @@
 {
-  "assets": [
-    { "id": "city.neo-tokyo.whole", "kind": "Model", "name": "Neo Tokyo", "file": "neo-tokyo.glb" },
-    { "id": "city.neo-tokyo.corner", "kind": "Model", "name": "Neo Tokyo corner", "file": "neo-tokyo-corner.glb" },
-    { "id": "room.lights.colours", "kind": "Model", "name": "Lights", "file": "lights.glb" }
-  ]
+  "assets": []
 }

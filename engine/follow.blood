@@ -11,7 +11,6 @@ const CLOSE: f32 = 0.85
 /// `room` is how far back suits the place it is in, and `fade` how far a wall in the way has dissolved. `pace` is how fast `far` changes. `reach` is how far back the camera would like to be. `at` is where it looks, a little behind the body.
 @derive(Copy)
 pub struct Follow { who: Option<u64> = .None, reach: f32 = 4.5, at: V3, far: f32 = 0.0, pace: f32 = 0.0, room: f32 = 0.0, fade: f32 = 0.0, yaw: f32 = 0.0, spin: f32 = 0.0, calm: f32 = 0.0, ghost: f32 = 0.0, by: V3 = V3 {}, was: V3 = V3 {}, going: V3 = V3 {}, is_new: bool = true }
-pub fn Follow.new() -> Follow { Follow { at: V3 {} } }
 pub fn Follow.zoom(mut f: Follow, steps: f32) { f.reach = std.f32.clamp(f.reach * std.f32.pow(1.12, steps), 1.2, 9.0) }
 
 /// How far something `room` wide gets from one point to another before something solid stops it.

@@ -29,11 +29,12 @@ test "something stuck in a box can walk out" {
 
 test "a click picks the nearest object where it shows" {
     let c = Camera { target: V3 {}, yaw: 0.4, pitch: 0.5, distance: 8.0 }
-    let boxes = [block(0.0, -0.5, 0.0, 1.0, 1.0, 1.0), block(2.0, -0.5, 0.0, 1.0, 1.0, 1.0), block(0.0, -5.0, 0.0, 30.0, 1.0, 30.0)]
-    let (x, y) = c.project(v3(2.0, 0.0, 0.0), 800.0, 600.0) ?? (0.0, 0.0)
-    assert pick(boxes, c.ray(x, y, 800.0, 600.0)) == .Some(1)
-    assert pick(boxes, c.ray(400.0, 300.0, 800.0, 600.0)) == .Some(0)
-    assert pick(boxes, c.ray(400.0, 599.0, 800.0, 600.0)) == .Some(2)
+    let w = World { objects: [Object { name: "", at: v3(0.0, -0.5, 0.0) }, Object { name: "", at: v3(2.0, -0.5, 0.0) }, Object { name: "", at: v3(0.0, -5.0, 0.0), size: v3(30.0, 1.0, 30.0) }] }
+    let x = Index.new(w, [])
+    let (a, b) = c.project(v3(2.0, 0.0, 0.0), 800.0, 600.0) ?? (0.0, 0.0)
+    assert x.pick(c.ray(a, b, 800.0, 600.0)) == .Some(1)
+    assert x.pick(c.ray(400.0, 300.0, 800.0, 600.0)) == .Some(0)
+    assert x.pick(c.ray(400.0, 599.0, 800.0, 600.0)) == .Some(2)
 }
 
 test "the drawn position and the clicked position agree" {
