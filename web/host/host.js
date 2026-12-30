@@ -120,7 +120,7 @@ function launch(canvas, options, e, at, pass, gpu, fail) {
 
   const events = new AbortController(), { signal } = events
   const audio = options.audio === undefined ? context() : options.audio
-  const mixer = connectMixer(e, at, audio, options.destination, fail)
+  const mixer = connectMixer(e, (start, n) => e.play_audio(at, start, n), audio, options.destination, fail)
   let paused = false, sound = true, visible = true
   let request, last, dx = 0, dy = 0
   function wake() {

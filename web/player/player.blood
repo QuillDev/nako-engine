@@ -2,7 +2,7 @@ namespace engine.web
 
 linear struct Session {
     project: engine.Project, library: engine.Library, player: engine.Player
-    resources: gfx.Resources, renderer: Option<gfx.Renderer> = .None
+    resources: gfx.Resources, renderer: Option<gfx.Renderer> = .None, mixer: engine.Mixer = engine.Mixer.new()
 }
 
 /// The bundle contains length-prefixed project, registry, then assets in registry order.
@@ -28,20 +28,21 @@ fn open(bytes: [u8], reduced: bool) -> Option<Session> {
         match a.kind {
             .Model => b.model(p, mut data, a.id, file) ?? return .None
             .Texture => b.image(mut data, a.id, file) ?? return .None
-            // Checked like in the native player, but nothing plays them here yet.
             .Sound => b.sound(mut data, a.id, file) ?? return .None
             _ => return .None
         }
     }
     b.bind(p, mut data) ?? return .None
     let resources = gfx.Resources.new()
-    let engine.Uploads { meshes, pictures, .. } = data
+    let engine.Uploads { meshes, pictures, clips } = data
+    let mixer = engine.Mixer.new()
+    for clip in move clips { mixer.obey(.Clip { clip: move clip }) }
     let slot = engine.PATCH + 1
     for m in move meshes { if !resources.mesh(slot, move m) { return .None }; slot += 1 }
     slot = 0
     for (pic, fine) in move pictures { if !resources.upload(slot, move pic, fine) { return .None }; slot += 1 }
     let player = b.begin(p, reduced)
-    .Some(Session { project: move p, library: move b, player: move player, resources: move resources })
+    .Some(Session { project: move p, library: move b, player: move player, resources: move resources, mixer: move mixer })
 }
 fn close(move s: Session) needs { webgl.Gl } {
     let Session { renderer, .. } = s
@@ -104,6 +105,19 @@ pub fn nako_input(at: u64, bytes: [u8]) -> u32 {
     cursor
 }
 
+/// Fills `out` with the next sound, or returns 0 when nothing can be heard.
+@export("nako_audio")
+pub fn nako_audio(at: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Session>(at)
+    let heard = !s.mixer.is_silent()
+    if heard {
+        let samples = s.mixer.mix(out.len() / 4)
+        for i in 0..samples.len() { out[i] = samples[i] }
+    }
+    std.hot.box_put(at, move s)
+    if heard { 1 } else { 0 }
+}
+
 fn Session.draw(mut s: Session) -> bool needs { gfx.Driver } {
     let p = s.project
     let f = s.library.frame(p, s.player, p.viewport(p.width, p.height)) ?? return false
@@ -112,11 +126,13 @@ fn Session.draw(mut s: Session) -> bool needs { gfx.Driver } {
     true
 }
 /// 0 retries a failed submission, 1 sleeps until input, 2 requests another tick.
+/// Sounds made while nothing is `audible` are dropped, so they don't all play at once later.
 @export("nako_step")
-pub fn nako_step(at: u64, dt: f32, reduced: u32, redraw: u32) -> u32 {
+pub fn nako_step(at: u64, dt: f32, reduced: u32, redraw: u32, audible: u32) -> u32 {
     let s = std.hot.box_take<Session>(at)
     s.player.reduced = reduced != 0
     s.player.send(s.project, engine.Signal { phase: .Tick, seconds: dt })
+    for sound in std.mem.take(mut s.player.sounds) { if audible != 0 { s.mixer.obey(sound.once(engine.Camera {})) } }
     let ok = true
     if s.player.dirty || redraw != 0 {
         provide { webgl.Gl } { provide { webgl.Renderer } { ok = s.draw() } }
