@@ -53,6 +53,40 @@ test "auto reads to the end by itself after its button is clicked" {
     assert !shows_now(r, "panel")
 }
 
+/// The chat above with more settings on its box.
+priv fn chat_with(settings: str) -> Project { Project.load(CHAT.replace("\"pace\":10,", "\"pace\":10,$settings,")) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } } }
+
+test "a project sets how long letters, auto and skip wait" {
+    let p = chat_with("\"pauses\":[{\"after\":\"b\",\"letters\":20}],\"auto_wait\":5,\"auto_letter\":0,\"skip_wait\":2")
+    let r = p.begin()
+    tap(mut r, p, "t")
+    r.send(p, Signal { phase: .Tick, seconds: 1.5 })
+    assert reads_now(r, "text") == "ab"
+    tap(mut r, p, "e")
+    r.auto = true
+    r.send(p, Signal { phase: .Tick, seconds: 4.5 })
+    assert reads_now(r, "name") == "a"
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert reads_now(r, "name") == "b"
+    r.auto = false
+    r.control(p, .Skip)
+    r.send(p, Signal { phase: .Tick, seconds: 1.5 })
+    assert shows_now(r, "panel")
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert !shows_now(r, "panel")
+}
+
+test "a project sets where the name goes, how the mark moves and how much the log keeps" {
+    let p = chat_with("\"name_side\":\"Right\",\"bob\":{\"by\":0},\"remembers\":1")
+    if p.scenes[0].layer("name") is .Some(i) { p.scenes[0].layers[i].w = 50.0 }
+    let r = p.begin()
+    for key in ["t", "e"] { tap(mut r, p, key) }
+    r.send(p, Signal { phase: .Tick, seconds: 0.4 })
+    for a in r.places { assert a.id != "name" || a.x == 40.0; assert a.id != "more" || a.y == 0.0 }
+    tap(mut r, p, "e")
+    assert r.said.len() == 1 && r.said[0].text == "hi"
+}
+
 test "the log shows who said what, and hiding shows the scene until any key" {
     let p = chat()
     let r = p.begin()

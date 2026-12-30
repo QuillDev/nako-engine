@@ -27,6 +27,15 @@ pub struct TalkButton { pub layer: str, pub does: TalkControl, pub over: str = "
 @derive(std.Json)
 pub struct TalkKey { pub key: str, pub does: TalkControl }
 
+/// How many letters' time passes after any of these letters. Others take one.
+@derive(std.Json)
+pub struct Pause { pub after: str, pub letters: f32 }
+/// How the mark that waits for the player moves: `by` pixels, up when that is negative, `speed` times faster than once every pi seconds.
+@derive(Copy, std.Json)
+pub struct Bob { pub by: f32 = -7.0, pub speed: f32 = 4.0 }
+@derive(Copy, Eq, std.Json)
+pub enum Side { Left, Middle, Right }
+
 /// The layers a scene's conversations use. `panel` and `log` hold the others as children. `tag` hides when nobody is named.
 /// `more` shows and bobs once a line is complete. `pace` is letters a second.
 @derive(std.Json)
@@ -38,6 +47,14 @@ pub struct TalkBox {
     pub choices: Vec<ChoiceSlot> = [], pub over: str = "", pub you: str = "", pub voices: Vec<TalkVoice> = []
     /// Whether answers show the number key that picks them. The keys work either way.
     pub numbers: bool = true
+    pub pauses: Vec<Pause> = [Pause { after: ".!?", letters: 7.0 }, Pause { after: ",", letters: 4.0 }]
+    /// Seconds a whole line stays while skipping. On auto it stays `auto_wait`, and `auto_letter` more for each letter in it.
+    pub skip_wait: f32 = 0.08, pub auto_wait: f32 = 1.3, pub auto_letter: f32 = 0.035
+    pub bob: Bob = Bob {}
+    /// Where in its layer the name goes.
+    pub name_side: Side = .Middle
+    /// How many lines the log remembers.
+    pub remembers: u64 = 200
 }
 
 @derive(std.Json)
@@ -47,7 +64,6 @@ struct Talking {
     talk: u64, line: u64 = 0, shown: u64 = 0, total: u64 = 0, rest: f32 = 0.0, wait: f32 = 0.0, age: f32 = 0.0
     skip: bool = false, log: bool = false, hidden: bool = false, back: u64 = 0, over: Option<u64> = .None, pick: Option<u64> = .None
 }
-const MOST_SAID: u64 = 200
 
 fn BitmapFont.step(f: BitmapFont, ch: u32) -> f32 {
     if f.widths.is_empty() { return f.advance.to_f32() }
@@ -86,6 +102,8 @@ fn Scene.check_talks(s: Scene, font: bool, counts: [Count]) fails { BadProject }
     if s.talks.is_empty() && s.talk_box.is_none() { return }
     let .Some(b) = s.talk_box else { fail problem("${s.id}: talks need a talk_box") }
     if !font || b.pace <= 0.0 { fail problem("${s.id}: talks need a font and a pace") }
+    if b.skip_wait < 0.0 || b.auto_wait < 0.0 || b.auto_letter < 0.0 || b.remembers == 0 { fail problem("${s.id}: invalid talk_box waits") }
+    for a in b.pauses { if a.after.is_empty() || a.letters < 0.0 { fail problem("${s.id}: invalid pause after ${a.after}") } }
     for id in [b.panel.clone(), b.tag.clone(), b.name.clone(), b.text.clone(), b.more.clone(), b.log.clone(), b.log_names.clone(), b.log_text.clone()] {
         if s.layer(id).is_none() { fail problem("${s.id}: unknown talk layer $id") }
     }
@@ -131,7 +149,7 @@ fn Player.start_line(mut r: Player, p: Project, n: u64) {
     let .Some(old) = r.talking else { return }
     let one = s.talks[old.talk].lines[n]
     r.edit(s, one.set)
-    r.note(one.who, one.text)
+    if s.talk_box is .Some(b) { r.note(one.who, one.text, b.remembers) }
     let t = Talking { talk: old.talk, line: n, skip: old.skip, over: old.over }
     t.total = letters(r.words(p, t)).len()
     if r.reduced { t.shown = t.total }
@@ -150,13 +168,13 @@ fn Player.answer(mut r: Player, p: Project, n: u64) {
     let all = r.answers(s, t)
     if n >= all.len() { return }
     let c = s.talks[t.talk].choices[all[n]]
-    if s.talk_box is .Some(b) { r.note(b.you, c.text) }
+    if s.talk_box is .Some(b) { r.note(b.you, c.text, b.remembers) }
     r.edit(s, c.set)
     if c.talk.is_empty() { r.end_talk(p, t.talk) } else { r.start_talk(p, c.talk) }
 }
-fn Player.note(mut r: Player, who: str, text: str) {
-    if r.said.len() == MOST_SAID { let _ = try r.said.remove(0) }
+fn Player.note(mut r: Player, who: str, text: str, most: u64) {
     r.said.push(Said { who: who.clone(), text: text.clone() })
+    if r.said.len() > most { r.said = r.said[r.said.len() - most..].to_vec() }
 }
 fn Player.next_line(mut r: Player, p: Project) {
     let s = p.scenes[r.scene]
@@ -195,7 +213,10 @@ fn Player.lay_out(mut r: Player, p: Project) {
         if s.layer(b.choices[k].layer) is .Some(i) { r.places[i].image = if t.pick == .Some(n) && !b.over.is_empty() { b.over.clone() } else { s.layers[i].image.clone() } }
     }
     r.write(s, b.name, who)
-    if s.layer(b.name) is .Some(i) { r.places[i].x = s.layers[i].x + std.f32.round((s.layers[i].w - f.wide(who)) * 0.5) }
+    if s.layer(b.name) is .Some(i) {
+        let room = s.layers[i].w - f.wide(who)
+        r.places[i].x = s.layers[i].x + std.f32.round(match b.name_side { .Left => 0.0, .Middle => room * 0.5, .Right => room })
+    }
     let shown = ""
     let count: u64 = 0
     for ch in r.words(p, t).chars() {
@@ -313,7 +334,10 @@ fn Player.talk_pointer(mut r: Player, p: Project, pressed: bool) {
 }
 
 /// How many letters' time passes after this one.
-fn pause_after(ch: u32) -> f32 { match ch { 46 | 33 | 63 => 7.0, 44 => 4.0, _ => 1.0 } }
+fn TalkBox.pause(b: TalkBox, ch: u32) -> f32 {
+    for a in b.pauses { for own in a.after.chars() { if own.to_u64().to_u32() == ch { return a.letters } } }
+    1.0
+}
 
 fn Player.speak(mut r: Player, p: Project, dt: f32) {
     let s = p.scenes[r.scene]
@@ -327,7 +351,7 @@ fn Player.speak(mut r: Player, p: Project, dt: f32) {
         else {
             let text = letters(r.words(p, t))
             t.rest -= dt
-            while t.rest <= 0.0 && t.shown < t.total { t.rest += pause_after(text[t.shown]) / b.pace; t.shown += 1 }
+            while t.rest <= 0.0 && t.shown < t.total { t.rest += b.pause(text[t.shown]) / b.pace; t.shown += 1 }
             r.voice(b, s.talks[t.talk].lines[t.line].who, text[before..t.shown], before)
         }
         if t.shown == t.total { t.age = 0.0; t.wait = 0.0 }
@@ -341,9 +365,9 @@ fn Player.speak(mut r: Player, p: Project, dt: f32) {
         if t.skip { t.skip = false; r.talking = .Some(t); r.lay_out(p) }
         return
     }
-    if t.skip && t.wait >= 0.08 || r.auto && t.wait >= 1.3 + t.total.to_f32() * 0.035 { r.next_line(p); return }
+    if t.skip && t.wait >= b.skip_wait || r.auto && t.wait >= b.auto_wait + t.total.to_f32() * b.auto_letter { r.next_line(p); return }
     if s.layer(b.more) is .Some(i) {
-        let y = s.layers[i].y + if r.reduced { 0.0 } else { std.f32.round(std.f32.abs(std.f32.sin(t.age * 4.0)) * -7.0) }
+        let y = s.layers[i].y + if r.reduced { 0.0 } else { std.f32.round(std.f32.abs(std.f32.sin(t.age * b.bob.speed)) * b.bob.by) }
         if y != r.places[i].y { r.places[i].y = y; r.place(p) }
     }
 }

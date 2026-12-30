@@ -25,6 +25,49 @@ test "picking turns towards the plant and holds the picker still until it is don
     assert r.cast()[0].now.clip == "stand" && r.cast()[0].on.at.x > 0.3
 }
 
+/// Walks right for four seconds towards a kerb 0.2 high at x 2, with these settings on the walker.
+priv fn towards_kerb(settings: str) -> StandNow {
+    let p = Project.load(PATCH_OF_GROUND.replace("{\"sprite\":{\"id\":\"me\"", "{$settings,\"sprite\":{\"id\":\"me\"")) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } }
+    let r = p.begin()
+    r.floors = [Solid.new(street(0.2), Aabb { min: v3(-9.0, 0.0, -9.0), max: v3(9.0, 0.2, 9.0) })]
+    r.send(p, Signal { phase: .KeyDown, key: "d" })
+    r.send(p, Signal { phase: .Tick, seconds: 4.0 })
+    r.cast()[0].clone()
+}
+
+test "a project sets how high someone steps and how wide they are" {
+    let up = towards_kerb("\"step\":0.3")
+    assert up.on.at.x > 3.0 && std.f32.abs(up.on.at.y - 0.2) < 0.01
+    let thin = towards_kerb("\"step\":0.05")
+    // The lowest ball around a body is `step` and `girth` up, so it stops where that meets the edge of the kerb.
+    assert std.f32.abs(thin.on.at.y) < 0.01 && std.f32.abs(thin.on.at.x - 1.79) < 0.02
+    let wide = towards_kerb("\"step\":0.05,\"girth\":0.6")
+    assert std.f32.abs(wide.on.at.y) < 0.01 && std.f32.abs(wide.on.at.x - 1.60) < 0.02
+}
+
+test "a project sets how far someone reaches ahead, how high, and how fast the camera follows" {
+    let tries = [("\"ahead\":0.45", 0.0f32, true), ("\"ahead\":-0.6", 0.0, false), ("\"rise\":0.6", 0.9, false), ("\"rise\":1", 0.9, true)]
+    for (settings, height, picks) in tries {
+        let p = Project.load(PATCH_OF_GROUND.replace("{\"sprite\":{\"id\":\"me\"", "{$settings,\"sprite\":{\"id\":\"me\"").replace("{\"x\":-0.8}", "{\"x\":-0.8,\"y\":$height}")) catch { BadProject { .. } => { assert false; return } }
+        let r = p.begin()
+        let now = r.cast()[0].clone()
+        now.on.face = v3(-1.0, 0.0, 0.0)
+        r.put_stand(0, move now)
+        r.send(p, Signal { phase: .KeyDown, key: "e" })
+        assert (r.cast()[1].now.clip == "bare") == picks
+    }
+    let left: Vec<f32> = []
+    for pull in ["2", "20"] {
+        let p = Project.load(PATCH_OF_GROUND.replace("\"follow\":\"me\"", "\"follow\":\"me\",\"pull\":$pull")) catch { BadProject { .. } => { assert false; return } }
+        let r = p.begin()
+        r.floors = [Solid.new(street(0.2), Aabb { min: v3(-9.0, 0.0, -9.0), max: v3(9.0, 0.2, 9.0) })]
+        r.send(p, Signal { phase: .KeyDown, key: "d" })
+        r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+        left.push(r.cast()[0].on.at.x - r.gaze.x)
+    }
+    assert left[1] > 0.0 && left[0] > left[1] * 4.0
+}
+
 test "a menu that holds the scene stops walking until it closes, and a held key opens it once" {
     let text = PATCH_OF_GROUND.replace("\"layers\":[", "\"states\":[{\"id\":\"walk\",\"set\":[{\"id\":\"menu\",\"visible\":false}],\"events\":[{\"on\":\"KeyDown\",\"key\":\"m\",\"state\":\"menu\"}]},{\"id\":\"menu\",\"holds\":true,\"set\":[{\"id\":\"menu\",\"visible\":true}],\"events\":[{\"on\":\"KeyDown\",\"key\":\"m\",\"state\":\"walk\"}]}],\"layers\":[{\"id\":\"menu\",\"screen\":true},")
     let p = Project.load(text) catch { BadProject { .. } => { assert false; return } }

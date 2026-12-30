@@ -2,7 +2,7 @@ namespace engine
 
 /// A flat piece between four corners.
 priv fn sheet(a: V3, b: V3, c: V3, d: V3) -> [Tri; 2] { [Tri { a, b, c }, Tri { a, b: c, c: d }] }
-priv fn street(kerb: f32) -> Vec<Tri> {
+fn street(kerb: f32) -> Vec<Tri> {
     let out: Vec<Tri> = []
     for t in sheet(v3(-9.0, 0.0, -9.0), v3(-9.0, 0.0, 9.0), v3(2.0, 0.0, 9.0), v3(2.0, 0.0, -9.0)) { out.push(t) }
     for t in sheet(v3(2.0, 0.0, -9.0), v3(2.0, 0.0, 9.0), v3(2.0, kerb, 9.0), v3(2.0, kerb, -9.0)) { out.push(t) }

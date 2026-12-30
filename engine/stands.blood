@@ -7,6 +7,10 @@ namespace engine
 pub struct Standee { pub sprite: Sprite, pub at: V3 = V3 {}, pub tall: f32 = 1.7, pub radius: f32 = 0.0, pub casts_shadow: bool = true
     /// How near the followed drawing must be to use this one, and what it can do. The first that fits counts.
     pub reach: f32 = 1.2, pub uses: Vec<Use> = []
+    /// Half as wide as it is when it walks, and how high it steps up.
+    pub girth: f32 = 0.22, pub step: f32 = STEP
+    /// When it is the followed one, how far ahead of its feet it reaches out from, and how much higher or lower a thing it uses can be.
+    pub ahead: f32 = 0.45, pub rise: f32 = 0.6
 }
 
 /// What one of `keys` does while this drawing shows `clip`, or any clip when that is empty. `hint` is the prompt's picture.
@@ -26,9 +30,10 @@ fn View.stand(v: View, id: str) -> Option<u64> {
 fn View.check_stands(v: View, layer: str) fails { BadProject } {
     for i in 0..v.stands.len() {
         let s = v.stands[i]
-        if s.sprite.id.is_empty() || v.stand(s.sprite.id) != .Some(i) || s.tall <= 0.0 || s.radius < 0.0 { fail problem("$layer: invalid or duplicate stand ${s.sprite.id}") }
+        if s.sprite.id.is_empty() || v.stand(s.sprite.id) != .Some(i) || s.tall <= 0.0 || s.radius < 0.0 || s.girth <= 0.0 || s.step < 0.0 || s.rise < 0.0 { fail problem("$layer: invalid or duplicate stand ${s.sprite.id}") }
         s.sprite.check(layer)?
     }
+    if v.pull <= 0.0 { fail problem("$layer: the camera needs a pull") }
     if !v.follow.is_empty() && v.stand(v.follow).is_none() { fail problem("$layer: unknown stand ${v.follow}") }
 }
 
@@ -57,13 +62,13 @@ fn Player.usable(r: Player, v: View) -> Option<(u64, u64)> {
     let now = r.cast()
     let who = v.stand(v.follow)?
     if v.stands[who].sprite.is_busy(now[who].now) { return .None }
-    let from = now[who].on.at.add(now[who].on.face.times(0.45))
+    let from = now[who].on.at.add(now[who].on.face.times(v.stands[who].ahead))
     let best: Option<(u64, u64)> = .None
     let least = std.f32.MAX
     for i in 0..v.stands.len() {
         let s = v.stands[i]
         let far = std.f32.hypot(now[i].on.at.x - from.x, now[i].on.at.z - from.z)
-        if i == who || far > s.reach || far >= least || std.f32.abs(now[i].on.at.y - now[who].on.at.y) > 0.6 { continue }
+        if i == who || far > s.reach || far >= least || std.f32.abs(now[i].on.at.y - now[who].on.at.y) > v.stands[who].rise { continue }
         for k in 0..s.uses.len() {
             if (s.uses[k].clip.is_empty() || s.uses[k].clip == now[i].now.clip) && r.meets(s.uses[k].needs) { best = .Some((i, k)); least = far; break }
         }
@@ -202,28 +207,27 @@ pub fn Library.begin(b: Library, p: Project, reduced: bool = false) -> Player {
     r
 }
 
-const GIRTH: f32 = 0.22
 /// Where one ends up after a step. It stays where there is ground, and goes around the others.
 fn View.tread(v: View, now: [StandNow], who: u64, way: V3, dt: f32, floor: Solid) -> StandNow {
     let out = now[who].clone()
     out.on.fall -= GRAVITY * dt
     let by = v3(way.x * dt, out.on.fall * dt, way.z * dt)
-    let tall = v.stands[who].tall
+    let Standee { tall, girth, step, .. } = v.stands[who]
     let reach = 1.0 + by.length()
     let near = Aabb { min: out.on.at.sub(v3(reach, reach + 3.0, reach)), max: out.on.at.add(v3(reach, reach + tall, reach)) }
     let tris = floor.near(near)
-    let went = move_over(out.on.at, by, GIRTH, tall, out.on.fall > -1.0, tris)
+    let went = move_over(out.on.at, by, girth, tall, out.on.fall > -1.0, tris, [], step)
     let to = out.on.at.add(went.moved)
     for i in 0..now.len() {
         let room = v.stands[i].radius
         if i == who || room == 0.0 || std.f32.abs(now[i].on.at.y - to.y) > 1.0 { continue }
         let (x, z) = (to.x - now[i].on.at.x, to.z - now[i].on.at.z)
         let far = std.f32.hypot(x, z)
-        if far >= room + GIRTH || far < 0.0001 { continue }
-        to.x += x / far * (room + GIRTH - far)
-        to.z += z / far * (room + GIRTH - far)
+        if far >= room + girth || far < 0.0001 { continue }
+        to.x += x / far * (room + girth - far)
+        to.z += z / far * (room + girth - far)
     }
-    if level(tris, v3(to.x, to.y + STEP, to.z), -1.0, STEP + 3.0).is_none() { to = out.on.at; went.blocked[1] = true }
+    if level(tris, v3(to.x, to.y + step, to.z), -1.0, step + 3.0).is_none() { to = out.on.at; went.blocked[1] = true }
     if went.blocked[1] { out.on.fall = 0.0 }
     out.on.at = to
     out
@@ -238,7 +242,7 @@ fn Player.tread(mut r: Player, p: Project, dt: f32) {
         if v.stand(v.follow) is .Some(i) {
             let left = r.cast()[i].on.at.sub(r.gaze)
             if left.length() > 0.002 {
-                r.gaze = r.gaze.add(left.times(if r.reduced { 1.0 } else { 1.0 - std.f32.exp(-10.0 * dt) }))
+                r.gaze = r.gaze.add(left.times(if r.reduced { 1.0 } else { 1.0 - std.f32.exp(0.0 - v.pull * dt) }))
                 r.dirty = true
             }
         }
