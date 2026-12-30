@@ -9,6 +9,8 @@ pub struct Project {
     pub scenes: Vec<Scene>
     pub font: Option<BitmapFont> = .None
     pub counts: Vec<Count> = []
+    /// The folder a host keeps this game's save in, in small letters, digits and dashes. Without one nothing is saved.
+    pub save: str = ""
 }
 
 /// Equal cells, left to right then down. `chars` is in Unicode scalar order on the sheet. `widths` gives each one its own advance.
@@ -22,6 +24,8 @@ pub struct Scene {
     pub camera: Camera2 = Camera2 {}
     pub layers: Vec<Layer>
     pub events: Vec<Event> = []
+    /// Whether the game is saved here. A title or menu scene must not replace a save.
+    pub saves: bool = false
     /// The first state is entered on arrival. Scene events also work in every state.
     pub states: Vec<State> = []
     pub talks: Vec<Talk> = [], pub talk_box: Option<TalkBox> = .None
@@ -30,7 +34,7 @@ pub struct Scene {
 @derive(std.Json)
 pub struct Camera2 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub follow: str = "" }
 
-/// While a state `holds`, nobody walks or uses anything.
+/// While a state `holds`, the world is paused: nobody walks, nothing grows and drawings stand still. Layers and the state's own timers go on.
 @derive(std.Json)
 pub struct State { pub id: str, pub holds: bool = false, pub set: Vec<Edit> = [], pub events: Vec<Event> = [] }
 
@@ -59,6 +63,8 @@ pub struct Layer {
     pub crop: Option<Area> = .None, pub beside: str = "", pub gap: f32 = 0.0
     /// It only shows while these hold. `meter` names a count, and shows as much of the picture from its left as that is full.
     pub needs: Vec<Need> = [], pub meter: str = ""
+    /// It only shows while there is a saved game to resume.
+    pub saved: bool = false
 }
 
 /// One transparent, live world per scene. `span` is an orthographic view's height in metres; zero uses perspective.
@@ -94,6 +100,8 @@ pub enum Trigger { Press, Click, Hover, Leave, Drag, Drop, Cross, Loop, KeyDown,
 pub struct Event {
     pub on: Trigger, pub target: str = "", pub key: str = "", pub seconds: f32 = 0.0
     pub set: Vec<Edit> = [], pub state: str = "", pub scene: str = "", pub talk: str = ""
+    /// Go on from the saved game. Without one nothing happens.
+    pub resume: bool = false
 }
 
 @derive(Copy, std.Json)
@@ -107,6 +115,8 @@ pub struct Edit {
     pub play: Option<Playback> = .None, pub slide: Option<SlideIn> = .None, pub focus: f32 = 0.0
     /// With `id` naming a standing drawing, the clip it changes to.
     pub clip: str = ""
+    /// With `id` naming a standing drawing, the stage it enters.
+    pub stage: str = ""
     /// Add `by` to a count instead.
     pub count: str = "", pub by: i64 = 0
 }
@@ -144,6 +154,10 @@ fn Scene.check_edits(s: Scene, edits: [Edit], counts: [Count]) fails { BadProjec
             if !has_count(counts, e.count) { fail problem("${s.id}: unknown count ${e.count}") }
             continue
         }
+        if !e.stage.is_empty() {
+            if !s.has_stage(e.id, e.stage) { fail problem("${s.id}: unknown stage ${e.stage} of ${e.id}") }
+            continue
+        }
         if !e.clip.is_empty() {
             if !s.has_clip(e.id, e.clip) { fail problem("${s.id}: unknown clip ${e.clip} of ${e.id}") }
             continue
@@ -161,6 +175,7 @@ fn Scene.check_edits(s: Scene, edits: [Edit], counts: [Count]) fails { BadProjec
 fn Project.check_events(p: Project, s: Scene, events: [Event]) fails { BadProject } {
     for e in events {
         if !e.scene.is_empty() && (p.scene(e.scene).is_none() || !e.state.is_empty()) { fail problem("${s.id}: invalid destination ${e.scene}") }
+        if e.resume && (!e.scene.is_empty() || !e.state.is_empty() || !e.talk.is_empty()) { fail problem("${s.id}: resuming needs no destination") }
         if !e.state.is_empty() && s.state(e.state).is_none() { fail problem("${s.id}: unknown state ${e.state}") }
         if !e.target.is_empty() && s.layer(e.target).is_none() { fail problem("${s.id}: unknown target ${e.target}") }
         let keyboard = e.on == .KeyDown || e.on == .KeyUp
@@ -184,6 +199,10 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
     if p.font is .Some(f) && (f.columns == 0 || f.w == 0 || f.h == 0 || f.advance == 0 || f.detail == 0 || f.chars.is_empty() || !f.widths.is_empty() && f.widths.len() != letters(f.chars).len()) { fail problem("invalid bitmap font") }
     p.compose()?
     p.check_counts()?
+    for i in 0..p.save.len() {
+        let b = p.save.byte(i)
+        if !(b >= 97u8 && b <= 122u8 || b >= 48u8 && b <= 57u8 || b == 45u8) { fail problem("invalid save folder ${p.save}") }
+    }
     for n in 0..p.scenes.len() {
         let s = p.scenes[n]
         if s.id.is_empty() || p.scene(s.id) != .Some(n) { fail problem("empty or duplicate scene ${s.id}") }

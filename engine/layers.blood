@@ -37,7 +37,7 @@ fn Library.world(b: Library, v: View, r: Player, w: u32, h: u32) -> Option<gfx.S
     let camera = v.camera(r.gaze)
     let world = v.world.scene(c.index, b.models, camera, w, h, 0, acting)
     if v.world.sky.is_none() { world.background = [0.0; 4] }
-    v.stand_in(mut world, c.cards, r.stands, camera)
+    v.stand_in(mut world, c.cards, r.cast(), camera)
     world.smooth = v.smooth
     .Some(move world)
 }

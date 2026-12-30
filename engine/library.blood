@@ -84,7 +84,7 @@ fn Library.content(b: Library, id: str, image: str, text: str) fails { BadProjec
 }
 fn Library.edits(b: Library, cast: Option<Cast>, edits: [Edit]) fails { BadProject } {
     for e in edits {
-        if !e.clip.is_empty() { continue }
+        if !e.clip.is_empty() || !e.stage.is_empty() { continue }
         b.content(e.id, e.image ?? "", e.text ?? "")?
         if e.play is .Some(t) {
             let .Some(c) = cast else { fail problem("${e.id}: no view") }

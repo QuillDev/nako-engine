@@ -32,33 +32,40 @@ pub struct Player {
     elapsed: f32 = 0.0, age: f32 = 0.0, pub dirty: bool = true, settling: bool = false
     /// Keys down now, oldest first. They stay held through a scene change.
     held: Vec<str> = []
-    pub stands: Vec<StandNow> = [], gaze: V3 = V3 {}
+    world: Entities = Entities {}
+    /// The entities of this scene's view, in its order.
+    here: Vec<u64> = [], gaze: V3 = V3 {}
     /// The solid ground of each scene. `Library.begin` fills it.
     floors: Vec<Solid> = []
     talking: Option<Talking> = .None, pub said: Vec<Said> = [], pub auto: bool = false
-    pub tallies: Vec<Tally> = []
+    /// The saved game an event can resume, and how things were before the conversation that is running.
+    pub saved: Option<Save> = .None, before: Option<Save> = .None
     /// Sounds to play once. The host takes them after every signal.
     pub sounds: Vec<Sound> = []
 }
 
 pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
     let r = Player { scene: p.scene(p.start) ?? 0, layout: Layout { camera: Point {} }, reduced }
-    r.tallies = p.tallies()
+    r.world = p.entities()
     r.enter(p, r.scene)
     r
 }
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
     let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
-    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, tallies: std.mem.take(mut r.tallies), sounds: std.mem.take(mut r.sounds) }
+    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds) }
     for l in s.layers {
         if l.view is .Some(v) {
-            r.stands = v.starts()
-            if v.stand(v.follow) is .Some(i) { r.gaze = v.stands[i].at }
+            for a in v.stands { if r.world.ids.lookup(s.name_of(a.sprite.id)) is .Some(who) { r.here.push(who) } }
         }
     }
+    r.look_at_followed(p)
     if !s.states.is_empty() { r.edit(s, s.states[0].set) }
     r.place(p)
+}
+/// Move the camera to the followed drawing at once.
+fn Player.look_at_followed(mut r: Player, p: Project) {
+    for l in p.scenes[r.scene].layers { if l.view is .Some(v) && v.stand(v.follow) is .Some(i) { r.gaze = r.cast()[i].on.at } }
 }
 fn Player.place(mut r: Player, p: Project) {
     r.layout = p.scenes[r.scene].layout(r.places, p.width, p.height)
@@ -66,14 +73,20 @@ fn Player.place(mut r: Player, p: Project) {
     for i in 0..s.layers.len() {
         let l = s.layers[i]
         let under = if s.layer(l.parent) is .Some(j) { r.layout.positions[j].visible } else { true }
-        if !under || !r.meets(l.needs) { r.layout.positions[i].visible = false }
+        if !under || !r.meets(l.needs) || l.saved && r.saved.is_none() { r.layout.positions[i].visible = false }
     }
     r.dirty = true
 }
 fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
     for e in edits {
         if !e.count.is_empty() { r.add(e.count, e.by); continue }
-        if !e.clip.is_empty() { for i in 0..r.stands.len() { if r.stands[i].now.id == e.id { r.stands[i].now.show(e.clip, r.stands[i].now.flip); r.dirty = true } }; continue }
+        if !e.clip.is_empty() || !e.stage.is_empty() {
+            let .Some(who) = r.world.ids.lookup(s.name_of(e.id)) else { continue }
+            if e.stage.is_empty() { if r.world.looks.row(who) is .Some(k) { r.world.looks.items[k].show(e.clip, r.world.looks.items[k].flip) } }
+            else { for l in s.layers { if l.view is .Some(v) && v.stand(e.id) is .Some(i) { r.world.enter_stage(v.stands[i], who, e.stage) } } }
+            r.dirty = true
+            continue
+        }
         let .Some(i) = s.layer(e.id) else { continue }
         if e.enabled is .Some(on) { r.places[i].enabled = on }
         if e.visible is .Some(on) { r.places[i].visible = on }
@@ -90,6 +103,8 @@ fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
 }
 fn Player.apply(mut r: Player, p: Project, e: Event) {
     let s = p.scenes[r.scene]
+    if e.resume { r.resume(p); return }
+    if !e.talk.is_empty() && r.talking.is_none() { r.before = r.save(p) }
     r.edit(s, e.set)
     if p.scene(e.scene) is .Some(n) { r.enter(p, n); return }
     if s.state(e.state) is .Some(n) {

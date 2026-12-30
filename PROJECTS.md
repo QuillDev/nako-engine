@@ -61,6 +61,12 @@ On a child, `right` with a fixed `w` pins its right edge that many pixels from i
 
 Use `parts` to override `image`, `text`, `color` or `visible` on an instance. At load, parts become ordinary layers with dotted ids for input, edits and traces. Keep these ids unique. Expansion allows up to 4096 added layers across definitions and scenes. The frame budget still applies.
 
+## World time and saves
+
+Every standing drawing and count is an entity that lasts for the whole run, so a scene is as it was left when someone comes back. Give a drawing `stages:[{id,clip,seconds,next}]` for anything that changes over time. It starts in the first, and an edit with `stage` moves it to another. Stages run on world time, also in scenes nobody is in. World time stops during a conversation and in a state with `holds:true`.
+
+To save, give the project a `save` folder name and put `saves:true` on the scenes to save in. An event with `resume:true` goes on from the saved game, and a layer with `saved:true` only shows while there is one. A save holds only positions, clips, stages and counts that changed, by id, so art and text can change under it. Renaming a scene, drawing or count loses what was saved for it. The native player saves every three minutes and on closing, under `nako-games` in the local application data folder. The browser player doesn't save yet.
+
 ## Events
 
 The first `states` entry runs its `set` on arrival. An event applies `set` edits in order, then enters `state` (preserve layers and playback) or `scene` (fresh layers and clocks). Only explicit links change scenes. Edits name a layer by `id`; missing fields stay unchanged. Use `x,y` to place or `dx,dy` to move, `text` for dialogue, `image` to swap assets, `visible` to reveal a group, `play` to start an animation. Local bindings take priority over scene bindings. For the same input and target the first matching binding wins.

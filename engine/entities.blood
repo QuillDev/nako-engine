@@ -1,0 +1,129 @@
+/// Everything that lives in a world. An entity is a number with a name that never changes, and each kind of fact about it has a column.
+namespace engine
+
+/// One kind of fact, side by side for every entity that has it.
+struct Column<T> { who: Vec<u64> = [], items: Vec<T> = [], rows: Map<u64, u64> = Map.new<u64, u64>() }
+fn Column.put<T: std.Storable>(mut c: Column<T>, who: u64, move item: T) {
+    c.rows.insert(who, c.items.len())
+    c.who.push(who)
+    c.items.push(move item)
+}
+fn Column.row<T>(c: Column<T>, who: u64) -> Option<u64> { c.rows.lookup(who) }
+
+/// Where something stands in a 3D world. `at` is its feet.
+@derive(Copy, Eq, std.Json)
+pub struct Footing { pub at: V3, pub fall: f32 = 0.0, pub face: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 } }
+
+/// A step in how something grows or changes. After `seconds` of world time it goes on to `next`, and at 0 it stays. The drawing shows `clip`.
+@derive(std.Json)
+pub struct Stage { pub id: str, pub clip: str, pub seconds: f32 = 0.0, pub next: str = "" }
+@derive(std.Json)
+pub struct Growth { pub stage: str, pub age: f32 = 0.0 }
+
+/// Which drawing of the project an entity came from.
+@derive(Copy)
+struct Origin { scene: u64, layer: u64, stand: u64 }
+
+struct Entities {
+    names: Vec<str> = [], ids: Map<str, u64> = Map.new<str, u64>()
+    origins: Column<Origin> = Column<Origin> {}, footings: Column<Footing> = Column<Footing> {}
+    looks: Column<SpriteNow> = Column<SpriteNow> {}, growths: Column<Growth> = Column<Growth> {}, tallies: Column<Tally> = Column<Tally> {}
+}
+fn Entities.spawn(mut w: Entities, name: str) -> u64 {
+    let who = w.names.len()
+    w.names.push(name.clone())
+    w.ids.insert(name.clone(), who)
+    who
+}
+fn Scene.name_of(s: Scene, stand: str) -> str { "${s.id}/$stand" }
+
+/// Everything in the project as it is at the start. What stands in one scene is still there after a visit to another.
+fn Project.entities(p: Project) -> Entities {
+    let w = Entities {}
+    for c in p.counts {
+        let who = w.spawn(c.id)
+        w.tallies.put(who, Tally { id: c.id.clone(), value: c.start, least: c.least, most: c.most })
+    }
+    for n in 0..p.scenes.len() {
+        let s = p.scenes[n]
+        for k in 0..s.layers.len() {
+            let .Some(v) = s.layers[k].view else { continue }
+            for i in 0..v.stands.len() {
+                let a = v.stands[i]
+                let who = w.spawn(s.name_of(a.sprite.id))
+                w.origins.put(who, Origin { scene: n, layer: k, stand: i })
+                w.footings.put(who, Footing { at: a.at })
+                w.looks.put(who, a.first_look())
+                if !a.stages.is_empty() { w.growths.put(who, Growth { stage: a.stages[0].id.clone() }) }
+            }
+        }
+    }
+    w
+}
+fn Standee.first_look(a: Standee) -> SpriteNow {
+    let out = a.sprite.actor()
+    if !a.stages.is_empty() { out.clip = a.stages[0].clip.clone() }
+    out
+}
+fn Standee.stage(a: Standee, id: str) -> Option<u64> {
+    for i in 0..a.stages.len() { if a.stages[i].id == id { return .Some(i) } }
+    .None
+}
+fn Standee.check_stages(a: Standee) fails { BadProject } {
+    for i in 0..a.stages.len() {
+        let g = a.stages[i]
+        if g.id.is_empty() || a.stage(g.id) != .Some(i) || a.sprite.clip(g.clip).is_none() || g.seconds < 0.0 || (g.seconds == 0.0) != g.next.is_empty() || !g.next.is_empty() && a.stage(g.next).is_none() {
+            fail problem("${a.sprite.id}: invalid stage ${g.id}")
+        }
+    }
+}
+
+fn Project.stand_of(p: Project, o: Origin) -> Option<view Standee> {
+    if p.scenes[o.scene].layers[o.layer].view is .Some(v) { v.stands.get_view(o.stand) } else { .None }
+}
+/// Put an entity in a stage. Its drawing follows.
+fn Entities.enter_stage(mut w: Entities, a: Standee, who: u64, id: str, age: f32 = 0.0) {
+    let (.Some(g), .Some(l), .Some(n)) = (w.growths.row(who), w.looks.row(who), a.stage(id)) else { return }
+    w.growths.items[g] = Growth { stage: id.clone(), age }
+    let flip = w.looks.items[l].flip
+    w.looks.items[l].show(a.stages[n].clip, flip)
+}
+/// Things go on growing in the scenes nobody is in. Returns whether any stage changed.
+fn Entities.grow(mut w: Entities, p: Project, dt: f32) -> bool {
+    let changed = false
+    for k in 0..w.growths.items.len() {
+        let who = w.growths.who[k]
+        let .Some(o) = w.origins.row(who) else { continue }
+        let .Some(a) = p.stand_of(w.origins.items[o]) else { continue }
+        let .Some(n) = a.stage(w.growths.items[k].stage) else { continue }
+        let g = a.stages[n]
+        if g.next.is_empty() { continue }
+        w.growths.items[k].age += dt
+        if w.growths.items[k].age < g.seconds { continue }
+        let over = w.growths.items[k].age - g.seconds
+        w.enter_stage(a, who, g.next, over)
+        changed = true
+    }
+    changed
+}
+fn Entities.grows(w: Entities, p: Project) -> bool {
+    for k in 0..w.growths.items.len() {
+        if w.origins.row(w.growths.who[k]) is .Some(o) && p.stand_of(w.origins.items[o]) is .Some(a) && a.stage(w.growths.items[k].stage) is .Some(n) && !a.stages[n].next.is_empty() { return true }
+    }
+    false
+}
+
+/// The drawings of this scene as they stand now, in the view's order.
+pub fn Player.cast(r: Player) -> Vec<StandNow> {
+    let out: Vec<StandNow> = []
+    for who in r.here {
+        if r.world.footings.row(who) is .Some(f) && r.world.looks.row(who) is .Some(l) { out.push(StandNow { on: r.world.footings.items[f], now: r.world.looks.items[l].clone() }) }
+    }
+    out
+}
+fn Player.put_stand(mut r: Player, i: u64, move s: StandNow) {
+    let who = r.here[i]
+    let StandNow { on, now } = s
+    if r.world.footings.row(who) is .Some(f) { r.world.footings.items[f] = on }
+    if r.world.looks.row(who) is .Some(l) { r.world.looks.items[l] = move now }
+}

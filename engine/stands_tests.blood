@@ -16,13 +16,13 @@ test "picking turns towards the plant and holds the picker still until it is don
     r.floors = [Solid.new([Tri { a: v3(-9.0, 0.0, -9.0), b: v3(-9.0, 0.0, 9.0), c: v3(9.0, 0.0, 9.0) }, Tri { a: v3(-9.0, 0.0, -9.0), b: v3(9.0, 0.0, 9.0), c: v3(9.0, 0.0, -9.0) }], at)]
     r.send(p, Signal { phase: .KeyDown, key: "e" })
     r.send(p, Signal { phase: .KeyUp, key: "e" })
-    assert r.stands[0].now.clip == "pick" && r.stands[0].now.flip && r.stands[1].now.clip == "bare"
+    assert r.cast()[0].now.clip == "pick" && r.cast()[0].now.flip && r.cast()[1].now.clip == "bare"
     r.send(p, Signal { phase: .KeyDown, key: "d" })
     r.send(p, Signal { phase: .KeyDown, key: "e" })
     r.send(p, Signal { phase: .Tick, seconds: 0.5 })
-    assert r.stands[0].at.x == 0.0 && r.stands[1].now.clip == "bare"
+    assert r.cast()[0].on.at.x == 0.0 && r.cast()[1].now.clip == "bare"
     r.send(p, Signal { phase: .Tick, seconds: 1.0 })
-    assert r.stands[0].now.clip == "stand" && r.stands[0].at.x > 0.3
+    assert r.cast()[0].now.clip == "stand" && r.cast()[0].on.at.x > 0.3
 }
 
 test "a menu that holds the scene stops walking until it closes, and a held key opens it once" {
@@ -36,9 +36,9 @@ test "a menu that holds the scene stops walking until it closes, and a held key 
     r.send(p, Signal { phase: .KeyDown, key: "d" })
     r.send(p, Signal { phase: .KeyDown, key: "e" })
     r.send(p, Signal { phase: .Tick, seconds: 0.5 })
-    assert r.stands[0].at.x == 0.0 && r.stands[1].now.clip == "ripe"
+    assert r.cast()[0].on.at.x == 0.0 && r.cast()[1].now.clip == "ripe"
     r.send(p, Signal { phase: .KeyUp, key: "m" })
     r.send(p, Signal { phase: .KeyDown, key: "m" })
     r.send(p, Signal { phase: .Tick, seconds: 0.5 })
-    assert !r.layout.positions[0].visible && r.stands[0].at.x > 0.3
+    assert !r.layout.positions[0].visible && r.cast()[0].on.at.x > 0.3
 }

@@ -299,19 +299,21 @@ fn Sprite.moves(s: Sprite, a: SpriteNow, reduced: bool) -> bool {
 fn Player.stroll(mut r: Player, p: Project, dt: f32) {
     let s = p.scenes[r.scene]
     let moved = false
+    let still = r.is_still(s)
     for i in 0..s.layers.len() {
         if !r.layout.positions[i].visible { continue }
         for j in 0..s.layers[i].sprites.len() {
             let sprite = s.layers[i].sprites[j]
             let before = sprite.cell(r.places[i].actors[j])
             if sprite.walk is .Some(w) {
-                if w.way(r.held) is .Some((x, y, _)) {
+                let go: Option<(f32, f32, u64)> = if still { .None } else { w.way(r.held) }
+                if go is .Some((x, y, _)) {
                     let to = s.layers[i].walk(r.places[i].actors, j, x * w.speed * dt, y * w.speed * dt)
                     if to.x != r.places[i].actors[j].x || to.y != r.places[i].actors[j].y { moved = true }
                     r.places[i].actors[j].x = to.x
                     r.places[i].actors[j].y = to.y
                 }
-                r.places[i].actors[j].pace(w, w.way(r.held))
+                r.places[i].actors[j].pace(w, go)
             }
             if sprite.moves(r.places[i].actors[j], r.reduced) { r.places[i].actors[j].time += dt }
             if sprite.cell(r.places[i].actors[j]) != before { r.dirty = true }
@@ -329,7 +331,7 @@ fn Player.strolling(r: Player, s: Scene) -> bool {
             let now = r.places[i].actors[j]
             if sprite.moves(now, r.reduced) { return true }
             if sprite.walk is .Some(w) {
-                if w.way(r.held).is_some() { return true }
+                if !r.is_still(s) && w.way(r.held).is_some() { return true }
                 if w.walks(now) { return true }
             }
         }

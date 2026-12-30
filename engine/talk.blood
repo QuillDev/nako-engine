@@ -164,6 +164,7 @@ fn Player.next_line(mut r: Player, p: Project) {
 fn Player.end_talk(mut r: Player, p: Project, talk: u64) {
     let s = p.scenes[r.scene]
     r.talking = .None
+    r.before = .None
     if s.talk_box is .Some(b) { r.turn_on(s, b.panel, false); r.turn_on(s, b.log, false) }
     r.edit(s, s.talks[talk].set)
     r.place(p)
