@@ -1,6 +1,6 @@
 /// A small 3D engine and its editor.
 Workspace {
-    members: ["registry", "engine", "editor", "native", "native/game", "measure", "web", "web/player", "web/host", "nako-native/platform", "nako-native/tls", "nako-native/update",
+    members: ["registry", "engine", "editor", "native", "native/game", "web", "web/player", "web/host", "nako-native/platform", "nako-native/tls", "nako-native/update",
         "nako-native/ui/ui", "nako-native/ui/kit/*", "nako-native/web-host",
         "nako-native/linux-host", "nako-native/desktop",
         "nako-native/window/host", "nako-native/window/desktop", "nako-native/window/input", "nako-native/window/panels",
