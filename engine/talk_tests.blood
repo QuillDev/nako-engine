@@ -8,7 +8,7 @@ priv const CHAT: str = """
   {"id":"log","screen":true,"visible":false},{"id":"names","parent":"log"},{"id":"rows","parent":"log","w":100,"h":20}],
   "events":[{"on":"KeyDown","key":"t","talk":"chat"}],
   "talk_box":{"panel":"panel","tag":"tag","name":"name","text":"text","more":"more","log":"log","log_names":"names","log_text":"rows","pace":10,
-   "buttons":[{"layer":"auto","does":"Auto"}],"keys":[{"key":"e","does":"Next"},{"key":"l","does":"Log"},{"key":"h","does":"Hide"}]},
+   "buttons":[{"layer":"auto","does":"Auto"}],"keys":[{"key":"e","does":"Next"},{"key":"l","does":"Log"},{"key":"h","does":"Hide"},{"key":"q","does":"Leave"}]},
   "talks":[{"id":"chat","lines":[{"who":"a","text":"abc def ghi"},{"who":"b","text":"hi"}]}]}]}
 """
 priv fn chat() -> Project { Project.load(CHAT) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } } }
@@ -114,4 +114,16 @@ test "letters sound while they type and not once the line is out" {
     r.sounds = []
     r.send(p, Signal { phase: .Tick, seconds: 1.0 })
     assert r.sounds.is_empty()
+}
+
+test "backing out closes the log first and then ends the talk without giving an answer" {
+    let p = asking()
+    let r = asked(p)
+    tap(mut r, p, "l")
+    tap(mut r, p, "q")
+    assert !shows_now(r, "log") && shows_now(r, "one")
+    tap(mut r, p, "q")
+    assert !shows_now(r, "panel") && r.count("apple") == 1 && r.count("fond") == 5
+    tap(mut r, p, "t")
+    assert shows_now(r, "panel") && reads_now(r, "name") == "a"
 }
