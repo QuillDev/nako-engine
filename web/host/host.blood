@@ -1,0 +1,79 @@
+namespace engine.host
+
+pub trait Program {
+    fn tick(mut state: Self, controls: engine.native.Controls, dt: f32, mut sounds: Vec<engine.Noise>) from {}
+    fn frame(mut state: Self, mut stage: engine.native.Stage, mut resources: gfx.Resources, w: u32, h: u32) -> Option<gfx.Frame>
+    fn still(_state: Self) -> bool { false }
+    fn save(_state: Self) -> str { "" }
+    fn resume(mut _state: Self, _text: str) -> bool { false }
+    fn message(_state: Self) -> str { "" }
+    fn action(mut _state: Self, _name: str, _x: f32, _y: f32, mut _sounds: Vec<engine.Noise>) {}
+}
+
+pub linear struct Session<S> {
+    pub state: S
+    pub stage: engine.native.Stage
+    pub keys: engine.native.Controls = engine.native.Controls {}
+    resources: gfx.Resources
+    renderer: Option<gfx.Renderer> = .None
+    mixer: engine.Mixer = engine.Mixer.new()
+}
+
+/// Records keep their paths so the ordinary stage loader can resolve the registry.
+fn unpack(data: [u8]) -> bool needs { std.sys.Fs } {
+    let at = 0u64
+    while at < data.len() {
+        if data.len() - at < 8 { return false }
+        let name = std.bytes.load_u32_le(data, at).to_u64()
+        let size = std.bytes.load_u32_le(data, at + 4).to_u64()
+        at += 8
+        if name + size > data.len() - at { return false }
+        let path = std.text.from_utf8_slice(data[at..at + name]) ?? return false
+        if path.is_empty() || path.starts_with("/") || path.contains("\\") || path.contains(":") || path.split("/").contains("..") { return false }
+        at += name
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".") ?? return false
+        std.sys.Fs.write(path, data[at..at + size].to_vec()) ?? return false
+        at += size
+    }
+    true
+}
+
+pub fn load(data: [u8]) -> Option<(engine.native.Stage, engine.native.Assets)> needs { std.sys.Fs, std.sys.Stdio } {
+    if !unpack(data) { return .None }
+    engine.native.load("scene.json")
+}
+
+pub fn open<S: Program>(move state: S, move stage: engine.native.Stage, move assets: engine.native.Assets) -> Option<Session<S>> {
+    let resources = engine.native.Assets.resources(move assets)?
+    .Some(Session { state: move state, stage: move stage, resources: move resources })
+}
+
+pub fn Session.close<S>(move s: Session<S>) needs { gfx.Driver } {
+    let Session { renderer, .. } = s
+    if move renderer is .Some(r) { gfx.Renderer.close(move r) }
+}
+
+/// 0 stops on failure, 1 requests another frame, 2 sleeps until input.
+pub fn Session.draw<S: Program>(mut s: Session<S>, w: u32, h: u32, dt: f32, dx: f32, dy: f32) -> u32 needs { gfx.Driver } {
+    s.keys.dx = dx
+    s.keys.dy = dy
+    let left = dt
+    loop {
+        let step = std.f32.min(left, 1.0 / 60.0)
+        s.state.tick(s.keys, step, mut s.stage.sounds)
+        s.keys.consume()
+        left -= step
+        if left <= 0.0 { break }
+    }
+    let .Some(frame) = s.state.frame(mut s.stage, mut s.resources, w, h) else { return 0 }
+    for sound in move std.mem.take(mut s.stage.sounds) { s.mixer.obey(move sound) }
+    let shown = gfx.show(mut s.renderer, .Canvas, frame, mut s.resources, w, h) ?? return 0
+    if shown && s.state.still() { 2 } else { 1 }
+}
+
+pub fn Session.audio<S>(mut s: Session<S>, mut out: [u8]) -> u32 {
+    if s.mixer.is_silent() { return 0 }
+    let samples = s.mixer.mix(out.len() / 4)
+    for i in 0..samples.len() { out[i] = samples[i] }
+    1
+}

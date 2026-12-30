@@ -1,0 +1,9 @@
+/// A WebGPU host for games that supply their own simulation and frames.
+Package {
+    name: "engine.host"
+    deps: [
+        Dep { name: "engine", allow_ffi: true }
+        Dep { name: "engine.native", allow_ffi: true }
+        Dep { name: "gfx" }
+    ]
+}

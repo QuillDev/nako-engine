@@ -31,6 +31,17 @@ pub struct Assets {
     pub cubes: Vec<gfx.Spot> = []
 }
 
+pub fn Assets.resources(move data: Assets) -> Option<gfx.Resources> {
+    let Assets { meshes, pictures, cubes } = data
+    let own = gfx.Resources.new()
+    let slot = 0u64
+    for mesh in move meshes { if !own.mesh(slot, move mesh) { return .None }; slot += 1 }
+    slot = 0
+    for (pic, fine) in move pictures { if !own.upload(slot, move pic, fine) { return .None }; slot += 1 }
+    if !own.crowd(engine.CUBES, move cubes) { return .None }
+    .Some(move own)
+}
+
 pub fn load(path: str) -> Option<(Stage, Assets)> needs { std.sys.Fs, std.sys.Stdio } {
     let text = std.sys.Fs.read_text(path) ?? return .None
     let world = engine.World.load(text) ?? return .None
