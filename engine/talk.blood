@@ -1,8 +1,9 @@
 /// Conversations over a running scene: text that types out, a mark when it waits, and auto, skip, log and hide.
 namespace engine
 
+/// `Leave` ends the conversation where it is, without an answer or the lines still to come. While the log is open it closes that instead.
 @derive(Copy, Eq, std.Json)
-pub enum TalkControl { Next, Auto, Skip, Log, Hide, Older, Newer }
+pub enum TalkControl { Next, Auto, Skip, Log, Hide, Older, Newer, Leave }
 
 /// `set` runs as the line begins. Text wraps to the width of the box's text layer.
 @derive(std.Json)
@@ -255,6 +256,7 @@ fn Player.control(mut r: Player, p: Project, does: TalkControl) {
             .Skip => { t.skip = !t.skip; t.wait = 0.0 }
             .Log => { t.log = true; t.skip = false; t.back = 0 }
             .Hide => { t.hidden = true; t.skip = false }
+            .Leave => { r.end_talk(p, t.talk); return }
         }
     }
     r.talking = .Some(t)

@@ -69,7 +69,7 @@ In a `view`, `stands` puts flat drawings upright in the 3D world. They walk on i
 
 `counts` are whole numbers kept through every scene. Edits add to them with `count` and `by`, `needs` tests them, `{id}` in text shows one and `meter` fills a picture by it. See [Count and Need](engine/counts.blood).
 
-`talks` are conversations with lines that type out, and choices that change counts or lead to another talk. `talk_box` names the layers, buttons, keys and voices they use. See [Talk and TalkBox](engine/talk.blood).
+`talks` are conversations with lines that type out, and choices that change counts or lead to another talk. `talk_box` names the layers, buttons, keys and voices they use. A key or button that does `Leave` lets the player back out at any point. See [Talk and TalkBox](engine/talk.blood).
 
 ## World time and saves
 
