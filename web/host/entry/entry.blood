@@ -1,0 +1,77 @@
+namespace engine.entry
+
+fn load(bytes: [u8]) -> Option<engine.host.Session<game.web.Game>> needs { std.sys.Fs, std.sys.Stdio } {
+    let (stage, assets) = engine.host.load(bytes)?
+    let state = game.web.start(mut stage, mut assets)?
+    engine.host.open(move state, move stage, move assets)
+}
+
+fn close(move s: engine.host.Session<game.web.Game>) needs { browser.Canvas } {
+    provide { browser.Renderer } { engine.host.Session.close(move s) }
+}
+
+@export("play_open")
+pub fn play_open(bytes: [u8]) -> u64 {
+    let loaded = provide { std.sys.MemFs, std.sys.Stdio.Null } { load(bytes) }
+    let .Some(s) = move loaded else { return 0 }
+    match std.hot.try_box_new(move s) {
+        .Ok(at) => at
+        .Err(old) => { provide { browser.Canvas } { close(move old) }; 0 }
+    }
+}
+
+@export("play_close")
+pub fn play_close(at: u64) {
+    provide { browser.Canvas } { close(std.hot.box_into_inner<engine.host.Session<game.web.Game>>(at)) }
+}
+
+fn take(at: u64) -> engine.host.Session<game.web.Game> { std.hot.box_take<engine.host.Session<game.web.Game>>(at) }
+
+@export("play_draw")
+pub fn play_draw(at: u64, w: u32, h: u32, dt: f32, dx: f32, dy: f32) -> u32 {
+    let s = take(at)
+    let result = provide { browser.Canvas } { provide { browser.Renderer } { s.draw(w, h, dt, dx, dy) } }
+    std.hot.box_put(at, move s)
+    result
+}
+
+@export("play_key")
+pub fn play_key(at: u64, bytes: [u8], down: u32) {
+    let s = take(at)
+    if bytes.is_empty() { s.keys = engine.native.Controls {} }
+    else { s.keys.key(std.text.from_utf8_slice(bytes) ?? "", down != 0) }
+    std.hot.box_put(at, move s)
+}
+
+@export("play_action")
+pub fn play_action(at: u64, bytes: [u8], x: f32, y: f32) {
+    let s = take(at)
+    s.state.action(std.text.from_utf8_slice(bytes) ?? "", x, y, mut s.stage.sounds)
+    std.hot.box_put(at, move s)
+}
+
+@export("play_audio")
+pub fn play_audio(at: u64, mut out: [u8]) -> u32 {
+    let s = take(at)
+    let result = s.audio(mut out)
+    std.hot.box_put(at, move s)
+    result
+}
+
+@export("play_text")
+pub fn play_text(at: u64, save: u32, mut out: [u8]) -> u32 {
+    let s = take(at)
+    let text = if save != 0 { s.state.save() } else { s.state.message() }
+    std.hot.box_put(at, move s)
+    if text.len() <= out.len() { for i in 0..text.len() { out[i] = text.byte(i) } }
+    text.len().to_u32()
+}
+
+@export("play_resume")
+pub fn play_resume(at: u64, bytes: [u8]) -> u32 {
+    let text = std.text.from_utf8_slice(bytes) ?? return 0
+    let s = take(at)
+    let ok = s.state.resume(text)
+    std.hot.box_put(at, move s)
+    if ok { 1 } else { 0 }
+}

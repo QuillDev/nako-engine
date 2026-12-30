@@ -10,6 +10,10 @@ Build 3D scenes on desktop or in the browser. Place GLB or VRM models, then swit
 
 Build the native binary as below. `build/editor --play DIR` runs a [layered project](PROJECTS.md) directly, without the editor or a walking player. `--check-project DIR` and `--trace DIR inputs.json` validate and replay it without a window. These projects are separate from the editor's saved worlds.
 
+## Standalone games in a browser
+
+For a Blood game that supplies its own simulation and frames, use the [WebGPU game host](web/host/README.md). It runs without the editor.
+
 ## Windows
 
 **Already installed?** Open the editor and save your scene. When **Update to 0.1.7** appears in the top bar, click it to restart with the new version. The editor uses Git to check the `windows` branch and verifies the download's signature before offering the update.

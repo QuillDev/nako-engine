@@ -17,13 +17,7 @@ pub fn replay<S: Replay>(source: str, path: str = "scene.json") -> u8 needs { gf
     let .Some((stage, data)) = load(path) else { return 2 }
     let stage = move stage
     stage.catalogue(data)
-    let Assets { meshes, pictures, cubes } = data
-    let own = gfx.Resources.new()
-    let slot = 0u64
-    for mesh in move meshes { if !own.mesh(slot, move mesh) { return 3 }; slot += 1 }
-    slot = 0
-    for (pic, fine) in move pictures { if !own.upload(slot, move pic, fine) { return 3 }; slot += 1 }
-    if !own.crowd(engine.CUBES, move cubes) { return 3 }
+    let .Some(own) = Assets.resources(move data) else { return 3 }
     let device = gfx.Renderer.open(.Fastest) ?? return 4
     defer gfx.Renderer.close(move device)
     stage.trace = gfx.Log.open()

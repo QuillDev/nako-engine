@@ -13,7 +13,7 @@ pub fn Controls.key(mut c: Controls, word: str, on: bool) {
     if on { if c.down.insert(word.clone()) { let _ = c.pressed.insert(word.clone()) } }
     else { let _ = c.down.remove(word) }
 }
-fn Controls.consume(mut c: Controls) { c.pressed = Set.new<str>(); c.dx = 0.0; c.dy = 0.0 }
+pub fn Controls.consume(mut c: Controls) { c.pressed = Set.new<str>(); c.dx = 0.0; c.dy = 0.0 }
 
 pub trait Program {
     fn tick(mut state: Self, controls: Controls, dt: f32, mut sounds: Vec<engine.Noise>) from {}

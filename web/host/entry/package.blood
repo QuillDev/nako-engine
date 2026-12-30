@@ -1,0 +1,11 @@
+/// Include this entry in the game's workspace, alongside its game.web package.
+Package {
+    name: "engine.entry"
+    ffi: Ffi { symbols: ["play_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+    deps: [
+        Dep { name: "game.web", allow_ffi: true }
+        Dep { name: "engine.host", allow_ffi: true }
+        Dep { name: "engine.native", allow_ffi: true }
+        Dep { name: "browser", allow_ffi: true }
+    ]
+}
