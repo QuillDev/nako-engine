@@ -12,7 +12,6 @@ const CITY: u32 = 106
 const AIM: u32 = 107
 /// What the page runs on, for a recording.
 const ABOUT: u32 = 108
-const TOWN: u32 = 109
 /// The list of assets, and the id of one that couldn't be fetched.
 const ASSETS: u32 = 110
 const LOST: u32 = 111
@@ -188,7 +187,6 @@ fn App.event(mut s: App, kind: u32, mods: u32, a: f32, b: f32, c: f32, d: f32, t
         STATUS => { s.e.opening = false; s.e.status = text.clone() }
         nako.web.REMEMBERED => { let saved: Option<engine.World> = try engine.World.load(text); if move saved is .Some(w) { s.e.world = move w; s.e.pick(.None); s.e.sort_out() } }
         CITY => { s.e.world = engine.city(a.to_u64(), ""); s.e.pick(.None); s.e.sort_out() }
-        TOWN => { s.e.world = engine.town(text, "", engine.v3(a, b, c), d); s.e.pick(.None); s.e.sort_out() }
         _ => return 0
     }
     1

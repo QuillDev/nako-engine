@@ -34,7 +34,6 @@ fn Rig.stand(r: Rig) -> Stand {
     Stand { own: Vec.filled(r.nodes.len(), NO_TURN), turn: Vec.filled(r.nodes.len(), NO_TURN), at: [n.at for n in r.nodes] }
 }
 fn Rig.bone(r: Rig, name: str) -> Option<u64> { r.bones.lookup(name) }
-fn Rig.rest(r: Rig, name: str) -> V3 { if r.bone(name) is .Some(i) { r.nodes[i].at } else { V3 {} } }
 
 /// Bones the model doesn't have are left out.
 fn Stand.set(mut s: Stand, r: Rig, name: str, q: [f32; 4]) { if r.bone(name) is .Some(i) { s.own[i] = q } }

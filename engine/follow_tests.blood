@@ -11,7 +11,7 @@ test "the camera stays above the ground and in front of a wall, and backs off ag
     let w = yard()
     let x = Index.new(w, [])
     let head = v3(0.0, 1.3, 0.0)
-    let f = Follow.new()
+    let f = Follow { at: V3 {} }
     // Below her and looking up.
     let c = Camera { yaw: std.f32.PI, pitch: -0.8 }
     f.tick(mut c, head, w, [], x, 0.016)
@@ -32,7 +32,7 @@ test "something beside the camera that isn't solid doesn't stop it" {
     let w = yard()
     w.objects[1].is_solid = false
     let c = Camera { yaw: 0.0, pitch: 0.1 }
-    let f = Follow.new()
+    let f = Follow { at: V3 {} }
     f.tick(mut c, v3(0.0, 1.3, 0.0), w, [], Index.new(w, []), 0.016)
     assert c.distance > 4.4
 }
@@ -41,7 +41,7 @@ test "walking past the end of a wall brings the camera in over several frames" {
     let w = World { objects: [Object { name: "Ground", at: v3(0.0, -1.0, 0.0), size: v3(80.0, 1.0, 80.0) }, Object { name: "Wall", at: v3(10.0, 0.0, 2.0), size: v3(20.0, 6.0, 0.5) }] }
     let x = Index.new(w, [])
     let c = Camera { yaw: 0.0, pitch: 0.1 }
-    let f = Follow.new()
+    let f = Follow { at: V3 {} }
     let (before, worst, first) = (0.0f32, 0.0f32, 0.0f32)
     for i in 0..120u64 {
         f.tick(mut c, v3(-5.0 + i.to_f32() * 0.0733, 1.3, 0.0), w, [], x, 0.0166667)
@@ -56,7 +56,7 @@ test "spinning in a narrow hall never puts the camera in a wall, and it doesn't 
     let w = World { objects: [Object { name: "Ground", at: v3(0.0, -1.0, 0.0), size: v3(80.0, 1.0, 80.0) }, Object { name: "Left", at: v3(0.0, 0.0, 1.5), size: v3(60.0, 4.0, 0.5) }, Object { name: "Right", at: v3(0.0, 0.0, -1.5), size: v3(60.0, 4.0, 0.5) }] }
     let x = Index.new(w, [])
     let c = Camera { yaw: 1.5708, pitch: 0.2 }
-    let f = Follow.new()
+    let f = Follow { at: V3 {} }
     let (before, back_out) = (0.0f32, 0.0f32)
     for i in 0..90u64 {
         // Two whole turns, a second and a half.

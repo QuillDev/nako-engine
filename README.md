@@ -62,7 +62,6 @@ The drawer groups models by ID prefix. `assets/registry.json` lists every file a
 - **Edit and play in one window.** Orbit, pick, and move objects with handles, then jump straight into third-person play mode to walk, sprint, and jump around your scene.
 - **Built-in frame profiler.** Press `F3` to see live CPU and GPU frame breakdowns, or `F4` to record and inspect timings.
 - **Stress-test ready.** Open a generated 100,000-cube city in the browser build by adding `?city=100000` to the URL.
-- **A city to run around.** Add `?city=neo-tokyo` for a neon city model. Get it from the link under Credits and run `tools/city.py IN.glb assets/neo-tokyo.glb` before building.
 
 ## Collision
 
@@ -104,7 +103,3 @@ For the browser build (requires Python 3 to package the registered models and te
 ### Windows builds
 
 Use `native/windows/build.sh VERSION OUT.exe` to test a branch. From a clean checkout of remote `main`, `native/windows/publish.sh VERSION` builds, signs and pushes the editor to the `windows` branch.
-
-## Credits
-
-The `neo-tokyo` city is made from [CyberCity_2099_V2](https://sketchfab.com/3d-models/cybercity-2099-v2-3b61335c2a004a9ea31c8dab59471222) by [Animateria](https://sketchfab.com/Animateria), under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). `tools/city.py` scales it and cuts it into pieces. The model isn't in this repository.

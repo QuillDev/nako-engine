@@ -99,17 +99,6 @@ pub fn Object.around(o: Object, own: Aabb) -> Aabb {
     out
 }
 
-/// The closest box the ray enters.
-pub fn pick(boxes: [Aabb], r: Ray) -> Option<u64> {
-    let best: Option<(u64, f32)> = .None
-    for i in 0..boxes.len() {
-        let .Some(far) = boxes[i].hit(r) else { continue }
-        if best is .Some(b) && b.1 <= far { continue }
-        best = .Some((i, far))
-    }
-    best.map { move b => b.0 }
-}
-
 /// `turn` is where it faces, in radians around Y. `speed` is along the ground, and `spin` is how fast it turns.
 @derive(Copy)
 pub struct Body { pub at: V3, pub turn: f32 = 0.0, pub speed: f32 = 0.0, pub spin: f32 = 0.0, pub fall: f32 = 0.0, pub is_grounded: bool = false }
