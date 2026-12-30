@@ -49,9 +49,13 @@ fn View.camera(v: View, gaze: V3) -> Camera {
     Camera { target, yaw: v.yaw, pitch: v.pitch, distance: v.distance, span: v.span }
 }
 
+/// Whether it is part way through a clip that leads to another. Until then it neither walks nor uses anything.
+fn Sprite.is_busy(s: Sprite, a: SpriteNow) -> bool { !s.clips[s.clip(a.clip) ?? 0].next.is_empty() }
+
 /// The stand the followed one can use now, and which use fits. What it faces is nearer than what is behind it.
 fn View.usable(v: View, now: [StandNow]) -> Option<(u64, u64)> {
     let who = v.stand(v.follow)?
+    if v.stands[who].sprite.is_busy(now[who].now) { return .None }
     let from = now[who].at.add(now[who].face.times(0.45))
     let best: Option<(u64, u64)> = .None
     let least = std.f32.MAX
@@ -73,6 +77,13 @@ fn Player.use_near(mut r: Player, p: Project, key: str) {
         let u = v.stands[i].uses[k]
         if !u.keys.contains(key) { continue }
         r.apply(p, Event { on: .KeyDown, set: u.set.clone(), state: u.state.clone(), talk: u.talk.clone() })
+        // Whatever it does now, it does towards what it used.
+        if v.stand(v.follow) is .Some(who) && r.scene < p.scenes.len() && who < r.stands.len() && i < r.stands.len() && v.stands[who].sprite.is_busy(r.stands[who].now) {
+            let by = r.stands[i].at.sub(r.stands[who].at)
+            by.y = 0.0
+            if by.length() > 0.001 { r.stands[who].face = by.unit() }
+            r.stands[who].now.flip = by.dot(Camera { yaw: v.yaw }.right()) < 0.0
+        }
         return
     }
 }
@@ -218,7 +229,7 @@ fn Player.tread(mut r: Player, p: Project, dt: f32) {
             let s = v.stands[i].sprite
             let (cell, at) = (s.cell(r.stands[i].now), r.stands[i].at)
             if s.walk is .Some(w) {
-                let go: Option<(f32, f32, u64)> = if r.talking.is_some() { .None } else { w.way(r.held) }
+                let go: Option<(f32, f32, u64)> = if r.talking.is_some() || s.is_busy(r.stands[i].now) { .None } else { w.way(r.held) }
                 let way = if go is .Some((x, y, _)) { camera.right().times(x * w.speed).sub(camera.ahead().times(y * w.speed)) } else { V3 {} }
                 let next = v.tread(r.stands, i, way, dt, r.floors[r.scene])
                 r.stands[i] = move next

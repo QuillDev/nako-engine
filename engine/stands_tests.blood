@@ -1,0 +1,26 @@
+namespace engine
+
+/// Someone on open ground with a plant to the left, which takes a second to pick.
+priv const PATCH_OF_GROUND: str = """
+{"width":100,"height":100,"start":"a","scenes":[{"id":"a","layers":[{"id":"w","screen":true,"w":100,"h":100,"view":{"world":{},"span":8,"follow":"me","stands":[
+ {"sprite":{"id":"me","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"stand","cells":[0]},{"id":"pick","cells":[0],"seconds":1,"looping":false,"next":"stand"}],
+  "walk":{"speed":1,"up":{"keys":["w"],"clip":"stand","stand":"stand"},"down":{"keys":["s"],"clip":"stand","stand":"stand"},"left":{"keys":["a"],"clip":"stand","stand":"stand"},"right":{"keys":["d"],"clip":"stand","stand":"stand"}}}},
+ {"at":{"x":-0.8},"sprite":{"id":"plant","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"ripe","cells":[0]},{"id":"bare","cells":[0]}]},
+  "uses":[{"keys":["e"],"clip":"ripe","set":[{"id":"me","clip":"pick"},{"id":"plant","clip":"bare"}]},{"keys":["e"],"clip":"bare","set":[{"id":"plant","clip":"ripe"}]}]}]}}]}]}
+"""
+
+test "picking turns towards the plant and holds the picker still until it is done" {
+    let p = Project.load(PATCH_OF_GROUND) catch { BadProject { .. } => { assert false; return } }
+    let r = p.begin()
+    let at = Aabb { min: v3(-9.0, 0.0, -9.0), max: v3(9.0, 0.0, 9.0) }
+    r.floors = [Solid.new([Tri { a: v3(-9.0, 0.0, -9.0), b: v3(-9.0, 0.0, 9.0), c: v3(9.0, 0.0, 9.0) }, Tri { a: v3(-9.0, 0.0, -9.0), b: v3(9.0, 0.0, 9.0), c: v3(9.0, 0.0, -9.0) }], at)]
+    r.send(p, Signal { phase: .KeyDown, key: "e" })
+    r.send(p, Signal { phase: .KeyUp, key: "e" })
+    assert r.stands[0].now.clip == "pick" && r.stands[0].now.flip && r.stands[1].now.clip == "bare"
+    r.send(p, Signal { phase: .KeyDown, key: "d" })
+    r.send(p, Signal { phase: .KeyDown, key: "e" })
+    r.send(p, Signal { phase: .Tick, seconds: 0.5 })
+    assert r.stands[0].at.x == 0.0 && r.stands[1].now.clip == "bare"
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert r.stands[0].now.clip == "stand" && r.stands[0].at.x > 0.3
+}
