@@ -11,7 +11,7 @@ pub struct Standee { pub sprite: Sprite, pub at: V3 = V3 {}, pub tall: f32 = 1.7
 
 /// What one of `keys` does while this drawing shows `clip`, or any clip when that is empty. `hint` is the prompt's picture.
 @derive(std.Json)
-pub struct Use { pub keys: Vec<str>, pub clip: str = "", pub hint: str = "", pub set: Vec<Edit> = [], pub state: str = "" }
+pub struct Use { pub keys: Vec<str>, pub clip: str = "", pub hint: str = "", pub set: Vec<Edit> = [], pub state: str = "", pub talk: str = "" }
 
 @derive(std.Json)
 pub struct StandNow { pub at: V3, pub fall: f32 = 0.0, pub now: SpriteNow, pub face: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 } }
@@ -40,7 +40,7 @@ fn Scene.has_clip(s: Scene, id: str, clip: str) -> bool {
 fn Scene.check_uses(s: Scene, v: View) fails { BadProject } {
     if !v.prompt.is_empty() && (v.follow.is_empty() || s.layer(v.prompt).is_none()) { fail problem("${s.id}: invalid prompt ${v.prompt}") }
     for a in v.stands { for u in a.uses {
-        if u.keys.is_empty() || !u.clip.is_empty() && a.sprite.clip(u.clip).is_none() || !u.state.is_empty() && s.state(u.state).is_none() { fail problem("${a.sprite.id}: invalid use") }
+        if u.keys.is_empty() || !u.clip.is_empty() && a.sprite.clip(u.clip).is_none() || !u.state.is_empty() && s.state(u.state).is_none() || !u.talk.is_empty() && s.talk(u.talk).is_none() { fail problem("${a.sprite.id}: invalid use") }
         s.check_edits(u.set)?
     } }
 }
@@ -65,16 +65,14 @@ fn View.usable(v: View, now: [StandNow]) -> Option<(u64, u64)> {
     }
     best
 }
-fn Player.held_still(r: Player, s: Scene) -> bool { r.state < s.states.len() && s.states[r.state].holds }
 fn Player.use_near(mut r: Player, p: Project, key: str) {
     let s = p.scenes[r.scene]
-    if r.held_still(s) { return }
     for l in s.layers {
         let .Some(v) = l.view else { continue }
         let .Some((i, k)) = v.usable(r.stands) else { continue }
         let u = v.stands[i].uses[k]
         if !u.keys.contains(key) { continue }
-        r.apply(p, Event { on: .KeyDown, set: u.set.clone(), state: u.state.clone() })
+        r.apply(p, Event { on: .KeyDown, set: u.set.clone(), state: u.state.clone(), talk: u.talk.clone() })
         return
     }
 }
@@ -85,7 +83,7 @@ fn Player.point_out(mut r: Player, p: Project, l: Layer, v: View) {
     let shown = false
     let (x, y) = (r.places[n].x, r.places[n].y)
     let image = r.places[n].image.clone()
-    if !r.held_still(s) && v.stand(v.follow) is .Some(who) && v.usable(r.stands) is .Some((i, k)) {
+    if r.talking.is_none() && v.stand(v.follow) is .Some(who) && v.usable(r.stands) is .Some((i, k)) {
         let top = r.stands[who].at
         top.y += v.stands[who].tall / std.f32.max(std.f32.cos(v.pitch), 0.2)
         if v.camera(r.gaze).project(top, l.w, l.h) is .Some((a, b)) {
@@ -220,7 +218,7 @@ fn Player.tread(mut r: Player, p: Project, dt: f32) {
             let s = v.stands[i].sprite
             let (cell, at) = (s.cell(r.stands[i].now), r.stands[i].at)
             if s.walk is .Some(w) {
-                let go: Option<(f32, f32, u64)> = if r.held_still(p.scenes[r.scene]) { .None } else { w.way(r.held) }
+                let go: Option<(f32, f32, u64)> = if r.talking.is_some() { .None } else { w.way(r.held) }
                 let way = if go is .Some((x, y, _)) { camera.right().times(x * w.speed).sub(camera.ahead().times(y * w.speed)) } else { V3 {} }
                 let next = v.tread(r.stands, i, way, dt, r.floors[r.scene])
                 r.stands[i] = move next
@@ -248,7 +246,7 @@ fn Player.treading(r: Player, s: Scene) -> bool {
         for i in 0..v.stands.len() {
             let a = v.stands[i].sprite
             if a.moves(r.stands[i].now, r.reduced) { return true }
-            if a.walk is .Some(w) && (w.way(r.held).is_some() && !r.held_still(s) || w.walks(r.stands[i].now)) { return true }
+            if a.walk is .Some(w) && (w.way(r.held).is_some() && r.talking.is_none() || w.walks(r.stands[i].now)) { return true }
         }
         if v.stand(v.follow) is .Some(i) && r.stands[i].at.sub(r.gaze).length() > 0.002 { return true }
     }

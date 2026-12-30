@@ -10,9 +10,9 @@ pub struct Project {
     pub font: Option<BitmapFont> = .None
 }
 
-/// Equal cells, left to right then down. `chars` is in Unicode scalar order on the sheet.
+/// Equal cells, left to right then down. `chars` is in Unicode scalar order on the sheet. `widths` gives each one its own advance.
 @derive(std.Json)
-pub struct BitmapFont { pub image: str, pub chars: str, pub columns: u32, pub w: u32, pub h: u32, pub advance: u32 }
+pub struct BitmapFont { pub image: str, pub chars: str, pub columns: u32, pub w: u32, pub h: u32, pub advance: u32, pub widths: Vec<u32> = [] }
 
 @derive(std.Json)
 pub struct Scene {
@@ -22,13 +22,14 @@ pub struct Scene {
     pub events: Vec<Event> = []
     /// The first state is entered on arrival. Scene events also work in every state.
     pub states: Vec<State> = []
+    pub talks: Vec<Talk> = [], pub talk_box: Option<TalkBox> = .None
 }
 
 @derive(std.Json)
 pub struct Camera2 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub follow: str = "" }
 
 @derive(std.Json)
-pub struct State { pub id: str, pub holds: bool = false, pub set: Vec<Edit> = [], pub events: Vec<Event> = [] }
+pub struct State { pub id: str, pub set: Vec<Edit> = [], pub events: Vec<Event> = [] }
 
 @derive(Copy, std.Json)
 pub struct Area { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32, pub h: f32, pub ellipse: bool = false }
@@ -83,7 +84,7 @@ pub enum Trigger { Press, Click, Hover, Leave, Drag, Drop, Cross, Loop, KeyDown,
 @derive(std.Json)
 pub struct Event {
     pub on: Trigger, pub target: str = "", pub key: str = "", pub seconds: f32 = 0.0
-    pub set: Vec<Edit> = [], pub state: str = "", pub scene: str = ""
+    pub set: Vec<Edit> = [], pub state: str = "", pub scene: str = "", pub talk: str = ""
 }
 
 @derive(Copy, std.Json)
@@ -156,6 +157,7 @@ fn Project.check_events(p: Project, s: Scene, events: [Event]) fails { BadProjec
             if e.on == .Finish && s.layers[i].view.is_none() { fail problem("${e.target}: no animation") }
             if (e.on == .Cross || e.on == .Loop || e.on == .Drop || e.on == .Drag) && s.layers[i].drag.is_none() { fail problem("${e.target}: not draggable") }
         }
+        if !e.talk.is_empty() && s.talk(e.talk).is_none() { fail problem("${s.id}: unknown talk ${e.talk}") }
         s.check_edits(e.set)?
     }
 }
@@ -164,7 +166,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
     let p = std.json.decode<Project>(text) catch { std.json.Bad { at, expected, .. } => fail problem("project byte $at: expected $expected") }
     if p.width == 0 || p.width > 16384 || p.height == 0 || p.height > 16384 { fail problem("invalid project dimensions") }
     if p.scene(p.start).is_none() { fail problem("unknown start scene ${p.start}") }
-    if p.font is .Some(f) && (f.columns == 0 || f.w == 0 || f.h == 0 || f.advance == 0 || f.chars.is_empty()) { fail problem("invalid bitmap font") }
+    if p.font is .Some(f) && (f.columns == 0 || f.w == 0 || f.h == 0 || f.advance == 0 || f.chars.is_empty() || !f.widths.is_empty() && f.widths.len() != letters(f.chars).len()) { fail problem("invalid bitmap font") }
     p.compose()?
     for n in 0..p.scenes.len() {
         let s = p.scenes[n]
@@ -198,6 +200,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
             }
         }
         p.check_events(s, s.events)?
+        s.check_talks(p.font.is_some())?
         for i in 0..s.states.len() {
             let a = s.states[i]
             if a.id.is_empty() || s.state(a.id) != .Some(i) { fail problem("${s.id}: empty or duplicate state ${a.id}") }

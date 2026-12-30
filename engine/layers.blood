@@ -67,8 +67,8 @@ fn Library.label(b: Library, port: Viewport, mut f: gfx.Frame, font: BitmapFont,
         if ch == 10 { pen.y += h; pen.x = at.x; continue }
         let n = b.glyphs.lookup(ch.to_u64().to_u32()) ?? return false
         let (u, v) = ((n % columns).to_f32() * du, (n / columns).to_f32() * dv)
-        if !port.quad(mut f, sheet.slot, Area { x: pen.x, y: pen.y, w, h }, clip, [u, v, u + du, v + dv], color) { return false }
-        pen.x += font.advance.to_f32()
+        if ch != 32 && !port.quad(mut f, sheet.slot, Area { x: pen.x, y: pen.y, w, h }, clip, [u, v, u + du, v + dv], color) { return false }
+        pen.x += if font.widths.is_empty() { font.advance } else { font.widths[n] }.to_f32()
     }
     true
 }

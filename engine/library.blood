@@ -117,6 +117,11 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
             }
         }
         for e in s.events { b.edits(cast, e.set)? }
+        for t in s.talks {
+            for l in t.lines { b.content(t.id, "", l.who)?; b.content(t.id, "", l.text)?; b.edits(cast, l.set)? }
+            b.edits(cast, t.set)?
+        }
+        if s.talk_box is .Some(box) { for a in box.buttons { b.content(a.layer, a.over, "")?; b.content(a.layer, a.on, "")? } }
         for a in s.states {
             b.edits(cast, a.set)?
             for e in a.events { b.edits(cast, e.set)? }

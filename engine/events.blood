@@ -35,6 +35,7 @@ pub struct Player {
     pub stands: Vec<StandNow> = [], gaze: V3 = V3 {}
     /// The solid ground of each scene. `Library.begin` fills it.
     floors: Vec<Solid> = []
+    talking: Option<Talking> = .None, pub said: Vec<Said> = [], pub auto: bool = false
 }
 
 pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
@@ -45,7 +46,7 @@ pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
     let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
-    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors) }
+    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto }
     for l in s.layers {
         if l.view is .Some(v) {
             r.stands = v.starts()
@@ -86,6 +87,7 @@ fn Player.apply(mut r: Player, p: Project, e: Event) {
         r.hovered = .None
         r.edit(s, s.states[n].set)
     }
+    if !e.talk.is_empty() { r.start_talk(p, e.talk) }
     r.place(p)
     if r.capture is .Some(c) && (!r.layout.positions[c.layer].visible || !r.places[c.layer].enabled) { r.capture = .None }
 }
@@ -186,8 +188,10 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
     match input.phase {
         .Tick => { r.advance(p, input.seconds); return }
         .KeyDown | .KeyUp => {
+            let fresh = input.phase == .KeyDown && !r.held.contains(input.key)
             if input.phase == .KeyUp { r.held.retain { k => k != input.key } } else if !r.held.contains(input.key) { r.held.push(input.key.clone()) }
-            if !r.fire(p, if input.phase == .KeyDown { .KeyDown } else { .KeyUp }, "", input.key) && input.phase == .KeyDown { r.use_near(p, input.key) }
+            if r.talking.is_some() { if fresh { r.talk_key(p, input.key) }; return }
+            if !r.fire(p, if input.phase == .KeyDown { .KeyDown } else { .KeyUp }, "", input.key) && fresh { r.use_near(p, input.key) }
             return
         }
         .Exit | .Cancel => {
@@ -197,6 +201,7 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
         }
         _ => r.pointer = .Some(at)
     }
+    if r.talking.is_some() { r.talk_pointer(p, input.phase == .Down); return }
     if input.phase == .Down {
         r.capture = .None
         if r.pick(s, false) is .Some(i) {

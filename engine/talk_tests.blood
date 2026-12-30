@@ -1,0 +1,67 @@
+namespace engine
+
+priv const CHAT: str = """
+{"width":200,"height":100,"start":"a","font":{"image":"f","chars":" abcdefghi.","columns":11,"w":10,"h":10,"advance":10},
+ "scenes":[{"id":"a","layers":[
+  {"id":"panel","screen":true,"visible":false},{"id":"tag","parent":"panel"},{"id":"name","parent":"tag"},
+  {"id":"text","parent":"panel","w":60},{"id":"more","parent":"panel"},{"id":"auto","parent":"panel","x":150,"y":80,"w":20,"h":10},
+  {"id":"log","screen":true,"visible":false},{"id":"names","parent":"log"},{"id":"rows","parent":"log","w":100,"h":20}],
+  "events":[{"on":"KeyDown","key":"t","talk":"chat"}],
+  "talk_box":{"panel":"panel","tag":"tag","name":"name","text":"text","more":"more","log":"log","log_names":"names","log_text":"rows","pace":10,
+   "buttons":[{"layer":"auto","does":"Auto"}],"keys":[{"key":"e","does":"Next"},{"key":"l","does":"Log"},{"key":"h","does":"Hide"}]},
+  "talks":[{"id":"chat","lines":[{"who":"a","text":"abc def ghi"},{"who":"b","text":"hi"}]}]}]}
+"""
+priv fn chat() -> Project { Project.load(CHAT) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } } }
+priv fn tap(mut r: Player, p: Project, key: str) {
+    r.send(p, Signal { phase: .KeyDown, key: key.clone() })
+    r.send(p, Signal { phase: .KeyUp, key: key.clone() })
+}
+priv fn shows_now(r: Player, id: str) -> bool { for i in 0..r.places.len() { if r.places[i].id == id { return r.layout.positions[i].visible } }; false }
+priv fn reads_now(r: Player, id: str) -> str { for a in r.places { if a.id == id { return a.text.clone() } }; "" }
+
+test "a line types out, the mark waits for it, and the next press finishes before it moves on" {
+    let p = chat()
+    let r = p.begin()
+    tap(mut r, p, "t")
+    r.send(p, Signal { phase: .Tick, seconds: 0.35 })
+    assert reads_now(r, "text").len() >= 3 && reads_now(r, "text").len() <= 5 && !shows_now(r, "more")
+    tap(mut r, p, "e")
+    assert reads_now(r, "text") == "abc\ndef\nghi" && shows_now(r, "more")
+    tap(mut r, p, "e")
+    assert reads_now(r, "name") == "b" && !shows_now(r, "more")
+    tap(mut r, p, "e")
+    tap(mut r, p, "e")
+    assert !shows_now(r, "panel")
+}
+
+test "holding the key down doesn't run through a conversation" {
+    let p = chat()
+    let r = p.begin()
+    tap(mut r, p, "t")
+    for _ in 0..9u64 { r.send(p, Signal { phase: .KeyDown, key: "e" }) }
+    assert reads_now(r, "name") == "a" && reads_now(r, "text") == "abc\ndef\nghi"
+}
+
+test "auto reads to the end by itself after its button is clicked" {
+    let p = chat()
+    let r = p.begin()
+    tap(mut r, p, "t")
+    r.send(p, Signal { phase: .Tick, seconds: 9.0 })
+    assert reads_now(r, "name") == "a"
+    r.send(p, Signal { phase: .Down, x: 155.0, y: 85.0 })
+    r.send(p, Signal { phase: .Tick, seconds: 9.0 })
+    assert !shows_now(r, "panel")
+}
+
+test "the log shows who said what, and hiding shows the scene until any key" {
+    let p = chat()
+    let r = p.begin()
+    tap(mut r, p, "t")
+    for key in ["e", "e", "l"] { tap(mut r, p, key) }
+    assert shows_now(r, "log") && !shows_now(r, "panel") && reads_now(r, "names") == "\nb" && reads_now(r, "rows") == "ghi\nhi"
+    tap(mut r, p, "l")
+    tap(mut r, p, "h")
+    assert !shows_now(r, "log") && !shows_now(r, "panel")
+    tap(mut r, p, "x")
+    assert shows_now(r, "panel") && reads_now(r, "name") == "b"
+}
