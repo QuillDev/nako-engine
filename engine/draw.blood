@@ -175,7 +175,8 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                 let haze = linear(w.haze)
                 inst.toon = [way.x, way.y, way.z, if m.light_picture.is_some() { m.light } else { 0.0 }]
                 inst.edge = [haze[0], haze[1], haze[2], w.thick]
-                for c in 0..3u64 { inst.color[c] = m.color[c] * w.light; inst.shade[c] = m.color[c] * w.dark; inst.glow[c] = m.glow[c] * w.glow }
+                let shade = linear(w.dark_color)
+                for c in 0..3u64 { inst.color[c] = m.color[c] * w.light; inst.shade[c] = m.color[c] * w.dark * shade[c]; inst.glow[c] = m.glow[c] * w.glow }
                 if o.sky {
                     inst.edge[3] = 0.0
                 } else if w.surface_lamps && m.look == .Surface && m.light_picture.is_none() {

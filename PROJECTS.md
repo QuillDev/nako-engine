@@ -1,6 +1,6 @@
 # File-driven games
 
-Put `project.json` next to `assets/registry.json`. Use the existing registry format with `Texture` and `Model` assets. Layers and world objects refer to ids, not paths. Use `{"assets":[]}` for an input-only project. Keep the game and its assets in their own repository.
+Put `project.json` next to `assets/registry.json`. Use the existing registry format with `Texture`, `Model` and `Sound` assets. Sounds are 16-bit WAV at 48000 Hz. The browser player is silent for now. Layers and world objects refer to ids, not paths. Use `{"assets":[]}` for an input-only project. Keep the game and its assets in their own repository.
 
 ```json
 {
@@ -34,7 +34,7 @@ For the example above, this `inputs.json` visits `a`, `b`, then `a`:
 
 [Project, Scene, Layer, Event and Edit](engine/project.blood) define the fields and defaults. Coordinates are top left, in logical pixels. Times are seconds. A scene has an ordered `layers` array, back to front. Omit content for an invisible hit region. Images default to natural size; specify `w,h` for hit testing or scaling. `parent` inherits visibility and position from an earlier layer. `enabled:false` turns off that layer's pointer handling without hiding it. `camera:{x,y,follow}` scrolls the world, optionally centering on a named layer. Put `screen:true` on a root to ignore scrolling. `crop` clips to a screen rectangle.
 
-For dialogue, layer a panel, portrait and `text` over a running world, or put them in a separate scene. Supply `font:{image,chars,columns,w,h,advance}`: a white transparent bitmap sheet of equal cells in `chars` order, left to right, then down. `color` is a decimal RGB integer. Use explicit newlines. The frame budget is 1024 images including glyphs.
+For dialogue, layer a panel, portrait and `text` over a running world, or put them in a separate scene. Supply `font:{image,chars,columns,w,h,advance}`: a white transparent bitmap sheet of equal cells in `chars` order, left to right, then down. With `detail:2` the sheet is drawn at twice those sizes, so letters stay sharp in a larger window. `color` is a decimal RGB integer. Use explicit newlines. The frame budget is 1024 images including glyphs.
 
 A layer with `view:{world,actor,...}` places a live 3D world at `x,y,w,h`. Use model objects, not editor cubes. There is one such view per scene, with one animated object named by `actor`. The sky is transparent unless specified. `span` selects orthographic height; zero uses perspective. `play:{clip,from,to}` selects a named GLB animation range. `looping` repeats it. `still` and `hold` select a reduced motion sample and duration. For pointer tracking, `look` names a layer whose center is the origin, `source` a draggable layer. `aim` and `sway` name nodes in the view, `basis` a joint for reorienting the axes, `gain` radians per pixel, `limit` maximum rotations. `blend` is a second sample time in the clip; `weight` controls how much to mix in on focus, hover or drag.
 
@@ -60,6 +60,26 @@ Define reusable groups in `components` alongside `scenes`. An instance is a laye
 On a child, `right` with a fixed `w` pins its right edge that many pixels from its parent's right edge, ignoring `x`. Without `w`, it stretches from `x` to that inset. `bottom` works the same way with `h` and `y`. Give the parent a size on that axis. For a resizable frame, pin fixed corners and stretch only the strips between them.
 
 Use `parts` to override `image`, `text`, `color` or `visible` on an instance. At load, parts become ordinary layers with dotted ids for input, edits and traces. Keep these ids unique. Expansion allows up to 4096 added layers across definitions and scenes. The frame budget still applies.
+
+## Sprites, standing drawings and talks
+
+A layer can hold a tile map in `tiles` and animated `sprites` that walk with held keys and stop at solid tiles and each other's `body`. See [TileMap and Sprite](engine/tiles.blood). `camera.follow` can name a sprite.
+
+In a `view`, `stands` puts flat drawings upright in the 3D world. They walk on its solid models and cast shadows. `follow` names the one the camera keeps to, and `uses` says what it can do beside another. `soft:true` blends their edges, and `detail:2` draws the view at twice the window's pixels. See [Standee and Use](engine/stands.blood).
+
+`counts` are whole numbers kept through every scene. Edits add to them with `count` and `by`, `needs` tests them, `{id}` in text shows one and `meter` fills a picture by it. See [Count and Need](engine/counts.blood).
+
+`talks` are conversations with lines that type out, and choices that change counts or lead to another talk. `talk_box` names the layers, buttons, keys and voices they use. See [Talk and TalkBox](engine/talk.blood).
+
+## World time and saves
+
+Every sprite, standing drawing and count is an entity that lasts for the whole run, so a scene is as it was left when someone comes back. Give a drawing `stages:[{id,clip,seconds,next}]` for anything that changes over time, such as a plant or a lamp. It starts in the first, and an edit with `stage` moves it to another. Stages run on world time, also in scenes nobody is in. World time stops during a conversation and in a state with `holds:true`.
+
+To save, give the project a `save` folder name and put `saves:true` on the scenes to save in. An event with `resume:true` goes on from the saved game, and a layer with `saved:true` only shows while there is one. A save holds only positions, clips, stages and counts that changed, by id, so art and text can change under it. Layers, 3D model animation and the conversation log aren't saved. Renaming a scene, drawing or count loses what was saved for it.
+
+Both players save every `save_every` seconds of play (180 unless set) and on closing. The native one writes under `nako-games` in the local application data folder, the browser one to local storage. A save that can't be used is moved aside.
+
+A game written in code gets the same file handling. Implement `save` and `resume` on its `engine.native.Program` and call `play(state, "My game", "scene.json", false, SavePlan { folder: "my-game" })`. What the text holds is up to the game.
 
 ## Events
 

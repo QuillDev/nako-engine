@@ -1,0 +1,365 @@
+/// Conversations over a running scene: text that types out, a mark when it waits, and auto, skip, log and hide.
+namespace engine
+
+@derive(Copy, Eq, std.Json)
+pub enum TalkControl { Next, Auto, Skip, Log, Hide, Older, Newer }
+
+/// `set` runs as the line begins. Text wraps to the width of the box's text layer.
+@derive(std.Json)
+pub struct TalkLine { pub who: str = "", pub text: str, pub set: Vec<Edit> = [] }
+/// Something to answer with once the last line is out. It only shows while `needs` hold, and `talk` goes on from it.
+@derive(std.Json)
+pub struct TalkChoice { pub text: str, pub needs: Vec<Need> = [], pub set: Vec<Edit> = [], pub talk: str = "" }
+/// `set` runs when the conversation ends here.
+@derive(std.Json)
+pub struct Talk { pub id: str, pub lines: Vec<TalkLine>, pub choices: Vec<TalkChoice> = [], pub set: Vec<Edit> = [] }
+/// The layers of one answer, from the top down. Fewer answers use the lowest.
+@derive(std.Json)
+pub struct ChoiceSlot { pub layer: str, pub text: str }
+/// The sounds letters make while `who` talks, or anyone else when that is empty. One plays for every few letters.
+@derive(std.Json)
+pub struct TalkVoice { pub who: str = "", pub sounds: Vec<str>, pub every: u64 = 2, pub loud: f32 = 1.0 }
+
+/// `over` is its picture under the pointer and `on` while its mode is running.
+@derive(std.Json)
+pub struct TalkButton { pub layer: str, pub does: TalkControl, pub over: str = "", pub on: str = "" }
+@derive(std.Json)
+pub struct TalkKey { pub key: str, pub does: TalkControl }
+
+/// The layers a scene's conversations use. `panel` and `log` hold the others as children. `tag` hides when nobody is named.
+/// `more` shows and bobs once a line is complete. `pace` is letters a second.
+@derive(std.Json)
+pub struct TalkBox {
+    pub panel: str, pub tag: str, pub name: str, pub text: str, pub more: str
+    pub log: str, pub log_names: str, pub log_text: str
+    pub buttons: Vec<TalkButton> = [], pub keys: Vec<TalkKey> = [], pub pace: f32 = 45.0
+    /// `over` is the picture of the answer that is picked out. `you` is who the log says gave it.
+    pub choices: Vec<ChoiceSlot> = [], pub over: str = "", pub you: str = "", pub voices: Vec<TalkVoice> = []
+}
+
+@derive(std.Json)
+pub struct Said { pub who: str, pub text: str }
+@derive(Copy)
+struct Talking {
+    talk: u64, line: u64 = 0, shown: u64 = 0, total: u64 = 0, rest: f32 = 0.0, wait: f32 = 0.0, age: f32 = 0.0
+    skip: bool = false, log: bool = false, hidden: bool = false, back: u64 = 0, over: Option<u64> = .None, pick: Option<u64> = .None
+}
+const MOST_SAID: u64 = 200
+
+fn BitmapFont.step(f: BitmapFont, ch: u32) -> f32 {
+    if f.widths.is_empty() { return f.advance.to_f32() }
+    let i: u64 = 0
+    for own in f.chars.chars() { if own.to_u64().to_u32() == ch { return f.widths[i].to_f32() }; i += 1 }
+    f.advance.to_f32()
+}
+fn BitmapFont.wide(f: BitmapFont, text: str) -> f32 {
+    let out: f32 = 0.0
+    for ch in text.chars() { out += f.step(ch.to_u64().to_u32()) }
+    out
+}
+fn BitmapFont.wrap(f: BitmapFont, text: str, w: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.split("\n") {
+        let row = ""
+        for word in part.split(" ") {
+            let longer = if row.is_empty() { word.clone() } else { "$row $word" }
+            if !row.is_empty() && w > 0.0 && f.wide(longer) > w { out.push(row.clone()); row = word.clone() } else { row = longer.clone() }
+        }
+        out.push(row.clone())
+    }
+    out
+}
+fn letters(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for ch in text.chars() { out.push(ch.to_u64().to_u32()) }
+    out
+}
+
+fn Scene.talk(s: Scene, id: str) -> Option<u64> {
+    for i in 0..s.talks.len() { if s.talks[i].id == id { return .Some(i) } }
+    .None
+}
+fn Scene.check_talks(s: Scene, font: bool, counts: [Count]) fails { BadProject } {
+    if s.talks.is_empty() && s.talk_box.is_none() { return }
+    let .Some(b) = s.talk_box else { fail problem("${s.id}: talks need a talk_box") }
+    if !font || b.pace <= 0.0 { fail problem("${s.id}: talks need a font and a pace") }
+    for id in [b.panel.clone(), b.tag.clone(), b.name.clone(), b.text.clone(), b.more.clone(), b.log.clone(), b.log_names.clone(), b.log_text.clone()] {
+        if s.layer(id).is_none() { fail problem("${s.id}: unknown talk layer $id") }
+    }
+    for a in b.buttons { if s.layer(a.layer).is_none() { fail problem("${s.id}: unknown talk button ${a.layer}") } }
+    for c in b.choices { for id in [c.layer.clone(), c.text.clone()] { if s.layer(id).is_none() { fail problem("${s.id}: unknown talk layer $id") } } }
+    for v in b.voices { if v.sounds.is_empty() || v.every == 0 { fail problem("${s.id}: invalid voice ${v.who}") } }
+    for i in 0..s.talks.len() {
+        let t = s.talks[i]
+        if t.choices.len() > b.choices.len() { fail problem("${t.id}: more choices than there is room for") }
+        for c in t.choices {
+            if c.text.is_empty() || !c.talk.is_empty() && s.talk(c.talk).is_none() { fail problem("${t.id}: invalid choice ${c.text}") }
+            check_needs(counts, c.needs, t.id)?
+            s.check_edits(c.set, counts)?
+        }
+        if t.id.is_empty() || s.talk(t.id) != .Some(i) || t.lines.is_empty() { fail problem("${s.id}: empty or duplicate talk ${t.id}") }
+        for l in t.lines { if l.text.is_empty() { fail problem("${t.id}: empty line") }; s.check_edits(l.set, counts)? }
+        s.check_edits(t.set, counts)?
+    }
+}
+
+fn Player.turn_on(mut r: Player, s: Scene, id: str, on: bool) { if s.layer(id) is .Some(i) { r.places[i].visible = on } }
+fn Player.write(mut r: Player, s: Scene, id: str, text: str) { if s.layer(id) is .Some(i) { r.places[i].text = text.clone() } }
+
+/// What the box says now, wrapped.
+fn Player.words(r: Player, p: Project, t: Talking) -> str {
+    let s = p.scenes[r.scene]
+    let text = s.talks[t.talk].lines[t.line].text
+    let .Some(f) = p.font else { return text.clone() }
+    let .Some(b) = s.talk_box else { return text.clone() }
+    let w = if s.layer(b.text) is .Some(i) { s.layers[i].w } else { 0.0f32 }
+    std.text.join(f.wrap(text, w), "\n")
+}
+
+fn Player.start_talk(mut r: Player, p: Project, id: str) {
+    let s = p.scenes[r.scene]
+    let .Some(n) = s.talk(id) else { return }
+    r.capture = .None
+    r.talking = .Some(Talking { talk: n })
+    r.start_line(p, 0)
+}
+fn Player.start_line(mut r: Player, p: Project, n: u64) {
+    let s = p.scenes[r.scene]
+    let .Some(old) = r.talking else { return }
+    let one = s.talks[old.talk].lines[n]
+    r.edit(s, one.set)
+    r.note(one.who, one.text)
+    let t = Talking { talk: old.talk, line: n, skip: old.skip, over: old.over }
+    t.total = letters(r.words(p, t)).len()
+    if r.reduced { t.shown = t.total }
+    r.talking = .Some(t)
+    r.lay_out(p)
+}
+/// The answers that can be given now, once the last line is out.
+fn Player.answers(r: Player, s: Scene, t: Talking) -> Vec<u64> {
+    let own = s.talks[t.talk]
+    if t.line + 1 < own.lines.len() || t.shown < t.total { return [] }
+    [i for i in 0..own.choices.len() if r.meets(own.choices[i].needs)]
+}
+fn Player.answer(mut r: Player, p: Project, n: u64) {
+    let s = p.scenes[r.scene]
+    let .Some(t) = r.talking else { return }
+    let all = r.answers(s, t)
+    if n >= all.len() { return }
+    let c = s.talks[t.talk].choices[all[n]]
+    if s.talk_box is .Some(b) { r.note(b.you, c.text) }
+    r.edit(s, c.set)
+    if c.talk.is_empty() { r.end_talk(p, t.talk) } else { r.start_talk(p, c.talk) }
+}
+fn Player.note(mut r: Player, who: str, text: str) {
+    if r.said.len() == MOST_SAID { let _ = try r.said.remove(0) }
+    r.said.push(Said { who: who.clone(), text: text.clone() })
+}
+fn Player.next_line(mut r: Player, p: Project) {
+    let s = p.scenes[r.scene]
+    let .Some(t) = r.talking else { return }
+    if t.line + 1 < s.talks[t.talk].lines.len() { r.start_line(p, t.line + 1); return }
+    r.end_talk(p, t.talk)
+}
+fn Player.end_talk(mut r: Player, p: Project, talk: u64) {
+    let s = p.scenes[r.scene]
+    r.talking = .None
+    r.before = .None
+    if s.talk_box is .Some(b) { r.turn_on(s, b.panel, false); r.turn_on(s, b.log, false) }
+    r.edit(s, s.talks[talk].set)
+    r.place(p)
+}
+
+/// Put the conversation into its layers.
+fn Player.lay_out(mut r: Player, p: Project) {
+    let s = p.scenes[r.scene]
+    let .Some(t) = r.talking else { return }
+    let .Some(b) = s.talk_box else { return }
+    let .Some(f) = p.font else { return }
+    let who = s.talks[t.talk].lines[t.line].who
+    r.turn_on(s, b.panel, !t.log && !t.hidden)
+    r.turn_on(s, b.log, t.log)
+    r.turn_on(s, b.tag, !who.is_empty())
+    let all = r.answers(s, t)
+    r.turn_on(s, b.more, t.shown == t.total && !t.skip && all.is_empty())
+    for k in 0..b.choices.len() {
+        let used = k + all.len() >= b.choices.len()
+        r.turn_on(s, b.choices[k].layer, used)
+        if !used { continue }
+        let n = k + all.len() - b.choices.len()
+        r.write(s, b.choices[k].text, "${n + 1}. ${s.talks[t.talk].choices[all[n]].text}")
+        if s.layer(b.choices[k].layer) is .Some(i) { r.places[i].image = if t.pick == .Some(n) && !b.over.is_empty() { b.over.clone() } else { s.layers[i].image.clone() } }
+    }
+    r.write(s, b.name, who)
+    if s.layer(b.name) is .Some(i) { r.places[i].x = s.layers[i].x + std.f32.round((s.layers[i].w - f.wide(who)) * 0.5) }
+    let shown = ""
+    let count: u64 = 0
+    for ch in r.words(p, t).chars() {
+        if count == t.shown { break }
+        shown.push(std.text.from_scalar(ch.to_u64().to_u32()))
+        count += 1
+    }
+    r.write(s, b.text, shown)
+    if t.log && s.layer(b.log_text) is .Some(i) {
+        let names: Vec<str> = []
+        let rows: Vec<str> = []
+        for one in r.said {
+            let first = true
+            for row in f.wrap(one.text.replace("\n", " "), s.layers[i].w) { names.push(if first { one.who.clone() } else { "" }); rows.push(row.clone()); first = false }
+        }
+        let room = std.num.max((s.layers[i].h / f.h.to_f32()).to_u64(), 1)
+        let most = if rows.len() > room { rows.len() - room } else { 0 }
+        t.back = std.num.min(t.back, most)
+        r.talking = .Some(t)
+        let from = most - t.back
+        let to = std.num.min(from + room, rows.len())
+        r.write(s, b.log_names, std.text.join(names.slice(from, to), "\n"))
+        r.write(s, b.log_text, std.text.join(rows.slice(from, to), "\n"))
+    }
+    for k in 0..b.buttons.len() {
+        let a = b.buttons[k]
+        let .Some(i) = s.layer(a.layer) else { continue }
+        let runs = a.does == .Auto && r.auto || a.does == .Skip && t.skip
+        r.places[i].image = if runs && !a.on.is_empty() { a.on.clone() } else if t.over == .Some(k) && !a.over.is_empty() { a.over.clone() } else { s.layers[i].image.clone() }
+    }
+    r.place(p)
+}
+
+fn Player.control(mut r: Player, p: Project, does: TalkControl) {
+    let .Some(t) = r.talking else { return }
+    if t.hidden { t.hidden = false }
+    else if t.log {
+        match does {
+            .Older => t.back += 1
+            .Newer => if t.back > 0 { t.back -= 1 }
+            _ => t.log = false
+        }
+    } else {
+        match does {
+            .Older | .Newer => {
+                let count = r.answers(p.scenes[r.scene], t).len()
+                if count == 0 { return }
+                t.pick = .Some(if t.pick is .Some(n) { if does == .Newer { (n + 1) % count } else { (n + count - 1) % count } } else if does == .Newer { 0 } else { count - 1 })
+            }
+            .Next => {
+                if !r.answers(p.scenes[r.scene], t).is_empty() {
+                    // Pressing on through the text must not answer by accident, so the first press only picks one out.
+                    if t.pick is .Some(n) { r.answer(p, n); return }
+                    t.pick = .Some(0)
+                }
+                else if t.skip { t.skip = false }
+                else if t.shown < t.total { t.shown = t.total; t.wait = 0.0 }
+                else { r.next_line(p); return }
+            }
+            .Auto => { r.auto = !r.auto; t.skip = false; t.wait = 0.0 }
+            .Skip => { t.skip = !t.skip; t.wait = 0.0 }
+            .Log => { t.log = true; t.skip = false; t.back = 0 }
+            .Hide => { t.hidden = true; t.skip = false }
+        }
+    }
+    r.talking = .Some(t)
+    r.lay_out(p)
+}
+fn Player.talk_key(mut r: Player, p: Project, key: str) {
+    let .Some(t) = r.talking else { return }
+    if t.hidden { r.control(p, .Next); return }
+    let .Some(b) = p.scenes[r.scene].talk_box else { return }
+    if !t.log {
+        for n in 0..r.answers(p.scenes[r.scene], t).len() { if key == "${n + 1}" { r.answer(p, n); return } }
+    }
+    for k in b.keys { if k.key == key { r.control(p, k.does); return } }
+}
+fn Player.button_at(r: Player, s: Scene) -> Option<u64> {
+    let b = s.talk_box?
+    let at = r.pointer?
+    for k in 0..b.buttons.len() {
+        if s.layer(b.buttons[k].layer) is .Some(i) && r.layout.positions[i].hit(s.layers[i], at) { return .Some(k) }
+    }
+    .None
+}
+fn Player.answer_at(r: Player, s: Scene, t: Talking) -> Option<u64> {
+    let b = s.talk_box?
+    let at = r.pointer?
+    let count = r.answers(s, t).len()
+    for n in 0..count {
+        if s.layer(b.choices[b.choices.len() - count + n].layer) is .Some(i) && r.layout.positions[i].hit(s.layers[i], at) { return .Some(n) }
+    }
+    .None
+}
+/// A click on a button or an answer uses it. Anywhere else moves the conversation on.
+fn Player.talk_pointer(mut r: Player, p: Project, pressed: bool) {
+    let s = p.scenes[r.scene]
+    let over = r.button_at(s)
+    let .Some(now) = r.talking else { return }
+    let answer = r.answer_at(s, now)
+    let pick = if answer.is_some() { answer } else { now.pick }
+    if now.over != over || now.pick != pick {
+        let t = now
+        t.over = over
+        t.pick = pick
+        r.talking = .Some(t)
+        r.lay_out(p)
+    }
+    if !pressed { return }
+    if answer is .Some(n) { r.answer(p, n); return }
+    if over.is_none() && !now.log && !now.hidden && !r.answers(s, now).is_empty() { return }
+    let does: TalkControl = if over is .Some(k) && s.talk_box is .Some(b) { b.buttons[k].does } else { .Next }
+    r.control(p, does)
+}
+
+/// How many letters' time passes after this one.
+fn pause_after(ch: u32) -> f32 { match ch { 46 | 33 | 63 => 7.0, 44 => 4.0, _ => 1.0 } }
+
+fn Player.speak(mut r: Player, p: Project, dt: f32) {
+    let s = p.scenes[r.scene]
+    let .Some(t) = r.talking else { return }
+    let .Some(b) = s.talk_box else { return }
+    if t.log || t.hidden { return }
+    t.age += dt
+    if t.shown < t.total {
+        let before = t.shown
+        if t.skip { t.shown = t.total }
+        else {
+            let text = letters(r.words(p, t))
+            t.rest -= dt
+            while t.rest <= 0.0 && t.shown < t.total { t.rest += pause_after(text[t.shown]) / b.pace; t.shown += 1 }
+            r.voice(b, s.talks[t.talk].lines[t.line].who, text[before..t.shown], before)
+        }
+        if t.shown == t.total { t.age = 0.0; t.wait = 0.0 }
+        r.talking = .Some(t)
+        if t.shown != before { r.lay_out(p) }
+        return
+    }
+    t.wait += dt
+    r.talking = .Some(t)
+    if !r.answers(s, t).is_empty() {
+        if t.skip { t.skip = false; r.talking = .Some(t); r.lay_out(p) }
+        return
+    }
+    if t.skip && t.wait >= 0.08 || r.auto && t.wait >= 1.3 + t.total.to_f32() * 0.035 { r.next_line(p); return }
+    if s.layer(b.more) is .Some(i) {
+        let y = s.layers[i].y + if r.reduced { 0.0 } else { std.f32.round(std.f32.abs(std.f32.sin(t.age * 4.0)) * -7.0) }
+        if y != r.places[i].y { r.places[i].y = y; r.place(p) }
+    }
+}
+const MOST_SOUNDS: u64 = 8
+/// One sound at most for the letters that just came out. Spaces and marks are silent.
+fn Player.voice(mut r: Player, b: TalkBox, who: str, fresh: [u32], from: u64) {
+    let best: Option<u64> = .None
+    for i in 0..b.voices.len() { if b.voices[i].who == who || b.voices[i].who.is_empty() && best.is_none() { best = .Some(i) } }
+    let .Some(k) = best else { return }
+    let v = b.voices[k]
+    for i in 0..fresh.len() {
+        let ch = fresh[i]
+        let spoken = ch >= 48 && ch <= 57 || ch >= 65 && ch <= 90 || ch >= 97 && ch <= 122 || ch > 191
+        if !spoken || (from + i) % v.every != 0 || r.sounds.len() >= MOST_SOUNDS { continue }
+        // The letter decides which, so a line always sounds the same and never drones.
+        r.sounds.push(Sound { sound: v.sounds[ch.to_u64() % v.sounds.len()].clone(), reach: 0.0, loud: v.loud })
+        return
+    }
+}
+fn Player.speaking(r: Player, s: Scene) -> bool {
+    let .Some(t) = r.talking else { return false }
+    if !t.skip && !r.answers(s, t).is_empty() { return false }
+    !t.log && !t.hidden && (!r.reduced || r.auto || t.skip || t.shown < t.total)
+}

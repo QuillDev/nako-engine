@@ -1,0 +1,39 @@
+/// Where a game's save lives on this machine, and when it is written. It knows nothing about what the text holds.
+namespace engine.native
+
+/// `folder` names the game, in small letters, digits and dashes. Without one nothing is saved. `every` is seconds of play between saves, and at 0 only closing saves.
+pub struct SavePlan { pub folder: str = "", pub every: f32 = 180.0 }
+
+struct Keeper { file: str = "", every: f32 = 0.0, last: str = "", age: f32 = 0.0 }
+
+/// The keeper and what was saved before, or empty text.
+fn Keeper.open(plan: SavePlan) -> (Keeper, str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    if plan.folder.is_empty() { return (Keeper {}, "") }
+    if !engine.is_save_folder(plan.folder) { std.sys.Stdio.eprintln("invalid save folder ${plan.folder}"); return (Keeper {}, "") }
+    let folder = std.path.join(std.path.join(nako.platform.config_root(), "nako-games"), plan.folder)
+    if (try std.sys.Fs.make_dir_all(folder)).is_err() { std.sys.Stdio.eprintln("cannot make $folder"); return (Keeper {}, "") }
+    let k = Keeper { file: std.path.join(folder, "save.json"), every: plan.every }
+    if !(std.sys.Fs.exists(k.file) ?? true) { return (move k, "") }
+    let text = std.sys.Fs.read_text(k.file) ?? ""
+    if text.is_empty() { k.set_aside() }
+    k.last = text.clone()
+    (move k, move text)
+}
+/// The game can't use what was saved. Move the file aside so the next save doesn't replace it.
+fn Keeper.set_aside(mut k: Keeper) needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("cannot use ${k.file}, so it was moved aside")
+    k.last = ""
+    if (try std.sys.Fs.rename(k.file, "${k.file}.unusable")).is_err() { k.file = "" }
+}
+/// Empty text keeps the file as it is. A new file is complete before it takes the old one's place.
+fn Keeper.keep(mut k: Keeper, text: str) needs { std.sys.Fs, std.sys.Stdio } {
+    k.age = 0.0
+    if k.file.is_empty() || text.is_empty() || text == k.last { return }
+    if (try std.sys.Fs.write_atomic(k.file, std.bytes.of_str(text))).is_err() { std.sys.Stdio.eprintln("cannot save to ${k.file}"); return }
+    k.last = text.clone()
+}
+/// Whether it is time for another save.
+fn Keeper.is_due(mut k: Keeper, seconds: f32) -> bool {
+    k.age += seconds
+    !k.file.is_empty() && k.every > 0.0 && k.age >= k.every
+}

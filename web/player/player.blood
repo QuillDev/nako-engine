@@ -28,17 +28,19 @@ fn open(bytes: [u8], reduced: bool) -> Option<Session> {
         match a.kind {
             .Model => b.model(p, mut data, a.id, file) ?? return .None
             .Texture => b.image(mut data, a.id, file) ?? return .None
+            // Checked like in the native player, but nothing plays them here yet.
+            .Sound => b.sound(mut data, a.id, file) ?? return .None
             _ => return .None
         }
     }
-    b.bind(p) ?? return .None
+    b.bind(p, mut data) ?? return .None
     let resources = gfx.Resources.new()
-    let engine.Uploads { meshes, pictures } = data
+    let engine.Uploads { meshes, pictures, .. } = data
     let slot = engine.PATCH + 1
     for m in move meshes { if !resources.mesh(slot, move m) { return .None }; slot += 1 }
     slot = 0
     for (pic, fine) in move pictures { if !resources.upload(slot, move pic, fine) { return .None }; slot += 1 }
-    let player = p.begin(reduced)
+    let player = b.begin(p, reduced)
     .Some(Session { project: move p, library: move b, player: move player, resources: move resources })
 }
 fn close(move s: Session) needs { webgl.Gl } {
@@ -52,6 +54,45 @@ pub fn nako_open(bytes: [u8], reduced: u32) -> u64 {
 }
 @export("nako_close")
 pub fn nako_close(at: u64) { provide { webgl.Gl } { close(std.hot.box_into_inner<Session>(at)) } }
+
+/// Copies text out and returns its length. Asking without room only returns the length.
+fn hand_over(text: str, mut out: [u8]) -> u32 {
+    let bytes = std.bytes.of_str(text)
+    if out.len() >= bytes.len() { for i in 0..bytes.len() { out[i] = bytes[i] } }
+    bytes.len().to_u32()
+}
+/// The name to keep this game's save under, or nothing when it doesn't save.
+@export("nako_save_name")
+pub fn nako_save_name(at: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Session>(at)
+    let n = hand_over(s.project.save, mut out)
+    std.hot.box_put(at, move s)
+    n
+}
+@export("nako_save_every")
+pub fn nako_save_every(at: u64) -> f32 {
+    let s = std.hot.box_take<Session>(at)
+    let every = s.project.save_every
+    std.hot.box_put(at, move s)
+    every
+}
+/// Nothing when there is nothing to save now.
+@export("nako_save")
+pub fn nako_save(at: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Session>(at)
+    let n = hand_over(s.player.save_text(s.project), mut out)
+    std.hot.box_put(at, move s)
+    n
+}
+/// 0 when the saved text can't be used.
+@export("nako_offer")
+pub fn nako_offer(at: u64, bytes: [u8]) -> u32 {
+    let text = std.text.from_utf8_slice(bytes) ?? return 0
+    let s = std.hot.box_take<Session>(at)
+    let ok = s.player.offer_text(s.project, text)
+    std.hot.box_put(at, move s)
+    if ok { 1 } else { 0 }
+}
 
 @export("nako_input")
 pub fn nako_input(at: u64, bytes: [u8]) -> u32 {

@@ -90,11 +90,16 @@ fn Player.timers(mut r: Player, p: Project, events: [Event], time: f32, dt: f32)
 fn Player.tick(mut r: Player, p: Project, dt: f32) {
     let s = p.scenes[r.scene]
     if r.slide(s, dt) { r.place(p) }
+    let still = r.is_still(s)
+    if !r.is_paused(s) { r.stroll(p, dt) }
+    if !still && r.world.grow(p, dt) { r.show_sprites(); r.dirty = true }
+    r.tread(p, dt)
+    r.speak(p, dt)
     let (local, global) = (r.elapsed, r.age)
     r.elapsed += dt
-    r.age += dt
+    if !still { r.age += dt }
     if r.motion(dt) is .Some(i) && r.fire(p, .Finish, s.layers[i].id) && r.elapsed == 0.0 { return }
-    if r.timers(p, s.bindings(r.state), local, dt) || r.timers(p, s.events, global, dt) { return }
+    if r.timers(p, s.bindings(r.state), local, dt) || !still && r.timers(p, s.events, global, dt) { return }
     r.react(s, dt)
     if r.capture.is_none() { r.hover(p) }
 }
@@ -105,8 +110,10 @@ pub fn Player.active(r: Player, p: Project) -> bool {
     if r.dirty || r.settling || r.playing.is_some() && (r.reaction.focus > 0.0 || r.reaction.swing != 0.0) { return true }
     if r.playing is .Some(a) && !a.finished && !(r.reduced && a.track.looping) { return true }
     if r.pointer.is_some() && r.capture.is_none() && r.pick(s, true) != r.hovered { return true }
-    for e in s.events { if e.on == .After && (r.age == 0.0 || e.seconds > r.age) { return true } }
+    if !r.is_still(s) && r.world.grows(p) { return true }
+    if !r.is_still(s) { for e in s.events { if e.on == .After && (r.age == 0.0 || e.seconds > r.age) { return true } } }
     for e in s.bindings(r.state) { if e.on == .After && (r.elapsed == 0.0 || e.seconds > r.elapsed) { return true } }
+    if !r.is_paused(s) && r.strolling(s) || r.treading(s) || r.speaking(s) { return true }
     for i in 0..r.places.len() {
         if r.places[i].entrance.is_some() { return true }
         if s.layers[i].drag is .Some(d) && d.return_y is .Some(y) && r.places[i].y != y && r.capture.is_none() { return true }

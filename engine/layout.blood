@@ -11,6 +11,8 @@ struct Entrance { slide: SlideIn, left: f32 }
 pub struct Placement {
     pub id: str, pub x: f32, pub y: f32, pub enabled: bool, pub visible: bool, pub image: str, pub text: str
     @std.Json(omit_empty) entrance: Option<Entrance> = .None
+    /// One for each of the layer's sprites, in the same order.
+    @std.Json(omit_empty) pub actors: Vec<SpriteNow> = []
 }
 
 @derive(Copy, std.Json)
@@ -31,12 +33,17 @@ fn Position.hit(p: Position, l: Layer, point: Point) -> bool {
     false
 }
 
-/// The top left of the world in logical pixels. Follow centers a world layer plus the configured offset.
+/// The top left of the world in logical pixels. Follow centers a world layer, or a sprite's feet, plus the configured offset.
 pub fn Scene.offset(s: Scene, places: [Placement], w: f32, h: f32) -> Point {
     let c = Point { x: s.camera.x, y: s.camera.y }
-    let .Some(i) = s.layer(s.camera.follow) else { return c }
-    c.x += (s.layers[i].w - w) * 0.5
-    c.y += (s.layers[i].h - h) * 0.5
+    let .Some(i) = s.camera_layer() else { return c }
+    if s.sprite(s.camera.follow) is .Some((_, k)) {
+        c.x += places[i].actors[k].x - w * 0.5
+        c.y += places[i].actors[k].y - h * 0.5
+    } else {
+        c.x += (s.layers[i].w - w) * 0.5
+        c.y += (s.layers[i].h - h) * 0.5
+    }
     let j = i
     loop {
         c.x += places[j].x

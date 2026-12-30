@@ -1,0 +1,344 @@
+/// Tile maps and sprites: what a layer paints from sheets, and what stops a sprite walking.
+namespace engine
+
+/// The widest texture every browser graphics card takes.
+const MOST_ACROSS: u64 = 8192
+const TOUCH: f32 = 0.01
+
+/// Equal square cells, left to right then down. Each grid holds one number per tile: 0 is empty, 1 is the sheet's first cell.
+/// Grids paint in file order. A tile listed in `solid` blocks the way in any of them.
+@derive(std.Json)
+pub struct TileMap {
+    pub image: str, pub columns: u32, pub size: u32, pub width: u32
+    pub grids: Vec<Vec<u32>>, pub solid: Vec<u32> = []
+}
+
+/// Cells to show in turn, each for `seconds`. One that names `next` plays once and then changes to that clip.
+@derive(std.Json)
+pub struct SpriteClip { pub id: str, pub cells: Vec<u32>, pub seconds: f32 = 0.125, pub looping: bool = true, pub next: str = "" }
+
+/// One way to walk: any of `keys` held down. `clip` plays on the move and `stand` after it stops.
+@derive(std.Json)
+pub struct Stride { pub keys: Vec<str>, pub clip: str, pub stand: str, pub flip: bool = false }
+
+/// The keys that walk a sprite, at `speed` pixels a second. The last key pressed picks the way it faces.
+@derive(std.Json)
+pub struct Walk { pub speed: f32, pub up: Stride, pub down: Stride, pub left: Stride, pub right: Stride }
+
+/// `x` and `y` are its feet: the bottom middle of the cell. `body` is the ground it covers, measured from the feet.
+/// The first clip plays until another is chosen.
+@derive(std.Json)
+pub struct Sprite {
+    pub id: str, pub image: str, pub columns: u32, pub w: u32, pub h: u32
+    pub x: f32 = 0.0, pub y: f32 = 0.0
+    pub body: Option<Area> = .None, pub clips: Vec<SpriteClip>
+    pub walk: Option<Walk> = .None
+    /// How it changes over world time, starting with the first. Without any, clips alone say how it looks.
+    pub stages: Vec<Stage> = []
+}
+
+/// Where a sprite is now, and how long its clip has played.
+@derive(std.Json)
+pub struct SpriteNow { pub id: str, pub x: f32, pub y: f32, pub clip: str, pub time: f32 = 0.0, pub flip: bool = false }
+
+/// One sheet cell to paint, in the layer's logical pixels. `u` and `v` are the cell's top left on the sheet.
+@derive(Copy, Eq, Show)
+pub struct Cell { pub u: u32, pub v: u32, pub x: i64, pub y: i64, pub w: u32, pub h: u32, pub flip: bool = false }
+
+pub fn Sprite.actor(s: Sprite) -> SpriteNow { SpriteNow { id: s.id.clone(), x: s.x, y: s.y, clip: s.clips[0].id.clone() } }
+
+fn Sprite.clip(s: Sprite, id: str) -> Option<u64> {
+    for i in 0..s.clips.len() { if s.clips[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn TileMap.rows(m: TileMap) -> u64 { if m.grids.is_empty() { 0 } else { m.grids[0].len() / m.width.to_u64() } }
+
+fn TileMap.check(m: TileMap, layer: str) fails { BadProject } {
+    if m.image.is_empty() || m.columns == 0 || m.size == 0 || m.width == 0 || m.grids.is_empty() { fail problem("$layer: invalid tile map") }
+    for g in m.grids {
+        if g.is_empty() || g.len() % m.width.to_u64() != 0 || g.len() != m.grids[0].len() { fail problem("$layer: tile grids need full rows of ${m.width} and one shared size") }
+    }
+}
+
+fn Sprite.check(s: Sprite, layer: str) fails { BadProject } {
+    if s.image.is_empty() || s.columns == 0 || s.w == 0 || s.h == 0 || s.clips.is_empty() { fail problem("$layer: invalid sprite ${s.id}") }
+    if s.body is .Some(b) && (b.w <= 0.0 || b.h <= 0.0 || b.ellipse) { fail problem("${s.id}: body needs a rectangle") }
+    for i in 0..s.clips.len() {
+        let c = s.clips[i]
+        if c.id.is_empty() || s.clip(c.id) != .Some(i) || c.cells.is_empty() || c.seconds <= 0.0 || !c.next.is_empty() && (c.looping || s.clip(c.next).is_none()) { fail problem("${s.id}: invalid clip ${c.id}") }
+    }
+    s.check_stages()?
+    if s.walk is .Some(w) {
+        if w.speed <= 0.0 { fail problem("${s.id}: walking needs a speed") }
+        for i in 0..4u64 {
+            let a = w.stride(i)
+            if a.keys.is_empty() || s.clip(a.clip).is_none() || s.clip(a.stand).is_none() { fail problem("${s.id}: walking needs keys and known clips") }
+        }
+    }
+}
+
+/// The painted cells of one grid that touch `seen`, an area in the layer's own pixels.
+pub fn TileMap.cells(m: TileMap, grid: u64, seen: Area) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    let size = m.size.to_f32()
+    let (left, right) = span(seen.x, seen.w, size, m.width.to_u64())
+    let (top, bottom) = span(seen.y, seen.h, size, m.rows())
+    for row in top..bottom {
+        for column in left..right {
+            let t = m.grids[grid][row * m.width.to_u64() + column]
+            if t == 0 { continue }
+            out.push(Cell {
+                u: (t - 1) % m.columns * m.size, v: (t - 1) / m.columns * m.size
+                x: (column * m.size.to_u64()).to_i64(), y: (row * m.size.to_u64()).to_i64(), w: m.size, h: m.size
+            })
+        }
+    }
+    out
+}
+
+/// The tiles from the first to just past the last that a stretch touches, kept on the map.
+fn span(from: f32, length: f32, size: f32, count: u64) -> (u64, u64) {
+    let most = count.to_f32()
+    let a = std.f32.clamp(std.f32.floor(from / size), 0.0, most)
+    let b = std.f32.clamp(std.f32.ceil((from + length) / size), a, most)
+    (a.to_u64(), b.to_u64())
+}
+
+/// The cell a sprite shows now, on whole pixels.
+pub fn Sprite.cell(s: Sprite, a: SpriteNow) -> Cell {
+    let c = s.clips[s.clip(a.clip) ?? 0]
+    let n = std.f32.floor(std.f32.max(a.time, 0.0) / c.seconds).to_u64()
+    let count = c.cells.len()
+    let cell = c.cells[if c.looping { n % count } else { std.num.min(n, count - 1) }]
+    Cell {
+        u: cell % s.columns * s.w, v: cell / s.columns * s.h
+        x: std.f32.round(a.x - s.w.to_f32() * 0.5).to_i64(), y: std.f32.round(a.y - s.h.to_f32()).to_i64()
+        w: s.w, h: s.h, flip: a.flip
+    }
+}
+
+/// Back to front: whoever's feet are lower on the screen stands in front. Ties keep file order.
+pub fn paint_order(actors: [SpriteNow]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..actors.len() {
+        out.push(i)
+        let j = i
+        while j > 0 && actors[out[j - 1]].y > actors[i].y {
+            out[j] = out[j - 1]
+            j -= 1
+        }
+        out[j] = i
+    }
+    out
+}
+
+fn Area.at(a: Area, x: f32, y: f32) -> Area { Area { x: a.x + x, y: a.y + y, w: a.w, h: a.h } }
+/// Rounding can leave two areas that only touch a hair over each other. That doesn't count as meeting.
+fn Area.meets(a: Area, b: Area) -> bool {
+    a.x + TOUCH < b.x + b.w && b.x + TOUCH < a.x + a.w && a.y + TOUCH < b.y + b.h && b.y + TOUCH < a.y + a.h
+}
+
+/// Everything solid that `reach` touches: tiles, and the bodies of the other sprites.
+fn Layer.solids(l: Layer, actors: [SpriteNow], who: u64, reach: Area) -> Vec<Area> {
+    let out: Vec<Area> = []
+    if l.tiles is .Some(m) {
+        for g in 0..m.grids.len() {
+            for c in m.cells(g, reach) {
+                if !m.solid.contains(c.v / m.size * m.columns + c.u / m.size + 1) { continue }
+                let there = Area { x: c.x.to_f32(), y: c.y.to_f32(), w: c.w.to_f32(), h: c.h.to_f32() }
+                if there.meets(reach) { out.push(there) }
+            }
+        }
+    }
+    for i in 0..l.sprites.len() {
+        if i == who { continue }
+        if l.sprites[i].body is .Some(b) {
+            let there = b.at(actors[i].x, actors[i].y)
+            if there.meets(reach) { out.push(there) }
+        }
+    }
+    out
+}
+
+/// Where sprite `who` ends up when it walks by `dx`, `dy`. It stops flush against what is solid and slides along it.
+/// The map's edges stop it too. Something it already overlaps doesn't hold it, so it can always walk out.
+pub fn Layer.walk(l: Layer, actors: [SpriteNow], who: u64, dx: f32, dy: f32) -> Point {
+    let to = Point { x: actors[who].x, y: actors[who].y }
+    let .Some(body) = l.sprites[who].body else { return Point { x: to.x + dx, y: to.y + dy } }
+    let from = body.at(to.x, to.y)
+    let across = Area { x: from.x + std.f32.min(dx, 0.0), y: from.y, w: from.w + std.f32.abs(dx), h: from.h }
+    let x = dx
+    for s in l.solids(actors, who, across) {
+        if s.meets(from) { continue }
+        x = if dx > 0.0 { std.f32.min(x, s.x - from.x - from.w) } else { std.f32.max(x, s.x + s.w - from.x) }
+    }
+    if l.tiles is .Some(m) { x = kept_on_map(from.x, from.w, x, (m.width * m.size).to_f32()) }
+    to.x += x
+    from = body.at(to.x, to.y)
+    let along = Area { x: from.x, y: from.y + std.f32.min(dy, 0.0), w: from.w, h: from.h + std.f32.abs(dy) }
+    let y = dy
+    for s in l.solids(actors, who, along) {
+        if s.meets(from) { continue }
+        y = if dy > 0.0 { std.f32.min(y, s.y - from.y - from.h) } else { std.f32.max(y, s.y + s.h - from.y) }
+    }
+    if l.tiles is .Some(m) { y = kept_on_map(from.y, from.h, y, (m.rows() * m.size.to_u64()).to_f32()) }
+    to.y += y
+    to
+}
+
+/// How much of a step keeps a stretch from leaving the map. One already past an edge can still come back.
+fn kept_on_map(at: f32, length: f32, step: f32, size: f32) -> f32 {
+    if step > 0.0 { std.f32.min(step, std.f32.max(0.0, size - at - length)) } else { std.f32.max(step, std.f32.min(0.0, 0.0 - at)) }
+}
+
+/// One grid as a single picture, so a full screen of tiles costs one image. `sheet` is the map's own image.
+pub fn TileMap.picture(m: TileMap, grid: u64, sheet: paint.Bitmap) -> paint.Bitmap {
+    let (w, h) = (m.width.to_u64() * m.size.to_u64(), m.rows() * m.size.to_u64())
+    let px: Vec<u8> = Vec.filled(w * h * 4, 0)
+    for c in m.cells(grid, Area { w: w.to_f32(), h: h.to_f32() }) {
+        let (u, v, x, y) = (c.u.to_u64(), c.v.to_u64(), c.x.to_u64(), c.y.to_u64())
+        for j in 0..c.h.to_u64() {
+            let from = ((v + j) * sheet.w + u) * 4
+            let to = ((y + j) * w + x) * 4
+            for i in 0..c.w.to_u64() * 4 { px[to + i] = sheet.px[from + i] }
+        }
+    }
+    paint.Bitmap { w, h, px: move px }
+}
+
+/// The cell's corners on its sheet, from 0 to 1. A turned cell runs right to left.
+fn Cell.uv(c: Cell, sheet: Picture) -> [f32; 4] {
+    let (w, h) = (sheet.w.to_f32(), sheet.h.to_f32())
+    let (left, right) = (c.u.to_f32() / w, (c.u + c.w).to_f32() / w)
+    let (top, bottom) = (c.v.to_f32() / h, (c.v + c.h).to_f32() / h)
+    if c.flip { [right, top, left, bottom] } else { [left, top, right, bottom] }
+}
+
+/// How many cells a sheet holds, or none when its width doesn't match.
+fn Picture.cells(p: Picture, columns: u32, w: u32, h: u32) -> u64 {
+    if p.w != columns.to_u64() * w.to_u64() { 0 } else { p.h / h.to_u64() * columns.to_u64() }
+}
+
+/// Bake a layer's grids and check that every cell it can show is on its sheet.
+fn Library.ground(b: Library, mut data: Uploads, l: Layer) -> Vec<Picture> fails { BadProject } {
+    let out: Vec<Picture> = []
+    if l.tiles is .Some(m) {
+        let sheet = b.pictures.lookup(m.image) ?? fail problem("${l.id}: unknown image ${m.image}")
+        let count = sheet.cells(m.columns, m.size, m.size)
+        for g in m.grids { for t in g { if t.to_u64() > count { fail problem("${l.id}: tile $t is not on ${m.image}") } } }
+        if m.width.to_u64() * m.size.to_u64() > MOST_ACROSS || m.rows() * m.size.to_u64() > MOST_ACROSS { fail problem("${l.id}: map is over $MOST_ACROSS pixels across") }
+        for g in 0..m.grids.len() {
+            let slot = data.pictures.len()
+            if slot >= gfx.PICTURES { fail problem("too many images at ${l.id}") }
+            let baked = m.picture(g, data.pictures[sheet.slot].0)
+            out.push(Picture { slot, w: baked.w, h: baked.h })
+            data.pictures.push((move baked, false))
+        }
+    }
+    for a in l.sprites {
+        let sheet = b.pictures.lookup(a.image) ?? fail problem("${a.id}: unknown image ${a.image}")
+        let count = sheet.cells(a.columns, a.w, a.h)
+        for c in a.clips { for n in c.cells { if n.to_u64() >= count { fail problem("${a.id}: cell $n is not on ${a.image}") } } }
+    }
+    out
+}
+
+/// The grids, then the sprites from back to front. Both move with the layer in whole pixels, so they never shift against each other.
+fn Library.tiled(b: Library, port: Viewport, mut f: gfx.Frame, l: Layer, grounds: [Picture], now: [SpriteNow], at: Point, clip: Area) -> bool {
+    let (x, y) = (std.f32.round(at.x), std.f32.round(at.y))
+    for g in grounds {
+        if !port.quad(mut f, g.slot, Area { x, y, w: g.w.to_f32(), h: g.h.to_f32() }, clip, [0.0, 0.0, 1.0, 1.0], l.color) { return false }
+    }
+    for i in paint_order(now) {
+        let sheet = b.pictures.lookup(l.sprites[i].image) ?? return false
+        let c = l.sprites[i].cell(now[i])
+        let rect = Area { x: x + c.x.to_f32(), y: y + c.y.to_f32(), w: c.w.to_f32(), h: c.h.to_f32() }
+        if !port.quad(mut f, sheet.slot, rect, clip, c.uv(sheet), l.color) { return false }
+    }
+    true
+}
+
+fn Walk.stride(w: Walk, i: u64) -> view Stride { match i { 0 => w.up, 1 => w.down, 2 => w.left, _ => w.right } }
+
+/// Which way the held keys go, and the stride to show. Opposite keys cancel out.
+fn Walk.way(w: Walk, held: [str]) -> Option<(f32, f32, u64)> {
+    let on = [false; 4]
+    let last: u64 = 0
+    for key in held { for i in 0..4u64 { if w.stride(i).keys.contains(key) { on[i] = true; last = i } } }
+    let x = if on[2] == on[3] { 0.0f32 } else if on[3] { 1.0 } else { -1.0 }
+    let y = if on[0] == on[1] { 0.0f32 } else if on[1] { 1.0 } else { -1.0 }
+    if x == 0.0 && y == 0.0 { return .None }
+    // The last key can belong to a pair that cancels out.
+    if last < 2 && y == 0.0 { last = if x < 0.0 { 2 } else { 3 } }
+    if last >= 2 && x == 0.0 { last = if y < 0.0 { 0 } else { 1 } }
+    let k = if x != 0.0 && y != 0.0 { 0.70710677f32 } else { 1.0 }
+    .Some((x * k, y * k, last))
+}
+
+fn SpriteNow.show(mut a: SpriteNow, clip: str, flip: bool) {
+    if a.clip != clip { a.clip = clip.clone(); a.time = 0.0 }
+    a.flip = flip
+}
+
+/// Show the walk for the way it goes, or stand when it stops.
+fn SpriteNow.pace(mut a: SpriteNow, w: Walk, way: Option<(f32, f32, u64)>) {
+    if way is .Some((_, _, n)) { a.show(w.stride(n).clip, w.stride(n).flip); return }
+    for n in 0..4u64 { if w.stride(n).clip == a.clip { a.show(w.stride(n).stand, a.flip); return } }
+}
+/// Whether it still shows a walk that has a pose to stop in.
+fn Walk.walks(w: Walk, a: SpriteNow) -> bool {
+    for n in 0..4u64 { if w.stride(n).clip == a.clip && w.stride(n).stand != a.clip { return true } }
+    false
+}
+
+/// Whether time alone changes what a sprite shows. Reduced motion holds looping clips still.
+fn Sprite.moves(s: Sprite, a: SpriteNow, reduced: bool) -> bool {
+    let c = s.clips[s.clip(a.clip) ?? 0]
+    if !c.next.is_empty() { true } else if c.cells.len() < 2 { false } else if c.looping { !reduced } else { a.time < c.seconds * (c.cells.len() - 1).to_f32() }
+}
+
+/// Walk and animate the sprites on every visible layer.
+fn Player.stroll(mut r: Player, p: Project, dt: f32) {
+    let s = p.scenes[r.scene]
+    let moved = false
+    let still = r.is_still(s)
+    for i in 0..s.layers.len() {
+        if !r.layout.positions[i].visible { continue }
+        for j in 0..s.layers[i].sprites.len() {
+            let sprite = s.layers[i].sprites[j]
+            let before = sprite.cell(r.places[i].actors[j])
+            if sprite.walk is .Some(w) {
+                let go: Option<(f32, f32, u64)> = if still { .None } else { w.way(r.held) }
+                if go is .Some((x, y, _)) {
+                    let to = s.layers[i].walk(r.places[i].actors, j, x * w.speed * dt, y * w.speed * dt)
+                    if to.x != r.places[i].actors[j].x || to.y != r.places[i].actors[j].y { moved = true }
+                    r.places[i].actors[j].x = to.x
+                    r.places[i].actors[j].y = to.y
+                }
+                r.places[i].actors[j].pace(w, go)
+            }
+            if sprite.moves(r.places[i].actors[j], r.reduced) { r.places[i].actors[j].time += dt }
+            if r.world.looks.row(r.flat[i][j]) is .Some(k) { r.world.looks.items[k] = r.places[i].actors[j].clone() }
+            if sprite.cell(r.places[i].actors[j]) != before { r.dirty = true }
+        }
+    }
+    if moved { r.place(p) }
+}
+
+/// Whether any sprite on show is walking or part way through a clip.
+fn Player.strolling(r: Player, s: Scene) -> bool {
+    for i in 0..s.layers.len() {
+        if !r.layout.positions[i].visible { continue }
+        for j in 0..s.layers[i].sprites.len() {
+            let sprite = s.layers[i].sprites[j]
+            let now = r.places[i].actors[j]
+            if sprite.moves(now, r.reduced) { return true }
+            if sprite.walk is .Some(w) {
+                if !r.is_still(s) && w.way(r.held).is_some() { return true }
+                if w.walks(now) { return true }
+            }
+        }
+    }
+    false
+}

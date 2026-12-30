@@ -1,14 +1,23 @@
 /// The host reads bytes and uploads the returned resources. Both players resolve the same asset ids.
 namespace engine
 
-pub struct Uploads { pub meshes: Vec<gfx.Mesh> = [], pub pictures: Vec<(paint.Bitmap, bool)> = [] }
+pub struct Uploads { pub meshes: Vec<gfx.Mesh> = [], pub pictures: Vec<(paint.Bitmap, bool)> = [], pub clips: Vec<Clip> = [] }
 @derive(Copy)
 pub struct Picture { pub slot: u64, pub w: u64, pub h: u64 }
-struct Cast { index: Index, actor: Option<(u64, u64)> }
+struct Cast { index: Index, actor: Option<(u64, u64)>, cards: Vec<Card> = [] }
 pub struct Library {
     pub pictures: Map<str, Picture> = Map.new<str, Picture>()
     models: Vec<Loaded> = [], motion: Vec<Animations> = [], casts: Vec<Option<Cast>> = []
     glyphs: Map<u32, u64> = Map.new<u32, u64>()
+    /// The baked tile grids of each scene's layers.
+    grounds: Vec<Vec<Vec<Picture>>> = []
+    sounds: Vec<str> = []
+}
+
+pub fn Library.sound(mut b: Library, mut data: Uploads, id: str, file: [u8]) fails { BadProject } {
+    let clip = Clip.read(id, file) ?? fail problem("$id: expected a 16-bit WAV at $RATE samples a second")
+    data.clips.push(move clip)
+    b.sounds.push(id.clone())
 }
 
 pub fn Library.image(mut b: Library, mut data: Uploads, id: str, file: [u8]) fails { BadProject } {
@@ -26,11 +35,15 @@ fn Project.animated(p: Project, id: str) -> bool {
     } }
     false
 }
+fn Project.has_stands(p: Project) -> bool {
+    for s in p.scenes { for l in s.layers { if l.view is .Some(v) && !v.stands.is_empty() { return true } } }
+    false
+}
 pub fn Library.model(mut b: Library, p: Project, mut data: Uploads, id: str, file: [u8]) fails { BadProject } {
     let (model, motion) = if p.animated(id) {
         Model.animated(file) catch { BadModel { why } => fail problem("$id: $why") }
     } else { (Model.read(file) catch { BadModel { why } => fail problem("$id: $why") }, Animations {}) }
-    let (one, meshes, pictures) = Model.place(move model, id, PATCH + 1 + data.meshes.len(), data.pictures.len(), false) ?? fail problem("no room for $id")
+    let (one, meshes, pictures) = Model.place(move model, id, PATCH + 1 + data.meshes.len(), data.pictures.len(), p.has_stands()) ?? fail problem("no room for $id")
     for m in move meshes { data.meshes.push(move m) }
     for pic in move pictures { data.pictures.push((move pic, true)) }
     b.models.push(move one)
@@ -71,6 +84,7 @@ fn Library.content(b: Library, id: str, image: str, text: str) fails { BadProjec
 }
 fn Library.edits(b: Library, cast: Option<Cast>, edits: [Edit]) fails { BadProject } {
     for e in edits {
+        if !e.clip.is_empty() || !e.stage.is_empty() { continue }
         b.content(e.id, e.image ?? "", e.text ?? "")?
         if e.play is .Some(t) {
             let .Some(c) = cast else { fail problem("${e.id}: no view") }
@@ -82,8 +96,8 @@ fn Library.edits(b: Library, cast: Option<Cast>, edits: [Edit]) fails { BadProje
         }
     }
 }
-/// Resolve all reachable and unreachable scenes before play, including alternate events.
-pub fn Library.bind(mut b: Library, p: Project) fails { BadProject } {
+/// Resolve all reachable and unreachable scenes before play, including alternate events. Tile grids become pictures here, so upload `data` afterwards.
+pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadProject } {
     if p.font is .Some(f) {
         let sheet = b.pictures.lookup(f.image) ?? fail problem("missing font ${f.image}")
         for ch in f.chars.chars() {
@@ -94,19 +108,37 @@ pub fn Library.bind(mut b: Library, p: Project) fails { BadProject } {
         }
         let columns = f.columns.to_u64()
         let rows = (b.glyphs.len() + columns - 1) / columns
-        if sheet.w != f.w.to_u64() * columns || sheet.h != f.h.to_u64() * rows { fail problem("wrong font sheet size") }
+        let k = f.detail.to_u64()
+        if sheet.w != f.w.to_u64() * k * columns || sheet.h != f.h.to_u64() * k * rows { fail problem("wrong font sheet size") }
     }
     for s in p.scenes {
         let cast: Option<Cast> = .None
+        let grounds: Vec<Vec<Picture>> = []
         for l in s.layers {
+            grounds.push(b.ground(mut data, l)?)
             b.content(l.id, l.image, l.text)?
-            if l.view is .Some(v) { cast = .Some(b.cast(v)?) }
+            if l.view is .Some(v) {
+                let one = b.cast(v)?
+                one.cards = b.cards(mut data, v)?
+                for a in v.stands { for u in a.uses { b.content(a.sprite.id, u.hint, "")? } }
+                cast = .Some(move one)
+            }
         }
         for e in s.events { b.edits(cast, e.set)? }
+        for t in s.talks {
+            for l in t.lines { b.content(t.id, "", l.who)?; b.content(t.id, "", l.text)?; b.edits(cast, l.set)? }
+            for c in t.choices { b.content(t.id, "", c.text)?; b.edits(cast, c.set)? }
+            b.edits(cast, t.set)?
+        }
+        if s.talk_box is .Some(box) {
+            b.content(s.id, box.over, box.you)?
+            for v in box.voices { for id in v.sounds { if !b.sounds.contains(id) { fail problem("${s.id}: unknown sound $id") } } }
+            for a in box.buttons { b.content(a.layer, a.over, "")?; b.content(a.layer, a.on, "")? } }
         for a in s.states {
             b.edits(cast, a.set)?
             for e in a.events { b.edits(cast, e.set)? }
         }
         b.casts.push(move cast)
+        b.grounds.push(move grounds)
     }
 }

@@ -30,26 +30,70 @@ pub struct Player {
     pub reduced: bool = false, pub pointer: Option<Point> = .None
     capture: Option<Grab> = .None, hovered: Option<u64> = .None
     elapsed: f32 = 0.0, age: f32 = 0.0, pub dirty: bool = true, settling: bool = false
+    /// Keys down now, oldest first. They stay held through a scene change.
+    held: Vec<str> = []
+    world: Entities = Entities {}
+    /// The entities of this scene's view, in its order.
+    here: Vec<u64> = []
+    /// The entities of each layer's sprites. `places` shows a copy of how they look.
+    flat: Vec<Vec<u64>> = [], gaze: V3 = V3 {}
+    /// The solid ground of each scene. `Library.begin` fills it.
+    floors: Vec<Solid> = []
+    talking: Option<Talking> = .None, pub said: Vec<Said> = [], pub auto: bool = false
+    /// The saved game an event can resume, and how things were before the conversation that is running.
+    pub saved: Option<Save> = .None, before: Option<Save> = .None
+    /// Sounds to play once. The host takes them after every signal.
+    pub sounds: Vec<Sound> = []
 }
 
 pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
     let r = Player { scene: p.scene(p.start) ?? 0, layout: Layout { camera: Point {} }, reduced }
+    r.world = p.entities()
     r.enter(p, r.scene)
     r
 }
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
-    let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, image: l.image.clone(), text: l.text.clone() } for l in s.layers]
-    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced }
+    let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
+    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds) }
+    for l in s.layers {
+        let own: Vec<u64> = []
+        for a in l.sprites { if r.world.ids.lookup(s.name_of(a.id)) is .Some(who) { own.push(who) } }
+        r.flat.push(move own)
+        if l.view is .Some(v) {
+            for a in v.stands { if r.world.ids.lookup(s.name_of(a.sprite.id)) is .Some(who) { r.here.push(who) } }
+        }
+    }
+    r.show_sprites()
+    r.look_at_followed(p)
     if !s.states.is_empty() { r.edit(s, s.states[0].set) }
     r.place(p)
 }
+/// Move the camera to the followed drawing at once.
+fn Player.look_at_followed(mut r: Player, p: Project) {
+    for l in p.scenes[r.scene].layers { if l.view is .Some(v) && v.stand(v.follow) is .Some(i) { r.gaze = r.cast()[i].on.at } }
+}
 fn Player.place(mut r: Player, p: Project) {
     r.layout = p.scenes[r.scene].layout(r.places, p.width, p.height)
+    let s = p.scenes[r.scene]
+    for i in 0..s.layers.len() {
+        let l = s.layers[i]
+        let under = if s.layer(l.parent) is .Some(j) { r.layout.positions[j].visible } else { true }
+        if !under || !r.meets(l.needs) || l.saved && r.saved.is_none() { r.layout.positions[i].visible = false }
+    }
     r.dirty = true
 }
 fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
     for e in edits {
+        if !e.count.is_empty() { r.add(e.count, e.by); continue }
+        if !e.clip.is_empty() || !e.stage.is_empty() {
+            let .Some(who) = r.world.ids.lookup(s.name_of(e.id)) else { continue }
+            if e.stage.is_empty() { if r.world.looks.row(who) is .Some(k) { r.world.looks.items[k].show(e.clip, r.world.looks.items[k].flip) } }
+            else if s.drawing(e.id) is .Some(a) { r.world.enter_stage(a, who, e.stage) }
+            r.show_sprites()
+            r.dirty = true
+            continue
+        }
         let .Some(i) = s.layer(e.id) else { continue }
         if e.enabled is .Some(on) { r.places[i].enabled = on }
         if e.visible is .Some(on) { r.places[i].visible = on }
@@ -66,6 +110,8 @@ fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
 }
 fn Player.apply(mut r: Player, p: Project, e: Event) {
     let s = p.scenes[r.scene]
+    if e.resume { r.resume(p); return }
+    if !e.talk.is_empty() && r.talking.is_none() { r.before = r.save(p) }
     r.edit(s, e.set)
     if p.scene(e.scene) is .Some(n) { r.enter(p, n); return }
     if s.state(e.state) is .Some(n) {
@@ -74,6 +120,7 @@ fn Player.apply(mut r: Player, p: Project, e: Event) {
         r.hovered = .None
         r.edit(s, s.states[n].set)
     }
+    if !e.talk.is_empty() { r.start_talk(p, e.talk) }
     r.place(p)
     if r.capture is .Some(c) && (!r.layout.positions[c.layer].visible || !r.places[c.layer].enabled) { r.capture = .None }
 }
@@ -173,14 +220,23 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
     let at = Point { x: input.x, y: input.y }
     match input.phase {
         .Tick => { r.advance(p, input.seconds); return }
-        .KeyDown | .KeyUp => { let _ = r.fire(p, if input.phase == .KeyDown { .KeyDown } else { .KeyUp }, "", input.key); return }
+        .KeyDown | .KeyUp => {
+            let fresh = input.phase == .KeyDown && !r.held.contains(input.key)
+            if input.phase == .KeyUp { r.held.retain { k => k != input.key } } else if !r.held.contains(input.key) { r.held.push(input.key.clone()) }
+            if r.talking.is_some() { if fresh { r.talk_key(p, input.key) }; return }
+            // A key that repeats while it is held down counts once.
+            if input.phase == .KeyDown && !fresh { return }
+            if !r.fire(p, if input.phase == .KeyDown { .KeyDown } else { .KeyUp }, "", input.key) && input.phase == .KeyDown { r.use_near(p, input.key) }
+            return
+        }
         .Exit | .Cancel => {
-            if input.phase == .Cancel { r.capture = .None }
+            if input.phase == .Cancel { r.capture = .None; r.held.clear() }
             if r.capture.is_none() { r.pointer = .None; r.hover(p) }
             return
         }
         _ => r.pointer = .Some(at)
     }
+    if r.talking.is_some() { r.talk_pointer(p, input.phase == .Down); return }
     if input.phase == .Down {
         r.capture = .None
         if r.pick(s, false) is .Some(i) {

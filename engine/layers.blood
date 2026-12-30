@@ -34,9 +34,10 @@ fn Library.world(b: Library, v: View, r: Player, w: u32, h: u32) -> Option<gfx.S
     let acting: Option<(u64, gfx.Pose)> = if c.actor is .Some((i, m)) && r.playing is .Some(a) {
         .Some((i, b.motion[m].live(v, a, r.reaction)?))
     } else { .None }
-    let camera = Camera { target: v.target, yaw: v.yaw, pitch: v.pitch, distance: v.distance, span: v.span }
+    let camera = v.camera(r.gaze)
     let world = v.world.scene(c.index, b.models, camera, w, h, 0, acting)
     if v.world.sky.is_none() { world.background = [0.0; 4] }
+    v.stand_in(mut world, c.cards, r.cast(), camera)
     world.smooth = v.smooth
     .Some(move world)
 }
@@ -60,14 +61,15 @@ fn Library.label(b: Library, port: Viewport, mut f: gfx.Frame, font: BitmapFont,
     let sheet = b.pictures.lookup(font.image) ?? return false
     let columns = font.columns.to_u64()
     let (w, h) = (font.w.to_f32(), font.h.to_f32())
-    let (du, dv) = (w / sheet.w.to_f32(), h / sheet.h.to_f32())
+    let k = font.detail.to_f32()
+    let (du, dv) = (w * k / sheet.w.to_f32(), h * k / sheet.h.to_f32())
     let pen = at
     for ch in text.chars() {
         if ch == 10 { pen.y += h; pen.x = at.x; continue }
         let n = b.glyphs.lookup(ch.to_u64().to_u32()) ?? return false
         let (u, v) = ((n % columns).to_f32() * du, (n / columns).to_f32() * dv)
-        if !port.quad(mut f, sheet.slot, Area { x: pen.x, y: pen.y, w, h }, clip, [u, v, u + du, v + dv], color) { return false }
-        pen.x += font.advance.to_f32()
+        if ch != 32 && !port.quad(mut f, sheet.slot, Area { x: pen.x, y: pen.y, w, h }, clip, [u, v, u + du, v + dv], color) { return false }
+        pen.x += if font.widths.is_empty() { font.advance } else { font.widths[n] }.to_f32()
     }
     true
 }
@@ -93,13 +95,17 @@ pub fn Library.frame(b: Library, p: Project, r: Player, port: Viewport) -> Optio
             let box = rect
             if box.w == 0.0 { box.w = pic.w.to_f32() }
             if box.h == 0.0 { box.h = pic.h.to_f32() }
-            if !port.quad(mut f, pic.slot, box, clip, full, l.color) { return .None }
+            let part = clip
+            if !l.meter.is_empty() { part.w = std.f32.min(part.w, box.x + box.w * r.fullness(l.meter) - part.x) }
+            if part.w > 0.0 && !port.quad(mut f, pic.slot, box, part, full, l.color) { return .None }
         }
+        if !b.tiled(port, mut f, l, b.grounds[r.scene][i], live.actors, pos.at, clip) { return .None }
         if l.view is .Some(v) {
-            let scene = b.world(v, r, l.w.to_u32(), l.h.to_u32())?
+            let k = if v.detail > 0.0 { std.f32.min(v.detail * port.scale, 5120.0 / std.f32.max(l.w, l.h)) } else { 1.0 }
+            let scene = b.world(v, r, std.f32.round(l.w * k).to_u32(), std.f32.round(l.h * k).to_u32())?
             if !f.scene(move scene) || !port.quad(mut f, gfx.SCENE, rect, clip, full, l.color) { return .None }
         }
-        if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, live.text, pos.at, clip, l.color) { return .None }
+        if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.filled(live.text), pos.at, clip, l.color) { return .None }
     }
     .Some(move f)
 }

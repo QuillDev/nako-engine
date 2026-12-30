@@ -1,0 +1,279 @@
+/// Flat drawings that stand up in a 3D world. They face the camera, walk on its solid models and cast shadows.
+namespace engine
+
+/// `sprite` supplies the sheet, clips and keys. Its `x`, `y` and `body` aren't used, and its walking speed is in metres a second.
+/// `at` is its feet and `tall` the height of a whole cell in metres. Others walk around `radius`; zero lets them through.
+@derive(std.Json)
+pub struct Standee { pub sprite: Sprite, pub at: V3 = V3 {}, pub tall: f32 = 1.7, pub radius: f32 = 0.0, pub casts_shadow: bool = true
+    /// How near the followed drawing must be to use this one, and what it can do. The first that fits counts.
+    pub reach: f32 = 1.2, pub uses: Vec<Use> = []
+}
+
+/// What one of `keys` does while this drawing shows `clip`, or any clip when that is empty. `hint` is the prompt's picture.
+@derive(std.Json)
+pub struct Use { pub keys: Vec<str>, pub clip: str = "", pub hint: str = "", pub needs: Vec<Need> = [], pub set: Vec<Edit> = [], pub state: str = "", pub talk: str = "" }
+
+@derive(std.Json)
+pub struct StandNow { pub on: Footing, pub now: SpriteNow }
+
+/// The drawing of one cell, once each way round.
+struct Card { picture: u64, meshes: Map<u32, (u64, u64)> = Map.new<u32, (u64, u64)>() }
+
+fn View.stand(v: View, id: str) -> Option<u64> {
+    for i in 0..v.stands.len() { if v.stands[i].sprite.id == id { return .Some(i) } }
+    .None
+}
+fn View.check_stands(v: View, layer: str) fails { BadProject } {
+    for i in 0..v.stands.len() {
+        let s = v.stands[i]
+        if s.sprite.id.is_empty() || v.stand(s.sprite.id) != .Some(i) || s.tall <= 0.0 || s.radius < 0.0 { fail problem("$layer: invalid or duplicate stand ${s.sprite.id}") }
+        s.sprite.check(layer)?
+    }
+    if !v.follow.is_empty() && v.stand(v.follow).is_none() { fail problem("$layer: unknown stand ${v.follow}") }
+}
+
+fn Scene.check_uses(s: Scene, v: View, counts: [Count]) fails { BadProject } {
+    if !v.prompt.is_empty() && (v.follow.is_empty() || s.layer(v.prompt).is_none()) { fail problem("${s.id}: invalid prompt ${v.prompt}") }
+    for a in v.stands { for u in a.uses {
+        if u.keys.is_empty() || !u.clip.is_empty() && a.sprite.clip(u.clip).is_none() || !u.state.is_empty() && s.state(u.state).is_none() || !u.talk.is_empty() && s.talk(u.talk).is_none() { fail problem("${a.sprite.id}: invalid use") }
+        check_needs(counts, u.needs, a.sprite.id)?
+        s.check_edits(u.set, counts)?
+    } }
+}
+fn View.camera(v: View, gaze: V3) -> Camera {
+    let target = if v.follow.is_empty() { v.target } else { gaze.add(v.target) }
+    Camera { target, yaw: v.yaw, pitch: v.pitch, distance: v.distance, span: v.span }
+}
+
+/// Whether it is part way through a clip that leads to another. Until then it neither walks nor uses anything.
+fn Sprite.is_busy(s: Sprite, a: SpriteNow) -> bool { !s.clips[s.clip(a.clip) ?? 0].next.is_empty() }
+
+/// Whether the whole world is paused.
+fn Player.is_paused(r: Player, s: Scene) -> bool { r.state < s.states.len() && s.states[r.state].holds }
+/// Whether world time stands still. In a conversation drawings go on moving, so whoever talks can react.
+fn Player.is_still(r: Player, s: Scene) -> bool { r.talking.is_some() || r.is_paused(s) }
+/// The stand the followed one can use now, and which use fits. What it faces is nearer than what is behind it.
+fn Player.usable(r: Player, v: View) -> Option<(u64, u64)> {
+    let now = r.cast()
+    let who = v.stand(v.follow)?
+    if v.stands[who].sprite.is_busy(now[who].now) { return .None }
+    let from = now[who].on.at.add(now[who].on.face.times(0.45))
+    let best: Option<(u64, u64)> = .None
+    let least = std.f32.MAX
+    for i in 0..v.stands.len() {
+        let s = v.stands[i]
+        let far = std.f32.hypot(now[i].on.at.x - from.x, now[i].on.at.z - from.z)
+        if i == who || far > s.reach || far >= least || std.f32.abs(now[i].on.at.y - now[who].on.at.y) > 0.6 { continue }
+        for k in 0..s.uses.len() {
+            if (s.uses[k].clip.is_empty() || s.uses[k].clip == now[i].now.clip) && r.meets(s.uses[k].needs) { best = .Some((i, k)); least = far; break }
+        }
+    }
+    best
+}
+fn Player.use_near(mut r: Player, p: Project, key: str) {
+    let s = p.scenes[r.scene]
+    if r.is_still(s) { return }
+    for l in s.layers {
+        let .Some(v) = l.view else { continue }
+        let .Some((i, k)) = r.usable(v) else { continue }
+        let u = v.stands[i].uses[k]
+        if !u.keys.contains(key) { continue }
+        r.apply(p, Event { on: .KeyDown, set: u.set.clone(), state: u.state.clone(), talk: u.talk.clone() })
+        // Whatever it does now, it does towards what it used.
+        let now = r.cast()
+        if v.stand(v.follow) is .Some(who) && who < now.len() && i < now.len() && v.stands[who].sprite.is_busy(now[who].now) {
+            let by = now[i].on.at.sub(now[who].on.at)
+            by.y = 0.0
+            let next = now[who].clone()
+            if by.length() > 0.001 { next.on.face = by.unit() }
+            next.now.flip = by.dot(Camera { yaw: v.yaw }.right()) < 0.0
+            r.put_stand(who, move next)
+        }
+        return
+    }
+}
+/// Keep the prompt above the followed drawing, where it hides nothing it could use. Without anything to use it goes away.
+fn Player.point_out(mut r: Player, p: Project, l: Layer, v: View) {
+    let s = p.scenes[r.scene]
+    let .Some(n) = s.layer(v.prompt) else { return }
+    let shown = false
+    let (x, y) = (r.places[n].x, r.places[n].y)
+    let image = r.places[n].image.clone()
+    if !r.is_still(s) && v.stand(v.follow) is .Some(who) && r.usable(v) is .Some((i, k)) {
+        let top = r.cast()[who].on.at
+        top.y += v.stands[who].tall / std.f32.max(std.f32.cos(v.pitch), 0.2)
+        if v.camera(r.gaze).project(top, l.w, l.h) is .Some((a, b)) {
+            shown = true
+            x = std.f32.round(a - s.layers[n].w * 0.5)
+            y = std.f32.round(b - s.layers[n].h)
+            if !v.stands[i].uses[k].hint.is_empty() { image = v.stands[i].uses[k].hint.clone() }
+        }
+    }
+    if shown == r.places[n].visible && x == r.places[n].x && y == r.places[n].y && image == r.places[n].image { return }
+    r.places[n].visible = shown
+    r.places[n].x = x
+    r.places[n].y = y
+    r.places[n].image = move image
+    r.place(p)
+}
+
+/// An upright card one metre each way, standing on the middle of its lower edge.
+fn card(uv: [f32; 4]) -> gfx.Mesh {
+    let normal = [0.0f32, 0.0, 1.0]
+    gfx.Mesh {
+        points: [
+            gfx.MeshPoint { pos: [-0.5, 0.0, 0.0], normal, uv: [uv[0], uv[3]] }, gfx.MeshPoint { pos: [0.5, 0.0, 0.0], normal, uv: [uv[2], uv[3]] }
+            gfx.MeshPoint { pos: [0.5, 1.0, 0.0], normal, uv: [uv[2], uv[1]] }, gfx.MeshPoint { pos: [-0.5, 1.0, 0.0], normal, uv: [uv[0], uv[1]] }
+        ]
+        indices: [0, 1, 2, 0, 2, 3]
+    }
+}
+
+fn Library.cards(b: Library, mut data: Uploads, v: View) -> Vec<Card> fails { BadProject } {
+    let out: Vec<Card> = []
+    for s in v.stands {
+        let a = s.sprite
+        let sheet = b.pictures.lookup(a.image) ?? fail problem("${a.id}: unknown image ${a.image}")
+        let count = sheet.cells(a.columns, a.w, a.h)
+        // A small drawing of a large sheet needs its smaller copies.
+        data.pictures[sheet.slot].1 = true
+        let one = Card { picture: sheet.slot }
+        for c in a.clips { for n in c.cells {
+            if n.to_u64() >= count { fail problem("${a.id}: cell $n is not on ${a.image}") }
+            if one.meshes.contains(n) { continue }
+            let at = PATCH + 1 + data.meshes.len()
+            if at + 2 > gfx.MESHES { fail problem("no room for ${a.id}") }
+            let cell = Cell { u: n % a.columns * a.w, v: n / a.columns * a.h, x: 0, y: 0, w: a.w, h: a.h }
+            data.meshes.push(card(cell.uv(sheet)))
+            cell.flip = true
+            data.meshes.push(card(cell.uv(sheet)))
+            one.meshes.insert(n, (at, at + 1))
+        } }
+        out.push(move one)
+    }
+    out
+}
+
+/// Add the stands to a finished scene. An upright card looks shorter from above, so it is made taller by as much.
+fn View.stand_in(v: View, mut scene: gfx.Scene, cards: [Card], now: [StandNow], camera: Camera) {
+    let turn = turn_y(camera.yaw * 57.29578)
+    let stretch = 1.0 / std.f32.max(std.f32.cos(camera.pitch), 0.2)
+    // What blends has to be drawn from the back.
+    let order = [(if v.soft { 100000.0 + now[i].on.at.dot(camera.back()) } else { 100000.0f32 }.to_bits(), i) for i in 0..v.stands.len()]
+    order.sort()
+    for (_, i) in order {
+        let s = v.stands[i]
+        let cell = s.sprite.cell(now[i].now)
+        let n = cell.v / s.sprite.h * s.sprite.columns + cell.u / s.sprite.w
+        let .Some((plain, turned_round)) = cards[i].meshes.lookup(n) else { continue }
+        let mesh = if cell.flip { turned_round } else { plain }
+        let wide = s.tall * s.sprite.w.to_f32() / s.sprite.h.to_f32()
+        let size = v3(wide, s.tall * stretch, 1.0)
+        let model = transform(now[i].on.at, turn, size)
+        let picture: Option<u64> = .Some(cards[i].picture)
+        if scene.draws.len() == gfx.MOST_DRAWS { return }
+        // The drawing has its own light and shade, so the world's leaves it alone.
+        let shade_picture: Option<u64> = if v.soft { .None } else { picture }
+        scene.draws.push(gfx.MeshDraw { mesh, picture, shade_picture, look: if v.soft { .Glass } else { .Toon }, inst: gfx.MeshInst { model, shade: [1.0; 4], edge: [0.0; 4] } })
+        if !s.casts_shadow { continue }
+        let at = now[i].on.at
+        let ball = gfx.Ball { at: [at.x, at.y + size.y * 0.5, at.z], r: size.length() * 0.5 }
+        for sun in 0..scene.suns.len() {
+            if shades(scene.suns[sun], ball) { scene.casters.push(gfx.Caster { mesh, sun, model, picture }) }
+            if holds(scene.suns[sun], ball) { break }
+        }
+    }
+}
+
+/// Start a player that can walk on the solid models of each scene.
+pub fn Library.begin(b: Library, p: Project, reduced: bool = false) -> Player {
+    let r = p.begin(reduced)
+    for n in 0..p.scenes.len() {
+        let floor = Solid {}
+        for l in p.scenes[n].layers {
+            if l.view is .Some(v) && b.casts[n] is .Some(c) && !c.index.boxes.is_empty() {
+                let all = c.index.boxes[0]
+                for box in c.index.boxes { all = both(all, box) }
+                floor = Solid.new(c.index.tris(v.world, b.models, all), all)
+            }
+        }
+        r.floors.push(move floor)
+    }
+    r
+}
+
+const GIRTH: f32 = 0.22
+/// Where one ends up after a step. It stays where there is ground, and goes around the others.
+fn View.tread(v: View, now: [StandNow], who: u64, way: V3, dt: f32, floor: Solid) -> StandNow {
+    let out = now[who].clone()
+    out.on.fall -= GRAVITY * dt
+    let by = v3(way.x * dt, out.on.fall * dt, way.z * dt)
+    let tall = v.stands[who].tall
+    let reach = 1.0 + by.length()
+    let near = Aabb { min: out.on.at.sub(v3(reach, reach + 3.0, reach)), max: out.on.at.add(v3(reach, reach + tall, reach)) }
+    let tris = floor.near(near)
+    let went = move_over(out.on.at, by, GIRTH, tall, out.on.fall > -1.0, tris)
+    let to = out.on.at.add(went.moved)
+    for i in 0..now.len() {
+        let room = v.stands[i].radius
+        if i == who || room == 0.0 || std.f32.abs(now[i].on.at.y - to.y) > 1.0 { continue }
+        let (x, z) = (to.x - now[i].on.at.x, to.z - now[i].on.at.z)
+        let far = std.f32.hypot(x, z)
+        if far >= room + GIRTH || far < 0.0001 { continue }
+        to.x += x / far * (room + GIRTH - far)
+        to.z += z / far * (room + GIRTH - far)
+    }
+    if level(tris, v3(to.x, to.y + STEP, to.z), -1.0, STEP + 3.0).is_none() { to = out.on.at; went.blocked[1] = true }
+    if went.blocked[1] { out.on.fall = 0.0 }
+    out.on.at = to
+    out
+}
+
+fn Player.tread(mut r: Player, p: Project, dt: f32) {
+    if r.here.is_empty() || r.scene >= r.floors.len() { return }
+    let scene = p.scenes[r.scene]
+    for l in scene.layers {
+        let .Some(v) = l.view else { continue }
+        if !r.is_paused(scene) { for i in 0..v.stands.len() { r.tread_one(p, v, i, dt) } }
+        if v.stand(v.follow) is .Some(i) {
+            let left = r.cast()[i].on.at.sub(r.gaze)
+            if left.length() > 0.002 {
+                r.gaze = r.gaze.add(left.times(if r.reduced { 1.0 } else { 1.0 - std.f32.exp(-10.0 * dt) }))
+                r.dirty = true
+            }
+        }
+        r.point_out(p, l, v)
+    }
+}
+fn Player.tread_one(mut r: Player, p: Project, v: View, i: u64, dt: f32) {
+    let s = v.stands[i].sprite
+    let (.Some(f), .Some(k)) = (r.world.footings.row(r.here[i]), r.world.looks.row(r.here[i])) else { return }
+    let (cell, at) = (s.cell(r.world.looks.items[k]), r.world.footings.items[f].at)
+    if s.walk is .Some(w) {
+        let camera = Camera { yaw: v.yaw }
+        let go: Option<(f32, f32, u64)> = if r.is_still(p.scenes[r.scene]) || s.is_busy(r.world.looks.items[k]) { .None } else { w.way(r.held) }
+        let way = if go is .Some((x, y, _)) { camera.right().times(x * w.speed).sub(camera.ahead().times(y * w.speed)) } else { V3 {} }
+        let next = v.tread(r.cast(), i, way, dt, r.floors[r.scene])
+        next.now.pace(w, go)
+        if way.length() > 0.0 { next.on.face = way.unit() }
+        r.put_stand(i, move next)
+    }
+    if s.moves(r.world.looks.items[k], r.reduced) { r.world.looks.items[k].time += dt }
+    let c = s.clips[s.clip(r.world.looks.items[k].clip) ?? 0]
+    if !c.next.is_empty() && r.world.looks.items[k].time >= c.seconds * c.cells.len().to_f32() { r.world.looks.items[k].show(c.next, r.world.looks.items[k].flip) }
+    if s.cell(r.world.looks.items[k]) != cell || r.world.footings.items[f].at != at { r.dirty = true }
+}
+fn Player.treading(r: Player, s: Scene) -> bool {
+    if r.here.is_empty() { return false }
+    let now = r.cast()
+    for l in s.layers {
+        let .Some(v) = l.view else { continue }
+        if !r.is_paused(s) { for i in 0..v.stands.len() {
+            let a = v.stands[i].sprite
+            if a.moves(now[i].now, r.reduced) { return true }
+            if a.walk is .Some(w) && (w.way(r.held).is_some() && !r.is_still(s) || w.walks(now[i].now)) { return true }
+        } }
+        if v.stand(v.follow) is .Some(i) && now[i].on.at.sub(r.gaze).length() > 0.002 { return true }
+    }
+    false
+}

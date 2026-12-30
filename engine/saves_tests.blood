@@ -1,0 +1,149 @@
+namespace engine
+
+/// Someone beside a plant that takes three seconds to ripen, a menu on m, a talk on t, and a way out and back on o and i.
+priv const PLOT: str = """
+{"width":100,"height":100,"start":"title","save":"plot","counts":[{"id":"apple","most":9}],
+ "font":{"image":"f","chars":"hi","columns":2,"w":10,"h":10,"advance":10},"scenes":[
+ {"id":"title","layers":[{"id":"go-on","saved":true}],"events":[{"on":"KeyDown","key":"i","scene":"plot"},{"on":"KeyDown","key":"r","resume":true}]},
+ {"id":"plot","saves":true,"events":[{"on":"KeyDown","key":"o","scene":"title"},{"on":"KeyDown","key":"t","set":[{"count":"apple","by":5}],"talk":"hi"}],
+  "states":[{"id":"walk","events":[{"on":"KeyDown","key":"m","state":"menu"}]},{"id":"menu","holds":true,"events":[{"on":"KeyDown","key":"m","state":"walk"}]}],
+  "talks":[{"id":"hi","lines":[{"text":"hi"}]}],
+  "talk_box":{"panel":"panel","tag":"panel","name":"panel","text":"panel","more":"panel","log":"panel","log_names":"panel","log_text":"panel","keys":[{"key":"n","does":"Next"}]},
+  "layers":[{"id":"panel","screen":true,"visible":false},{"id":"w","screen":true,"w":100,"h":100,"view":{"world":{},"span":8,"follow":"me","stands":[
+   {"sprite":{"id":"me","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"stand","cells":[0]}],
+    "walk":{"speed":1,"up":{"keys":["w"],"clip":"stand","stand":"stand"},"down":{"keys":["s"],"clip":"stand","stand":"stand"},"left":{"keys":["a"],"clip":"stand","stand":"stand","flip":true},"right":{"keys":["d"],"clip":"stand","stand":"stand"}}}},
+   {"at":{"x":-0.8},"sprite":{"id":"plant","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"small","cells":[0]},{"id":"big","cells":[0]}],
+    "stages":[{"id":"young","clip":"small","seconds":3,"next":"ripe"},{"id":"ripe","clip":"big"}]},
+    "uses":[{"keys":["e"],"clip":"big","set":[{"id":"plant","stage":"young"},{"count":"apple","by":1}]}]}]}}]}]}
+"""
+priv fn plot_project(text: str = PLOT) -> Project { Project.load(text) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } } }
+priv fn plot_run(p: Project) -> Player {
+    let r = p.begin()
+    let at = Aabb { min: v3(-9.0, 0.0, -9.0), max: v3(9.0, 0.0, 9.0) }
+    let ground = Solid.new([Tri { a: v3(-9.0, 0.0, -9.0), b: v3(-9.0, 0.0, 9.0), c: v3(9.0, 0.0, 9.0) }, Tri { a: v3(-9.0, 0.0, -9.0), b: v3(9.0, 0.0, 9.0), c: v3(9.0, 0.0, -9.0) }], at)
+    r.floors = [Solid {}, move ground]
+    r
+}
+priv fn tap_for(mut r: Player, p: Project, key: str, seconds: f32 = 0.0) {
+    r.send(p, Signal { phase: .KeyDown, key: key.clone() })
+    if seconds > 0.0 { r.send(p, Signal { phase: .Tick, seconds }) }
+    r.send(p, Signal { phase: .KeyUp, key: key.clone() })
+}
+priv fn wait_for(mut r: Player, p: Project, seconds: f32) { r.send(p, Signal { phase: .Tick, seconds }) }
+priv fn plant_look(r: Player) -> str { r.cast()[1].now.clip.clone() }
+
+test "a plant waits while a menu or a talk is open and then takes the time it had left" {
+    let p = plot_project()
+    for (open, close) in [("m", "m"), ("t", "n")] {
+        let r = plot_run(p)
+        tap_for(mut r, p, "i")
+        wait_for(mut r, p, 2.0)
+        tap_for(mut r, p, open)
+        wait_for(mut r, p, 20.0)
+        assert plant_look(r) == "small"
+        tap_for(mut r, p, close)
+        wait_for(mut r, p, 0.5)
+        assert plant_look(r) == "small"
+        wait_for(mut r, p, 0.7)
+        assert plant_look(r) == "big"
+    }
+}
+
+test "a plant keeps growing while its scene is out of sight" {
+    let p = plot_project()
+    let r = plot_run(p)
+    tap_for(mut r, p, "i")
+    wait_for(mut r, p, 1.0)
+    tap_for(mut r, p, "o")
+    wait_for(mut r, p, 2.5)
+    tap_for(mut r, p, "i")
+    assert plant_look(r) == "big"
+}
+
+test "a saved game goes on in a new run with what was picked, where they stood and how far the plant was" {
+    let p = plot_project()
+    let r = plot_run(p)
+    tap_for(mut r, p, "i")
+    wait_for(mut r, p, 3.2)
+    tap_for(mut r, p, "e")
+    tap_for(mut r, p, "d", 1.0)
+    tap_for(mut r, p, "a", 0.2)
+    let x = r.cast()[0].on.at.x
+    wait_for(mut r, p, 1.0)
+    let .Some(s) = r.save(p) else { assert false; return }
+    let text = std.json.encode(s)
+    let back = std.json.decode<Save>(text) ?? { assert false; return }
+
+    let q = plot_run(p)
+    assert !q.layout.positions[0].visible && q.save(p).is_none()
+    assert q.offer(p, move back) && q.layout.positions[0].visible
+    tap_for(mut q, p, "r")
+    assert q.count("apple") == 1 && x > 0.5 && q.cast()[0].on.at.x == x && q.cast()[0].now.flip && plant_look(q) == "small"
+    wait_for(mut q, p, 0.8)
+    assert plant_look(q) == "small"
+    wait_for(mut q, p, 0.5)
+    assert plant_look(q) == "big"
+}
+
+test "saving during a talk keeps how things were before it" {
+    let p = plot_project()
+    let r = plot_run(p)
+    tap_for(mut r, p, "i")
+    tap_for(mut r, p, "t")
+    assert r.count("apple") == 5
+    let .Some(s) = r.save(p) else { assert false; return }
+    let q = plot_run(p)
+    assert q.offer(p, move s)
+    tap_for(mut q, p, "r")
+    assert q.count("apple") == 0
+}
+
+test "a save outlives things that left the game, and one for a missing scene is refused" {
+    let p = plot_project()
+    let r = plot_run(p)
+    let old = "{\"version\":1,\"scene\":\"plot\",\"kept\":[{\"id\":\"plot/gone\",\"clip\":\"x\"},{\"id\":\"plot/plant\",\"growth\":{\"stage\":\"dead\",\"age\":9}},{\"id\":\"apple\",\"count\":500}]}"
+    let s = std.json.decode<Save>(old) ?? { assert false; return }
+    assert r.offer(p, move s)
+    tap_for(mut r, p, "r")
+    assert plant_look(r) == "small" && r.count("apple") == 9
+    let lost = std.json.decode<Save>(old.replace("\"scene\":\"plot\"", "\"scene\":\"moon\"")) ?? { assert false; return }
+    let q = plot_run(p)
+    assert !q.offer(p, move lost) && !q.layout.positions[0].visible
+}
+
+/// A flat scene, seen from above, with a walker and a lamp that burns out after four seconds.
+priv const YARD: str = """
+{"width":64,"height":48,"start":"yard","save":"yard","scenes":[{"id":"yard","saves":true,
+ "events":[{"on":"KeyDown","key":"o","scene":"away"},{"on":"KeyDown","key":"r","resume":true},{"on":"KeyDown","key":"l","set":[{"id":"lamp","stage":"lit"}]}],
+ "states":[{"id":"walk","events":[{"on":"KeyDown","key":"m","state":"menu"}]},{"id":"menu","holds":true,"events":[{"on":"KeyDown","key":"m","state":"walk"}]}],
+ "layers":[{"id":"ground","sprites":[
+  {"id":"walker","image":"s","columns":1,"w":2,"h":2,"x":10,"y":20,"clips":[{"id":"stand","cells":[0]}],
+   "walk":{"speed":10,"up":{"keys":["w"],"clip":"stand","stand":"stand"},"down":{"keys":["s"],"clip":"stand","stand":"stand"},"left":{"keys":["a"],"clip":"stand","stand":"stand"},"right":{"keys":["d"],"clip":"stand","stand":"stand"}}},
+  {"id":"lamp","image":"s","columns":1,"w":2,"h":2,"clips":[{"id":"off","cells":[0]},{"id":"on","cells":[0]}],
+   "stages":[{"id":"out","clip":"off"},{"id":"lit","clip":"on","seconds":4,"next":"out"}]}]}]},
+ {"id":"away","layers":[],"events":[{"on":"KeyDown","key":"i","scene":"yard"}]}]}
+"""
+
+test "flat sprites keep their place and stage through a menu, another scene and a saved game" {
+    let p = plot_project(YARD)
+    let r = p.begin()
+    tap_for(mut r, p, "l")
+    tap_for(mut r, p, "d", 1.0)
+    tap_for(mut r, p, "m")
+    tap_for(mut r, p, "d", 20.0)
+    tap_for(mut r, p, "m")
+    tap_for(mut r, p, "o")
+    tap_for(mut r, p, "i")
+    let x = r.places[0].actors[0].x
+    assert std.f32.abs(x - 20.0) < 0.1 && r.places[0].actors[1].clip == "on"
+    let text = r.save_text(p)
+
+    let q = p.begin()
+    assert q.places[0].actors[1].clip == "off" && q.offer_text(p, text)
+    tap_for(mut q, p, "r")
+    assert q.places[0].actors[0].x == x && q.places[0].actors[1].clip == "on"
+    wait_for(mut q, p, 2.8)
+    assert q.places[0].actors[1].clip == "on"
+    wait_for(mut q, p, 0.4)
+    assert q.places[0].actors[1].clip == "off"
+}

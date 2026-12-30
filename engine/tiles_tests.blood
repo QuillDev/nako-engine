@@ -1,0 +1,164 @@
+namespace engine
+
+/// Four by three tiles of 16 pixels. Tile 2 is a wall across the right column.
+priv const TILED: str = """
+{"width":64,"height":48,"start":"yard","scenes":[{"id":"yard","camera":{"follow":"walker"},"layers":[{"id":"ground","tiles":{"image":"ground.png","columns":2,"size":16,"width":4,"solid":[2],"grids":[[1,1,1,2,1,1,1,2,3,0,1,2]]},"sprites":[
+{"id":"walker","image":"walker.png","columns":4,"w":16,"h":32,"x":24,"y":24,"body":{"x":-4,"y":-6,"w":8,"h":6},"clips":[{"id":"stand","cells":[0]},{"id":"walk","cells":[4,5,6],"seconds":0.1},{"id":"wave","cells":[1,2],"seconds":0.1,"looping":false}]},
+{"id":"tree","image":"tree.png","columns":1,"w":32,"h":48,"x":8,"y":40,"body":{"x":-4,"y":-6,"w":8,"h":6},"clips":[{"id":"stand","cells":[0]}]}]}]}]}
+"""
+/// A refused project comes back without scenes, so any test that needs one fails.
+priv fn tiled_project() -> Project {
+    Project.load(TILED) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } }
+}
+priv fn tiled() -> Layer {
+    let p = tiled_project()
+    p.scenes[0].layers[0].clone()
+}
+priv fn on_feet(l: Layer) -> Vec<SpriteNow> { [l.sprites[0].actor(), l.sprites[1].actor()] }
+
+test "a walker stops flush at a wall and still slides along it" {
+    let l = tiled()
+    let to = l.walk(on_feet(l), 0, 100.0, 10.0)
+    assert to.x == 44.0 && to.y == 34.0
+}
+
+test "a walker stops at another sprite's feet, and can leave one it stands in" {
+    let l = tiled()
+    let now = on_feet(l)
+    now[0].x = 8.0
+    assert l.walk(now, 0, 0.0, 20.0).y == 34.0
+    now[0].y = 40.0
+    assert l.walk(now, 0, 0.0, -20.0).y == 20.0
+}
+
+test "a walker stops at the edge of the map" {
+    let l = tiled()
+    let now = on_feet(l)
+    assert l.walk(now, 0, -100.0, 0.0).x == 4.0
+    assert l.walk(now, 0, 0.0, -100.0).y == 6.0
+    assert l.walk(now, 0, 0.0, 100.0).y == 48.0
+}
+
+test "whoever stands lower on the screen is painted in front" {
+    let now = on_feet(tiled())
+    assert paint_order(now) == [0, 1]
+    now[0].y = 41.0
+    assert paint_order(now) == [1, 0]
+}
+
+test "only the tiles in view are painted, and empty ones are skipped" {
+    let l = tiled()
+    let .Some(m) = l.tiles else { assert false; return }
+    let seen = m.cells(0, Area { x: 0.0, y: 20.0, w: 20.0, h: 20.0 })
+    assert seen.len() == 3
+    assert seen[2] == Cell { u: 0, v: 16, x: 0, y: 32, w: 16, h: 16 }
+}
+
+test "a looping clip starts over and any other holds its last cell" {
+    let l = tiled()
+    let a = l.sprites[0].actor()
+    a.clip = "walk"
+    a.time = 0.35
+    let walk = l.sprites[0].cell(a)
+    assert walk.u == 0 && walk.v == 32 && walk.x == 16 && walk.y == -8
+    a.clip = "wave"
+    a.time = 9.0
+    assert l.sprites[0].cell(a).u == 32
+}
+
+test "the camera follows a sprite's feet" {
+    let p = tiled_project()
+    let s = p.scenes[0]
+    let now = on_feet(s.layers[0])
+    now[0].x = 100.0
+    let at = Placement { id: "ground", x: 0.0, y: 0.0, enabled: true, visible: true, image: "", text: "", actors: move now }
+    let c = s.offset([at], 64.0, 48.0)
+    assert c.x == 68.0 && c.y == 0.0
+}
+
+test "a map with a short row and a repeated sprite id are refused" {
+    assert (try Project.load(TILED.replace("3,0,1,2]", "3,0,1]"))).is_err()
+    assert (try Project.load(TILED.replace("\"id\":\"tree\"", "\"id\":\"walker\""))).is_err()
+}
+
+test "a baked map puts each tile's pixels in its place and leaves empty tiles clear" {
+    let sheet = paint.Bitmap { w: 2, h: 1, px: [10, 20, 30, 255, 40, 50, 60, 255] }
+    let m = TileMap { image: "s.png", columns: 2, size: 1, width: 2, grids: [[2, 0, 1, 0]] }
+    let p = m.picture(0, sheet)
+    assert p.w == 2 && p.h == 2
+    assert p.px == [40, 50, 60, 255, 0, 0, 0, 0, 10, 20, 30, 255, 0, 0, 0, 0]
+}
+
+/// One pixel per tile. The map is grey 10, 20, 30, 40 and the sprite's cell is 200 then 250.
+priv const STRIP: str = """
+{"width":3,"height":1,"start":"a","scenes":[{"id":"a","camera":{"x":1},"layers":[{"id":"ground","tiles":{"image":"t","columns":4,"size":1,"width":4,"grids":[[1,2,3,4]]},"sprites":[
+{"id":"walker","image":"s","columns":1,"w":2,"h":1,"x":3,"y":1,"clips":[{"id":"stand","cells":[0]}]}]}]}]}
+"""
+priv fn grey_row(of: [u8]) -> paint.Bitmap {
+    let px: Vec<u8> = []
+    for v in of { for c in [v, v, v, 255] { px.push(c) } }
+    paint.Bitmap { w: of.len(), h: 1, px: move px }
+}
+priv fn strip_library() -> (Library, Uploads) {
+    let b = Library {}
+    b.pictures.insert("t", Picture { slot: 0, w: 4, h: 1 })
+    b.pictures.insert("s", Picture { slot: 1, w: 2, h: 1 })
+    (move b, Uploads { pictures: [(grey_row([10, 20, 30, 40]), false), (grey_row([200, 250]), false)] })
+}
+
+test "a scene shows its map under a turned sprite, moved by the camera, with sharp pixels" {
+    let p = Project.load(STRIP) catch { BadProject { .. } => { assert false; return } }
+    let (b, data) = strip_library()
+    b.bind(p, mut data) catch { BadProject { .. } => { assert false; return } }
+    let r = p.begin()
+    r.places[0].actors[0].flip = true
+    let .Some(f) = b.frame(p, r, p.viewport(3, 1)) else { assert false; return }
+    let own = gfx.Resources.new()
+    for i in 0..data.pictures.len() { assert own.upload(i, data.pictures[i].0.clone()) }
+    let shown = own.snapshot(f, 3, 1)
+    assert [shown.px[0], shown.px[4], shown.px[8]] == [20, 250, 200]
+}
+
+test "a tile or sprite cell that isn't on its sheet is refused" {
+    for bad in [STRIP.replace("[1,2,3,4]", "[1,2,3,5]"), STRIP.replace("\"cells\":[0]", "\"cells\":[1]")] {
+        let p = Project.load(bad) catch { BadProject { .. } => { assert false; return } }
+        let (b, data) = strip_library()
+        assert (try b.bind(p, mut data)).is_err()
+    }
+}
+
+/// The walker from the tiled map, with arrow keys at 50 pixels a second.
+priv fn walking() -> Project {
+    let ways = "\"walk\":{\"speed\":50,\"up\":{\"keys\":[\"ArrowUp\"],\"clip\":\"walk\",\"stand\":\"stand\"},\"down\":{\"keys\":[\"ArrowDown\"],\"clip\":\"walk\",\"stand\":\"stand\"},\"left\":{\"keys\":[\"ArrowLeft\"],\"clip\":\"walk\",\"stand\":\"stand\",\"flip\":true},\"right\":{\"keys\":[\"ArrowRight\"],\"clip\":\"walk\",\"stand\":\"stand\"}},"
+    let text = TILED.replace("\"id\":\"walker\",", "\"id\":\"walker\",$ways")
+    Project.load(text) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } }
+}
+priv fn press(mut r: Player, p: Project, key: str, seconds: f32) {
+    r.send(p, Signal { phase: .KeyDown, key: key.clone() })
+    r.send(p, Signal { phase: .Tick, seconds })
+}
+
+test "holding a key walks the sprite and the camera, and letting go stops it" {
+    let p = walking()
+    let r = p.begin()
+    let camera = r.layout.camera.x
+    press(mut r, p, "ArrowLeft", 0.2)
+    let x = r.places[0].actors[0].x
+    assert std.f32.abs(x - 14.0) < 0.1 && r.places[0].actors[0].clip == "walk" && r.places[0].actors[0].flip
+    assert std.f32.abs(camera - r.layout.camera.x - 10.0) < 0.1
+    r.send(p, Signal { phase: .KeyUp, key: "ArrowLeft" })
+    r.send(p, Signal { phase: .Tick, seconds: 0.5 })
+    assert r.places[0].actors[0].x == x && r.places[0].actors[0].clip == "stand" && r.places[0].actors[0].flip
+    r.dirty = false
+    assert !r.active(p)
+}
+
+test "leaning on a wall for a while never gets through it or stops a slide along it" {
+    let p = walking()
+    let r = p.begin()
+    press(mut r, p, "ArrowRight", 5.0)
+    assert std.f32.abs(r.places[0].actors[0].x - 44.0) < 0.02
+    let y = r.places[0].actors[0].y
+    press(mut r, p, "ArrowDown", 0.2)
+    assert std.f32.abs(r.places[0].actors[0].x - 44.0) < 0.02 && r.places[0].actors[0].y > y + 6.0
+}
