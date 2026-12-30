@@ -3,7 +3,10 @@ namespace engine
 
 const SAVE_VERSION: u32 = 1
 @derive(std.Json)
-pub struct Save { pub version: u32, pub scene: str, pub kept: Vec<Kept> = [] }
+pub struct Save {
+    pub version: u32, pub scene: str, pub kept: Vec<Kept> = []
+    @std.Json(omit_empty) pub now: Option<Now> = .None
+}
 /// The saved facts of one entity. The rest are as the project has them.
 @derive(std.Json)
 pub struct Kept {
@@ -32,7 +35,7 @@ pub fn Player.save(r: Player, p: Project) -> Option<Save> {
     if p.save.is_empty() || !p.scenes[r.scene].saves { return .None }
     if r.before is .Some(s) { return .Some(s.clone()) }
     let w = r.world
-    let out = Save { version: SAVE_VERSION, scene: p.scenes[r.scene].id.clone() }
+    let out = Save { version: SAVE_VERSION, scene: p.scenes[r.scene].id.clone(), now: if p.clock.is_some() { .Some(w.now) } else { .None } }
     let start = p.entities()
     for who in 0..w.names.len() {
         let one = Kept { id: w.names[who].clone() }
@@ -57,6 +60,8 @@ pub fn Player.offer(mut r: Player, p: Project, move s: Save) -> bool {
     r.place(p)
     true
 }
+/// Whether an edit asked to have the game saved since the last call. A conversation ends first, since it isn't kept halfway.
+pub fn Player.wants_save(mut r: Player) -> bool { if r.talking.is_some() { false } else { std.mem.replace(mut r.keeps, false) } }
 /// The save as text for a host to keep, or empty when there is nothing to save now.
 pub fn Player.save_text(r: Player, p: Project) -> str { if r.save(p) is .Some(s) { std.json.encode(s) } else { "" } }
 pub fn Player.offer_text(mut r: Player, p: Project, text: str) -> bool {
@@ -68,6 +73,7 @@ fn Player.resume(mut r: Player, p: Project) {
     let .Some(s) = move r.saved.take() else { return }
     let .Some(n) = p.scene(s.scene) else { return }
     r.world = p.entities()
+    if s.now is .Some(t) && p.clock.is_some() && t.day > 0 && is_hour(t.hour) { r.world.now = t }
     r.enter(p, n)
     for one in s.kept {
         let .Some(who) = r.world.ids.lookup(one.id) else { continue }

@@ -44,6 +44,7 @@ pub struct Player {
     pub saved: Option<Save> = .None, before: Option<Save> = .None
     /// Sounds to play once. The host takes them after every signal.
     pub sounds: Vec<Sound> = []
+    keeps: bool = false
 }
 
 pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
@@ -55,7 +56,7 @@ pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
     let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, box: l.box.clone(), image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
-    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds) }
+    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds), keeps: r.keeps }
     for l in s.layers {
         let own: Vec<u64> = []
         for a in l.sprites { if r.world.ids.lookup(s.name_of(a.id)) is .Some(who) { own.push(who) } }
@@ -66,7 +67,7 @@ fn Player.enter(mut r: Player, p: Project, scene: u64) {
     }
     r.show_sprites()
     r.look_at_followed(p)
-    if !s.states.is_empty() { r.edit(s, s.states[0].set) }
+    if !s.states.is_empty() { r.edit(p, s.states[0].set) }
     r.place(p)
 }
 /// Move the camera to the followed drawing at once.
@@ -86,8 +87,12 @@ fn Player.place(mut r: Player, p: Project) {
     while i > 0 { i -= 1; if !s.layers[i].around.is_empty() { r.layout.wrap(s, i) } }
     r.dirty = true
 }
-fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
+fn Player.edit(mut r: Player, p: Project, edits: [Edit]) {
+    let s = p.scenes[r.scene]
     for e in edits {
+        if e.until is .Some(hour) { r.skip_to(p, hour) }
+        if e.save { r.keeps = true }
+        if e.until.is_some() || e.save { continue }
         if !e.count.is_empty() { r.add(e.count, e.by); continue }
         if !e.clip.is_empty() || !e.stage.is_empty() {
             let .Some(who) = r.world.ids.lookup(s.name_of(e.id)) else { continue }
@@ -113,20 +118,22 @@ fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
     }
 }
 fn Player.apply(mut r: Player, p: Project, e: Event) {
-    let s = p.scenes[r.scene]
     if e.resume { r.resume(p); return }
     if !e.talk.is_empty() && r.talking.is_none() { r.before = r.save(p) }
-    r.edit(s, e.set)
+    r.edit(p, e.set)
     if p.scene(e.scene) is .Some(n) { r.enter(p, n); return }
-    if s.state(e.state) is .Some(n) {
-        r.state = n
-        r.elapsed = 0.0
-        r.hovered = .None
-        r.edit(s, s.states[n].set)
-    }
+    r.enter_state(p, e.state)
     if !e.talk.is_empty() { r.start_talk(p, e.talk) }
     r.place(p)
     if r.capture is .Some(c) && (!r.layout.positions[c.layer].visible || !r.places[c.layer].enabled) { r.capture = .None }
+}
+
+fn Player.enter_state(mut r: Player, p: Project, id: str) {
+    let .Some(n) = p.scenes[r.scene].state(id) else { return }
+    r.state = n
+    r.elapsed = 0.0
+    r.hovered = .None
+    r.edit(p, p.scenes[r.scene].states[n].set)
 }
 
 fn Scene.bindings(s: Scene, state: u64) -> [Event] {

@@ -14,9 +14,10 @@ fn Column.row<T>(c: Column<T>, who: u64) -> Option<u64> { c.rows.lookup(who) }
 @derive(Copy, Eq, std.Json)
 pub struct Footing { pub at: V3, pub fall: f32 = 0.0, pub face: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 } }
 
-/// A step in how something grows or changes. After `seconds` of world time it goes on to `next`, and at 0 it stays. The drawing shows `clip`.
+/// A step in how something grows or changes. After `seconds` of world time, or when it is hour `at`, it goes on to `next`. With neither it stays.
+/// The drawing shows `clip`.
 @derive(std.Json)
-pub struct Stage { pub id: str, pub clip: str, pub seconds: f32 = 0.0, pub next: str = "" }
+pub struct Stage { pub id: str, pub clip: str, pub seconds: f32 = 0.0, pub at: Option<f32> = .None, pub next: str = "" }
 @derive(std.Json)
 pub struct Growth { pub stage: str, pub age: f32 = 0.0 }
 
@@ -25,6 +26,7 @@ pub struct Growth { pub stage: str, pub age: f32 = 0.0 }
 struct Origin { scene: u64, layer: u64, place: u64, stands: bool }
 
 struct Entities {
+    now: Now = Now {}
     names: Vec<str> = [], ids: Map<str, u64> = Map.new<str, u64>()
     origins: Column<Origin> = Column<Origin> {}, footings: Column<Footing> = Column<Footing> {}
     looks: Column<SpriteNow> = Column<SpriteNow> {}, growths: Column<Growth> = Column<Growth> {}, tallies: Column<Tally> = Column<Tally> {}
@@ -40,6 +42,7 @@ fn Scene.name_of(s: Scene, drawing: str) -> str { "${s.id}/$drawing" }
 /// Everything in the project as it is at the start. What stands in one scene is still there after a visit to another.
 fn Project.entities(p: Project) -> Entities {
     let w = Entities {}
+    if p.clock is .Some(c) { w.now.hour = c.start }
     for c in p.counts {
         let who = w.spawn(c.id)
         w.tallies.put(who, Tally { id: c.id.clone(), value: c.start, least: c.least, most: c.most })
@@ -76,7 +79,7 @@ fn Sprite.stage(a: Sprite, id: str) -> Option<u64> {
 fn Sprite.check_stages(a: Sprite) fails { BadProject } {
     for i in 0..a.stages.len() {
         let g = a.stages[i]
-        if g.id.is_empty() || a.stage(g.id) != .Some(i) || a.clip(g.clip).is_none() || g.seconds < 0.0 || (g.seconds == 0.0) != g.next.is_empty() || !g.next.is_empty() && a.stage(g.next).is_none() {
+        if g.id.is_empty() || a.stage(g.id) != .Some(i) || a.clip(g.clip).is_none() || g.seconds < 0.0 || (g.at ?? 0.0) < 0.0 || (g.at ?? 0.0) >= 24.0 || g.at.is_some() && g.seconds > 0.0 || (g.seconds > 0.0 || g.at.is_some()) == g.next.is_empty() || !g.next.is_empty() && a.stage(g.next).is_none() {
             fail problem("${a.id}: invalid stage ${g.id}")
         }
     }
@@ -101,8 +104,8 @@ fn Entities.enter_stage(mut w: Entities, a: Sprite, who: u64, id: str, age: f32 
     let flip = w.looks.items[l].flip
     w.looks.items[l].show(a.stages[n].clip, flip)
 }
-/// Things go on growing in the scenes nobody is in. Returns whether any stage changed.
-fn Entities.grow(mut w: Entities, p: Project, dt: f32) -> bool {
+/// Things go on growing in the scenes nobody is in. Meanwhile it goes from one hour to another. Returns whether any stage changed.
+fn Entities.grow(mut w: Entities, p: Project, dt: f32, from: f32, to: f32) -> bool {
     let changed = false
     for k in 0..w.growths.items.len() {
         let who = w.growths.who[k]
@@ -111,6 +114,10 @@ fn Entities.grow(mut w: Entities, p: Project, dt: f32) -> bool {
         let .Some(n) = a.stage(w.growths.items[k].stage) else { continue }
         let g = a.stages[n]
         if g.next.is_empty() { continue }
+        if g.at is .Some(hour) {
+            if passes(from, to, hour) { w.enter_stage(a, who, g.next); changed = true }
+            continue
+        }
         w.growths.items[k].age += dt
         if w.growths.items[k].age < g.seconds { continue }
         let over = w.growths.items[k].age - g.seconds

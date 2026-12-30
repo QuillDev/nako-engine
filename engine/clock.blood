@@ -1,0 +1,125 @@
+/// The time of day in a world, and how the light changes with it.
+namespace engine
+
+/// World time in days of 24 hours. One lasts `seconds`, and the game starts at hour `start` of day 1.
+/// Text shows it with `{day}` and `{time}`, which moves on every `minutes`. With `twelve` it reads 6:30 pm instead of 18:30.
+@derive(Copy, std.Json)
+pub struct Clock { pub seconds: f32 = 1200.0, pub start: f32 = 6.0, pub minutes: u32 = 10, pub twelve: bool = false }
+@derive(Copy, Eq, std.Json)
+pub struct Now { pub day: u32 = 1, pub hour: f32 = 0.0 }
+
+/// The light from hour `at` on, with fields as in `World`. It changes evenly from each of these to the next, also over midnight.
+/// `lamps` is how strongly the world's lamps and what glows shine, and `drawings` the colour that standing drawings are seen in.
+@derive(Copy, std.Json)
+pub struct Hour {
+    pub at: f32, pub sky: Option<u32> = .None, pub sun: V3 = V3 { x: 0.41, y: 0.73, z: 0.547 }
+    pub light: f32 = 1.0, pub light_color: u32 = 0xffffff, pub dark: f32 = 0.6, pub dark_color: u32 = 0xffffff
+    pub lamps: f32 = 0.0, pub drawings: u32 = 0xffffff, pub bloom: f32 = 0.0
+}
+/// The light at one moment, in linear colours.
+@derive(Copy, Eq)
+pub struct Air { sky: Option<V3>, sun: V3, light: V3, dark: V3, lamps: f32, drawings: V3, bloom: f32 }
+
+fn is_hour(h: f32) -> bool { h >= 0.0 && h < 24.0 }
+fn Clock.check(c: Clock) fails { BadProject } {
+    if c.seconds <= 0.0 || !is_hour(c.start) || c.minutes == 0 || c.minutes > 60 { fail problem("invalid clock") }
+}
+/// Which of the times that `{time}` can show it is.
+fn Clock.mark(c: Clock, hour: f32) -> u32 { (hour * 60.0).to_u32() / c.minutes }
+fn Clock.face(c: Clock, hour: f32) -> str {
+    let all = c.mark(hour) * c.minutes
+    let (h, m) = (all / 60, all % 60)
+    let tail = if m < 10 { "0$m" } else { "$m" }
+    if !c.twelve { return "$h:$tail" }
+    "${(h + 11) % 12 + 1}:$tail ${if h < 12 { "am" } else { "pm" }}"
+}
+/// The light moves on this many seconds at a time, so a world where nothing else happens needs fewer frames.
+const GLIMPSE: f32 = 0.05
+fn Clock.seen(c: Clock, hour: f32) -> f32 {
+    let step = GLIMPSE * 24.0 / c.seconds
+    std.f32.floor(hour / step) * step
+}
+
+/// World time now.
+pub fn Player.now(r: Player) -> Now { r.world.now }
+/// Whether it was hour `at` on the way from one time to another, which is less than a day later.
+fn passes(from: f32, to: f32, at: f32) -> bool {
+    if to == from { false } else if to > from { at > from && at <= to } else { at > from || at <= to }
+}
+/// World time goes on by `dt` seconds. Returns whether any stage changed.
+fn Entities.pass(mut w: Entities, p: Project, dt: f32) -> bool {
+    let .Some(c) = p.clock else { return w.grow(p, dt, 0.0, 0.0) }
+    let to = w.now.hour + dt * 24.0 / c.seconds
+    w.go_to(p, dt, if to >= 24.0 { to - 24.0 } else { to })
+}
+fn Entities.go_to(mut w: Entities, p: Project, dt: f32, hour: f32) -> bool {
+    let from = w.now.hour
+    if hour < from { w.now.day += 1 }
+    w.now.hour = hour
+    w.grow(p, dt, from, hour)
+}
+/// On to the next time it is this hour, with everything that happens on the way.
+fn Player.skip_to(mut r: Player, p: Project, hour: f32) {
+    let .Some(c) = p.clock else { return }
+    let from = r.world.now.hour
+    let span = if hour > from { hour - from } else { hour - from + 24.0 }
+    // Short enough to keep the order in which things happen.
+    let steps = std.f32.ceil(span * c.seconds / 24.0 / std.f32.min(0.25, c.seconds / 96.0)).to_u64()
+    let dt = span * c.seconds / 24.0 / steps.to_f32()
+    for i in 1..steps {
+        // Worked out from the start each time. Rounding may not carry it past the hour, or another day would go by.
+        let at = from + span * (i.to_f32() / steps.to_f32())
+        if at >= 24.0 { at = std.f32.min(at - 24.0, hour) } else if hour > from { at = std.f32.min(at, hour) }
+        let _ = r.world.go_to(p, dt, at)
+    }
+    let _ = r.world.go_to(p, dt, hour)
+    r.show_sprites()
+    r.dirty = true
+}
+/// Whether time passing since `before` changed what this scene shows.
+fn Player.sees_time(r: Player, p: Project, before: Now) -> bool {
+    let .Some(c) = p.clock else { return false }
+    let hour = r.world.now.hour
+    if c.mark(before.hour) != c.mark(hour) { return true }
+    let (a, b) = (c.seen(before.hour), c.seen(hour))
+    if a == b { return false }
+    for l in p.scenes[r.scene].layers { if l.view is .Some(v) && v.world.air(.Some(a)) != v.world.air(.Some(b)) { return true } }
+    false
+}
+
+fn color(rgb: u32) -> V3 { let c = linear(rgb); v3(c[0], c[1], c[2]) }
+fn partway(a: V3, b: V3, k: f32) -> V3 { a.add(b.sub(a).times(k)) }
+fn Hour.air(h: Hour, w: World) -> Air {
+    let own = if h.sky.is_some() { h.sky } else { w.sky }
+    let sky: Option<V3> = if own is .Some(c) { .Some(color(c)) } else { .None }
+    Air { sky, sun: h.sun.unit(), light: color(h.light_color).times(h.light), dark: color(h.dark_color).times(h.dark), lamps: h.lamps, drawings: color(h.drawings), bloom: h.bloom }
+}
+/// The light at an hour, or the world's own when it has no `hours`.
+pub fn World.air(w: World, hour: Option<f32>) -> Air {
+    let n = w.hours.len()
+    let .Some(now) = hour else { return w.own_air() }
+    if n == 0 { return w.own_air() }
+    // Before the first one it is still last night.
+    let i = n - 1
+    for k in 0..n { if w.hours[k].at <= now { i = k } }
+    let (from, to) = (w.hours[i], w.hours[(i + 1) % n])
+    let long = if to.at > from.at { to.at - from.at } else { to.at - from.at + 24.0 }
+    let k = (if now >= from.at { now - from.at } else { now - from.at + 24.0 }) / long
+    let (a, b) = (from.air(w), to.air(w))
+    let sky = a.sky
+    if a.sky is .Some(x) && b.sky is .Some(y) { sky = .Some(partway(x, y, k)) }
+    Air {
+        sky, sun: partway(a.sun, b.sun, k).unit(), light: partway(a.light, b.light, k), dark: partway(a.dark, b.dark, k)
+        lamps: a.lamps + (b.lamps - a.lamps) * k, drawings: partway(a.drawings, b.drawings, k), bloom: a.bloom + (b.bloom - a.bloom) * k
+    }
+}
+fn World.own_air(w: World) -> Air {
+    Hour { at: 0.0, sun: w.sun, light: w.light, light_color: w.light_color, dark: w.dark, dark_color: w.dark_color, lamps: 1.0, bloom: w.bloom }.air(w)
+}
+fn World.check_hours(w: World, layer: str, clock: bool) fails { BadProject } {
+    if !w.hours.is_empty() && !clock { fail problem("$layer: hours need a clock") }
+    for i in 0..w.hours.len() {
+        let h = w.hours[i]
+        if !is_hour(h.at) || i > 0 && h.at <= w.hours[i - 1].at || h.sun.length() < 0.001 || h.light < 0.0 || h.dark < 0.0 || h.lamps < 0.0 || h.bloom < 0.0 { fail problem("$layer: invalid hour ${h.at}") }
+    }
+}
