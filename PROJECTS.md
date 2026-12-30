@@ -78,7 +78,7 @@ In a `view`, `stands` puts flat drawings upright in the 3D world. They walk on i
 
 `counts` are whole numbers kept through every scene. Edits add to them with `count` and `by`, `needs` tests them, `{id}` in text shows one and `meter` fills a picture by it. See [Count and Need](engine/counts.blood).
 
-`talks` are conversations with lines that type out, and choices that change counts or lead to another talk. `talk_box` names the layers, buttons, keys and voices they use. Its highlights (`over` and `on`) name boxes for layers that have a `box`, and images otherwise. A key or button that does `Leave` lets the player back out at any point. See [Talk and TalkBox](engine/talk.blood).
+`talks` are conversations with lines that type out, and choices that change counts or lead to another talk. `talk_box` names the layers, buttons, keys and voices they use. Its highlights (`over` and `on`) name boxes for layers that have a `box`, and images otherwise. A key or button that does `Leave` lets the player back out at any point. A choice with a `state` ends the talk and puts the scene in that state. See [Talk and TalkBox](engine/talk.blood).
 
 `talk_box` also sets the pacing: `pauses` after chosen letters, `auto_wait`, `auto_letter` and `skip_wait`. `bob` moves the waiting mark, `name_side` places the name, and `remembers` limits the log.
 
@@ -91,6 +91,14 @@ To save, give the project a `save` folder name and put `saves:true` on the scene
 Both players save every `save_every` seconds of play (180 unless set) and on closing. The native one writes under `nako-games` in the local application data folder, the browser one to local storage. A save that can't be used is moved aside.
 
 A game written in code gets the same file handling. Implement `save` and `resume` on its `engine.native.Program` and call `play(state, "My game", "scene.json", false, SavePlan { folder: "my-game" })`. What the text holds is up to the game.
+
+## Days
+
+Give the project a `clock:{seconds,start,minutes,twelve}` for days of 24 hours. One lasts `seconds`, and the first begins at hour `start`. `{day}` and `{time}` in text show it, moving on every `minutes`. World time drives it, so it also stops in conversations and in states with `holds:true`, and it is saved.
+
+A world's `hours` say how the light looks at certain hours, and it changes evenly between them: `sky`, `sun`, `light`, `light_color`, `dark`, `dark_color`, `bloom`, `drawings` for the colour standing drawings are seen in, and `lamps` for how strongly lamps shine. Put lamps in the world's `lamps:[{at,size,color}]`, with `shadows:true` and `surface_lamps:true` so they light the ground. In a `soft` view they light standing drawings too. The four that count most near the camera are used. A standing drawing's `glow` names a second sheet, laid out like its own, of only what gives off light.
+
+A stage with `at` instead of `seconds` goes on to `next` at that hour. An edit with `until` skips to the next time it is that hour, with everything that happens on the way, and one with `save:true` saves the game. Together they make sleeping. See [Clock and Hour](engine/clock.blood).
 
 ## Events
 

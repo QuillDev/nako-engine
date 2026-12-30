@@ -11,6 +11,8 @@ pub struct Standee { pub sprite: Sprite, pub at: V3 = V3 {}, pub tall: f32 = 1.7
     pub girth: f32 = 0.22, pub step: f32 = STEP
     /// When it is the followed one, how far ahead of its feet it reaches out from, and how much higher or lower a thing it uses can be.
     pub ahead: f32 = 0.45, pub rise: f32 = 0.6
+    /// A sheet laid out like its own, of only what gives off light. Without `hours` it always shines.
+    pub glow: str = ""
 }
 
 /// What one of `keys` does while this drawing shows `clip`, or any clip when that is empty. `hint` is the prompt's picture.
@@ -21,7 +23,7 @@ pub struct Use { pub keys: Vec<str>, pub clip: str = "", pub hint: str = "", pub
 pub struct StandNow { pub on: Footing, pub now: SpriteNow }
 
 /// The drawing of one cell, once each way round.
-struct Card { picture: u64, meshes: Map<u32, (u64, u64)> = Map.new<u32, (u64, u64)>() }
+struct Card { picture: u64, glow: Option<u64> = .None, meshes: Map<u32, (u64, u64)> = Map.new<u32, (u64, u64)>() }
 
 fn View.stand(v: View, id: str) -> Option<u64> {
     for i in 0..v.stands.len() { if v.stands[i].sprite.id == id { return .Some(i) } }
@@ -34,15 +36,16 @@ fn View.check_stands(v: View, layer: str) fails { BadProject } {
         s.sprite.check(layer)?
     }
     if v.pull <= 0.0 { fail problem("$layer: the camera needs a pull") }
+    for s in v.stands { if !s.glow.is_empty() && !v.soft { fail problem("$layer: the glow of ${s.sprite.id} needs a soft view") } }
     if !v.follow.is_empty() && v.stand(v.follow).is_none() { fail problem("$layer: unknown stand ${v.follow}") }
 }
 
-fn Scene.check_uses(s: Scene, v: View, counts: [Count]) fails { BadProject } {
+fn Scene.check_uses(s: Scene, v: View, p: Project) fails { BadProject } {
     if !v.prompt.is_empty() && (v.follow.is_empty() || s.layer(v.prompt).is_none()) { fail problem("${s.id}: invalid prompt ${v.prompt}") }
     for a in v.stands { for u in a.uses {
         if u.keys.is_empty() || !u.clip.is_empty() && a.sprite.clip(u.clip).is_none() || !u.state.is_empty() && s.state(u.state).is_none() || !u.talk.is_empty() && s.talk(u.talk).is_none() { fail problem("${a.sprite.id}: invalid use") }
-        check_needs(counts, u.needs, a.sprite.id)?
-        s.check_edits(u.set, counts)?
+        check_needs(p.counts, u.needs, a.sprite.id)?
+        s.check_edits(u.set, p)?
     } }
 }
 fn View.camera(v: View, gaze: V3) -> Camera {
@@ -143,6 +146,12 @@ fn Library.cards(b: Library, mut data: Uploads, v: View) -> Vec<Card> fails { Ba
         // A small drawing of a large sheet needs its smaller copies.
         data.pictures[sheet.slot].1 = true
         let one = Card { picture: sheet.slot }
+        if !s.glow.is_empty() {
+            let own = b.pictures.lookup(s.glow) ?? fail problem("${a.id}: unknown image ${s.glow}")
+            if own.w != sheet.w || own.h != sheet.h { fail problem("${a.id}: ${s.glow} is not the size of ${a.image}") }
+            data.pictures[own.slot].1 = true
+            one.glow = .Some(own.slot)
+        }
         for c in a.clips { for n in c.cells {
             if n.to_u64() >= count { fail problem("${a.id}: cell $n is not on ${a.image}") }
             if one.meshes.contains(n) { continue }
@@ -160,9 +169,13 @@ fn Library.cards(b: Library, mut data: Uploads, v: View) -> Vec<Card> fails { Ba
 }
 
 /// Add the stands to a finished scene. An upright card looks shorter from above, so it is made taller by as much.
-fn View.stand_in(v: View, mut scene: gfx.Scene, cards: [Card], now: [StandNow], camera: Camera) {
+fn View.stand_in(v: View, mut scene: gfx.Scene, cards: [Card], now: [StandNow], camera: Camera, air: Air) {
     let turn = turn_y(camera.yaw * 57.29578)
     let stretch = 1.0 / std.f32.max(std.f32.cos(camera.pitch), 0.2)
+    let tint = [air.drawings.x, air.drawings.y, air.drawings.z, 1.0]
+    let shine = [air.lamps, air.lamps, air.lamps, 0.0]
+    // White, so a lamp shows a drawing in the colours it was made in.
+    let rim = if v.world.surface_lamps { [1.0f32; 4] } else { [0.0f32; 4] }
     // What blends has to be drawn from the back.
     let order = [(if v.soft { 100000.0 + now[i].on.at.dot(camera.back()) } else { 100000.0f32 }.to_bits(), i) for i in 0..v.stands.len()]
     order.sort()
@@ -179,7 +192,8 @@ fn View.stand_in(v: View, mut scene: gfx.Scene, cards: [Card], now: [StandNow], 
         if scene.draws.len() == gfx.MOST_DRAWS { return }
         // The drawing has its own light and shade, so the world's leaves it alone.
         let shade_picture: Option<u64> = if v.soft { .None } else { picture }
-        scene.draws.push(gfx.MeshDraw { mesh, picture, shade_picture, look: if v.soft { .Glass } else { .Toon }, inst: gfx.MeshInst { model, shade: [1.0; 4], edge: [0.0; 4] } })
+        scene.draws.push(gfx.MeshDraw { mesh, picture, shade_picture, look: if v.soft { .Glass } else { .Toon }, glow_picture: if v.soft { cards[i].glow } else { .None }
+            inst: gfx.MeshInst { model, color: tint, shade: tint, edge: [0.0; 4], glow: if v.soft && cards[i].glow.is_some() { shine } else { [0.0; 4] }, rim: if v.soft { rim } else { [0.0; 4] } } })
         if !s.casts_shadow { continue }
         let at = now[i].on.at
         let ball = gfx.Ball { at: [at.x, at.y + size.y * 0.5, at.z], r: size.length() * 0.5 }

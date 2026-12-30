@@ -29,15 +29,16 @@ fn Animations.live(a: Animations, v: View, playing: Playing, reaction: Reaction)
     if !v.sway.is_empty() && a.node(v.sway) is .Some(node) { turns.push(Adjustment { node, turn: turn_xyz(v3(0.0, 0.0, reaction.turn.z)) }) }
     a.pose(from, to, reaction.mix, turns)
 }
-fn Library.world(b: Library, v: View, r: Player, w: u32, h: u32) -> Option<gfx.Scene> {
+fn Library.world(b: Library, p: Project, v: View, r: Player, w: u32, h: u32) -> Option<gfx.Scene> {
     let .Some(c) = b.casts[r.scene] else { return .None }
     let acting: Option<(u64, gfx.Pose)> = if c.actor is .Some((i, m)) && r.playing is .Some(a) {
         .Some((i, b.motion[m].live(v, a, r.reaction)?))
     } else { .None }
     let camera = v.camera(r.gaze)
-    let world = v.world.scene(c.index, b.models, camera, w, h, 0, acting)
-    if v.world.sky.is_none() { world.background = [0.0; 4] }
-    v.stand_in(mut world, c.cards, r.cast(), camera)
+    let air = v.world.air(if p.clock is .Some(k) { .Some(k.seen(r.world.now.hour)) } else { .None })
+    let world = v.world.scene(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air))
+    if air.sky.is_none() { world.background = [0.0; 4] }
+    v.stand_in(mut world, c.cards, r.cast(), camera, air)
     world.smooth = v.smooth
     .Some(move world)
 }
@@ -123,10 +124,10 @@ pub fn Library.frame(b: Library, p: Project, r: Player, port: Viewport) -> Optio
         if !b.tiled(port, mut f, l, b.grounds[r.scene][i], live.actors, pos.at, clip) { return .None }
         if l.view is .Some(v) {
             let k = if v.detail > 0.0 { std.f32.min(v.detail * port.scale, 5120.0 / std.f32.max(l.w, l.h)) } else { 1.0 }
-            let scene = b.world(v, r, std.f32.round(l.w * k).to_u32(), std.f32.round(l.h * k).to_u32())?
+            let scene = b.world(p, v, r, std.f32.round(l.w * k).to_u32(), std.f32.round(l.h * k).to_u32())?
             if !f.scene(move scene) || !port.quad(mut f, gfx.SCENE, rect, clip, full, l.color) { return .None }
         }
-        if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.filled(live.text), Point { x: pos.at.x + l.pad.x, y: pos.at.y + l.pad.y }, clip, color) { return .None }
+        if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.filled(p, live.text), Point { x: pos.at.x + l.pad.x, y: pos.at.y + l.pad.y }, clip, color) { return .None }
     }
     .Some(move f)
 }

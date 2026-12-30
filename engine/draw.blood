@@ -70,7 +70,7 @@ const THICK: f32 = 0.26
 const CLEAR: f32 = 0.6
 
 /// The light someone stands in, where a loaded place brings its own.
-fn World.light_on(w: World, index: Index, models: [Loaded], at: V3) -> Option<(Daylight, Vec<Lamp>)> {
+fn World.light_on(w: World, index: Index, models: [Loaded], at: V3, shine: f32) -> Option<(Daylight, Vec<Lamp>)> {
     for i in index.models {
         let .Some(m) = find(models, w.objects[i].model) else { continue }
         if models[m].light.is_empty() { continue }
@@ -81,8 +81,10 @@ fn World.light_on(w: World, index: Index, models: [Loaded], at: V3) -> Option<(D
     }
     if w.lamps.is_empty() { return .None }
     let up = v3(0.0, 1.0, 0.0)
-    .Some((Daylight { flat: v3(0.04, 0.04, 0.045), key: V3 {}, way: up, edge: V3 {}, side: up }, strongest(w.lamps, at.add(v3(0.0, CHEST, 0.0)))))
+    .Some((Daylight { flat: v3(0.04, 0.04, 0.045), key: V3 {}, way: up, edge: V3 {}, side: up }, strongest(w.lit(shine), at.add(v3(0.0, CHEST, 0.0)))))
 }
+/// The world's lamps when they shine this strongly.
+fn World.lit(w: World, by: f32) -> Vec<Lamp> { [Lamp { at: l.at, size: l.size, color: l.color.times(by) } for l in w.lamps if by > 0.0] }
 /// How high the ground is under a place, if it is close.
 fn World.ground(w: World, index: Index, models: [Loaded], at: V3) -> Option<f32> {
     let tris = index.tris(w, models, Aabb { min: at.sub(v3(0.1, 3.0, 0.1)), max: at.add(v3(0.1, STEP, 0.1)) })
@@ -91,10 +93,11 @@ fn World.ground(w: World, index: Index, models: [Loaded], at: V3) -> Option<f32>
 
 /// `acting` is the one object that moves by itself, and how it stands. Every other person stands still.
 /// The cubes are the crowd at `CUBES`, which `Index.changes` keeps up to date.
-pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, preview: Option<Object> = .None) -> gfx.Scene {
-    let sun = if w.shadows { w.sun.unit() } else { v3(0.45, 0.8, 0.6).unit() }
+pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, preview: Option<Object> = .None, now: Option<Air> = .None) -> gfx.Scene {
+    let air = now ?? w.air(.None)
+    let sun = if w.shadows { air.sun } else { v3(0.45, 0.8, 0.6).unit() }
     let people: Vec<(u64, u64)> = []
-    let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: linear(w.sky ?? background), w: width, h: height, bloom: w.bloom }
+    let out = gfx.Scene { view_proj: camera.view_proj(width.to_f32() / height.to_f32()), sun: [sun.x, sun.y, sun.z, 0.0], background: if air.sky is .Some(c) { [c.x, c.y, c.z, 1.0] } else { linear(background) }, w: width, h: height, bloom: air.bloom }
     if acting is .Some(a) && camera.fade > 0.0 { let (e, t) = (camera.eye(), camera.seen); out.through = .Some(gfx.Through { from: [e.x, e.y, e.z], to: [t.x, t.y, t.z], floor: w.objects[a.0].at.y, amount: camera.fade }) }
     // Half a pixel is the smallest thing worth drawing.
     out.crowds.push(gfx.CrowdDraw { crowd: CUBES, details: [gfx.Detail { mesh: CUBE, least: 0.5 / height.to_f32() }], inst: gfx.MeshInst { model: IDENTITY, shade: [0.35, 0.35, 0.4, 1.0] }, closed: true, fills: true })
@@ -130,7 +133,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
             }
             if !extra && pose is .Some(p) { people.push((at, p)) }
         }
-        let light: Option<(Daylight, Vec<Lamp>)> = if one.rig.is_some() { w.light_on(index, models, o.at) } else { .None }
+        let light: Option<(Daylight, Vec<Lamp>)> = if one.rig.is_some() { w.light_on(index, models, o.at, air.lamps) } else { .None }
         if light is .Some((own, lamps)) {
             // The scene has one set of lamps, and it goes to the one who moves.
             if acting is .Some(a) && a.0 == at {
@@ -171,12 +174,11 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
                 inst.air = [haze[0], haze[1], haze[2], w.thick]
             }
             if m.look != .Toon {
-                let way = w.sun.unit()
+                let way = air.sun
                 let haze = linear(w.haze)
                 inst.toon = [way.x, way.y, way.z, if m.light_picture.is_some() { m.light } else { 0.0 }]
                 inst.edge = [haze[0], haze[1], haze[2], w.thick]
-                let shade = linear(w.dark_color)
-                for c in 0..3u64 { inst.color[c] = m.color[c] * w.light; inst.shade[c] = m.color[c] * w.dark * shade[c]; inst.glow[c] = m.glow[c] * w.glow }
+                for c in 0..3u64 { inst.color[c] = m.color[c] * air.light.axis(c); inst.shade[c] = m.color[c] * air.dark.axis(c); inst.glow[c] = m.glow[c] * w.glow }
                 if o.sky {
                     inst.edge[3] = 0.0
                 } else if w.surface_lamps && m.look == .Surface && m.light_picture.is_none() {
@@ -205,9 +207,9 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
     }
     if w.shadows {
         if w.surface_lamps && out.lamps.is_empty() {
-            out.lamps = [gfx.Lamp { at: [l.at.x, l.at.y, l.at.z], size: l.size, color: [l.color.x, l.color.y, l.color.z] } for l in strongest(w.lamps, camera.eye())]
+            out.lamps = [gfx.Lamp { at: [l.at.x, l.at.y, l.at.z], size: l.size, color: [l.color.x, l.color.y, l.color.z] } for l in strongest(w.lit(air.lamps), if camera.span > 0.0 { camera.target } else { camera.eye() })]
         }
-        out.suns = camera.suns(width.to_f32() / height.to_f32(), w.sun, w.anchor_distant_shadows)
+        out.suns = camera.suns(width.to_f32() / height.to_f32(), air.sun, w.anchor_distant_shadows)
         out.casters = w.casters(index, models, out.suns, people)
     }
     // The farthest first, so nearer glass goes over it.

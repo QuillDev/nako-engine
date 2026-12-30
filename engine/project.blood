@@ -8,7 +8,7 @@ pub struct Project {
     pub components: Vec<Component> = []
     pub scenes: Vec<Scene>
     pub font: Option<BitmapFont> = .None, pub boxes: Vec<Box> = []
-    pub counts: Vec<Count> = []
+    pub counts: Vec<Count> = [], pub clock: Option<Clock> = .None
     /// The folder a host keeps this game's save in, in small letters, digits and dashes. Without one nothing is saved.
     pub save: str = ""
     /// Seconds of play between saves. Closing the game saves too, and at 0 only that does.
@@ -132,6 +132,8 @@ pub struct Edit {
     pub stage: str = ""
     /// Add `by` to a count instead.
     pub count: str = "", pub by: i64 = 0
+    /// Skip to the next time it is this hour instead, as if the time had passed. `save` has the game saved.
+    pub until: Option<f32> = .None, pub save: bool = false
 }
 
 pub struct BadProject { pub why: str }
@@ -166,10 +168,12 @@ pub fn Scene.sprite(s: Scene, id: str) -> Option<(u64, u64)> {
     .None
 }
 
-fn Scene.check_edits(s: Scene, edits: [Edit], counts: [Count]) fails { BadProject } {
+fn Scene.check_edits(s: Scene, edits: [Edit], p: Project) fails { BadProject } {
     for e in edits {
+        if e.until is .Some(h) && (!is_hour(h) || p.clock.is_none()) { fail problem("${s.id}: cannot skip to hour $h") }
+        if e.until.is_some() || e.save { continue }
         if !e.count.is_empty() {
-            if !has_count(counts, e.count) { fail problem("${s.id}: unknown count ${e.count}") }
+            if !has_count(p.counts, e.count) { fail problem("${s.id}: unknown count ${e.count}") }
             continue
         }
         if !e.stage.is_empty() {
@@ -207,7 +211,7 @@ fn Project.check_events(p: Project, s: Scene, events: [Event]) fails { BadProjec
             if (e.on == .Cross || e.on == .Loop || e.on == .Drop || e.on == .Drag) && s.layers[i].drag.is_none() { fail problem("${e.target}: not draggable") }
         }
         if !e.talk.is_empty() && s.talk(e.talk).is_none() { fail problem("${s.id}: unknown talk ${e.talk}") }
-        s.check_edits(e.set, p.counts)?
+        s.check_edits(e.set, p)?
     }
 }
 
@@ -218,6 +222,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
     if p.font is .Some(f) && (f.columns == 0 || f.w == 0 || f.h == 0 || f.advance == 0 || f.detail == 0 || f.chars.is_empty() || !f.widths.is_empty() && f.widths.len() != letters(f.chars).len()) { fail problem("invalid bitmap font") }
     p.compose()?
     p.check_counts()?
+    if p.clock is .Some(c) { c.check()? }
     for i in 0..p.boxes.len() {
         let x = p.boxes[i]
         if x.id.is_empty() || p.box(x.id) != .Some(i) || x.border < 0.0 || x.round < 0.0 { fail problem("invalid or duplicate box ${x.id}") }
@@ -256,17 +261,18 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
             if l.view is .Some(v) {
                 v.check_stands(l.id)?
                 for a in v.stands { if s.sprite(a.sprite.id).is_some() { fail problem("${s.id}: duplicate drawing ${a.sprite.id}") } }
-                s.check_uses(v, p.counts)?
+                s.check_uses(v, p)?
+                v.world.check_hours(l.id, p.clock.is_some())?
                 if live || v.span < 0.0 || v.distance <= 0.05 || l.w < 1.0 || l.h < 1.0 || l.w > 16384.0 || l.h > 16384.0 || v.ease <= 0.0 || v.damping <= 0.0 || v.limit.x < 0.0 || v.limit.y < 0.0 || v.limit.z < 0.0 { fail problem("${l.id}: expected one valid world view") }
                 live = true
             }
         }
         p.check_events(s, s.events)?
-        s.check_talks(p.font.is_some(), p.counts)?
+        s.check_talks(p)?
         for i in 0..s.states.len() {
             let a = s.states[i]
             if a.id.is_empty() || s.state(a.id) != .Some(i) { fail problem("${s.id}: empty or duplicate state ${a.id}") }
-            s.check_edits(a.set, p.counts)?
+            s.check_edits(a.set, p)?
             p.check_events(s, a.events)?
         }
     }

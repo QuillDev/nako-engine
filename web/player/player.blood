@@ -77,6 +77,14 @@ pub fn nako_save_every(at: u64) -> f32 {
     std.hot.box_put(at, move s)
     every
 }
+/// 1 when the game asked to be saved since the last call.
+@export("nako_wants_save")
+pub fn nako_wants_save(at: u64) -> u32 {
+    let s = std.hot.box_take<Session>(at)
+    let wants = s.player.wants_save()
+    std.hot.box_put(at, move s)
+    if wants { 1 } else { 0 }
+}
 /// Nothing when there is nothing to save now.
 @export("nako_save")
 pub fn nako_save(at: u64, mut out: [u8]) -> u32 {

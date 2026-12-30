@@ -22,6 +22,7 @@ fn Project.check_counts(p: Project) fails { BadProject } {
     for i in 0..p.counts.len() {
         let c = p.counts[i]
         if c.id.is_empty() || c.id.contains("/") || has_count(p.counts[0..i], c.id) || c.least >= c.most || c.start < c.least || c.start > c.most { fail problem("invalid or duplicate count ${c.id}") }
+        if p.clock.is_some() && (c.id == "day" || c.id == "time") { fail problem("the clock already uses ${c.id}") }
     }
 }
 
@@ -40,11 +41,12 @@ fn Player.meets(r: Player, needs: [Need]) -> bool {
     }
     true
 }
-/// Put the numbers into text that names them, such as `{apple}`.
-fn Player.filled(r: Player, text: str) -> str {
+/// Put the numbers into text that names them, such as `{apple}`, and the time.
+fn Player.filled(r: Player, p: Project, text: str) -> str {
     let out = text.clone()
     if !text.contains("{") { return out }
     for t in r.tallies() { out = out.replace("{${t.id}}", "${t.value}") }
+    if p.clock is .Some(c) { out = out.replace("{day}", "${r.world.now.day}").replace("{time}", c.face(r.world.now.hour)) }
     out
 }
 /// How full a count is, from 0 to 1.

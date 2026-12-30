@@ -27,11 +27,12 @@ fn open_project(folder: str) -> (engine.Project, engine.Library, engine.Uploads)
 struct Report {
     scene: str, state: str, camera: engine.Point, layers: Vec<engine.Placement>, positions: Vec<engine.Position>
     animation: Option<engine.Playing>, reaction: engine.Reaction, counts: Vec<engine.Tally>
+    @std.Json(omit_empty) now: Option<engine.Now> = .None
 }
 fn report(p: engine.Project, b: engine.Library, r: engine.Player) -> bool needs { std.sys.Stdio } {
     if b.frame(p, r, p.viewport(p.width, p.height)).is_none() { std.sys.Stdio.eprintln("cannot compose scene"); return false }
     let s = p.scenes[r.scene]
-    let line = std.json.encode(Report { scene: s.id.clone(), state: if s.states.is_empty() { "" } else { s.states[r.state].id.clone() }, camera: r.layout.camera, layers: r.places.clone(), positions: r.layout.positions.clone(), animation: r.playing.clone(), reaction: r.reaction, counts: r.tallies().to_vec() })
+    let line = std.json.encode(Report { scene: s.id.clone(), state: if s.states.is_empty() { "" } else { s.states[r.state].id.clone() }, camera: r.layout.camera, layers: r.places.clone(), positions: r.layout.positions.clone(), animation: r.playing.clone(), reaction: r.reaction, counts: r.tallies().to_vec(), now: if p.clock.is_some() { .Some(r.now()) } else { .None } })
     std.sys.Stdio.write_out("$line\n") ?? return false
     true
 }
@@ -109,7 +110,7 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
         if !paused {
             let seconds = std.f32.min(0.05, (now - last).to_f32() * 0.000000001)
             r.send(p, engine.Signal { phase: .Tick, seconds })
-            if keeper.is_due(seconds) { keeper.keep(r.save_text(p)) }
+            if r.wants_save() || keeper.is_due(seconds) { keeper.keep(r.save_text(p)) }
         }
         last = now
         for s in std.mem.take(mut r.sounds) { let _ = audio.send(s.once(engine.Camera {})) }

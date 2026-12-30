@@ -8,9 +8,9 @@ pub enum TalkControl { Next, Auto, Skip, Log, Hide, Older, Newer, Leave }
 /// `set` runs as the line begins. Text wraps to the width of the box's text layer.
 @derive(std.Json)
 pub struct TalkLine { pub who: str = "", pub text: str, pub set: Vec<Edit> = [] }
-/// Something to answer with once the last line is out. It only shows while `needs` hold, and `talk` goes on from it.
+/// Something to answer with once the last line is out. It only shows while `needs` hold. `talk` goes on from it, or the conversation ends and the scene enters `state`.
 @derive(std.Json)
-pub struct TalkChoice { pub text: str, pub needs: Vec<Need> = [], pub set: Vec<Edit> = [], pub talk: str = "" }
+pub struct TalkChoice { pub text: str, pub needs: Vec<Need> = [], pub set: Vec<Edit> = [], pub talk: str = "", pub state: str = "" }
 /// `set` runs when the conversation ends here.
 @derive(std.Json)
 pub struct Talk { pub id: str, pub lines: Vec<TalkLine>, pub choices: Vec<TalkChoice> = [], pub set: Vec<Edit> = [] }
@@ -98,10 +98,10 @@ fn Scene.talk(s: Scene, id: str) -> Option<u64> {
     for i in 0..s.talks.len() { if s.talks[i].id == id { return .Some(i) } }
     .None
 }
-fn Scene.check_talks(s: Scene, font: bool, counts: [Count]) fails { BadProject } {
+fn Scene.check_talks(s: Scene, p: Project) fails { BadProject } {
     if s.talks.is_empty() && s.talk_box.is_none() { return }
     let .Some(b) = s.talk_box else { fail problem("${s.id}: talks need a talk_box") }
-    if !font || b.pace <= 0.0 { fail problem("${s.id}: talks need a font and a pace") }
+    if p.font.is_none() || b.pace <= 0.0 { fail problem("${s.id}: talks need a font and a pace") }
     if b.skip_wait < 0.0 || b.auto_wait < 0.0 || b.auto_letter < 0.0 || b.remembers == 0 { fail problem("${s.id}: invalid talk_box waits") }
     for a in b.pauses { if a.after.is_empty() || a.letters < 0.0 { fail problem("${s.id}: invalid pause after ${a.after}") } }
     for id in [b.panel.clone(), b.tag.clone(), b.name.clone(), b.text.clone(), b.more.clone(), b.log.clone(), b.log_names.clone(), b.log_text.clone()] {
@@ -114,13 +114,13 @@ fn Scene.check_talks(s: Scene, font: bool, counts: [Count]) fails { BadProject }
         let t = s.talks[i]
         if t.choices.len() > b.choices.len() { fail problem("${t.id}: more choices than there is room for") }
         for c in t.choices {
-            if c.text.is_empty() || !c.talk.is_empty() && s.talk(c.talk).is_none() { fail problem("${t.id}: invalid choice ${c.text}") }
-            check_needs(counts, c.needs, t.id)?
-            s.check_edits(c.set, counts)?
+            if c.text.is_empty() || !c.talk.is_empty() && (s.talk(c.talk).is_none() || !c.state.is_empty()) || !c.state.is_empty() && s.state(c.state).is_none() { fail problem("${t.id}: invalid choice ${c.text}") }
+            check_needs(p.counts, c.needs, t.id)?
+            s.check_edits(c.set, p)?
         }
         if t.id.is_empty() || s.talk(t.id) != .Some(i) || t.lines.is_empty() { fail problem("${s.id}: empty or duplicate talk ${t.id}") }
-        for l in t.lines { if l.text.is_empty() { fail problem("${t.id}: empty line") }; s.check_edits(l.set, counts)? }
-        s.check_edits(t.set, counts)?
+        for l in t.lines { if l.text.is_empty() { fail problem("${t.id}: empty line") }; s.check_edits(l.set, p)? }
+        s.check_edits(t.set, p)?
     }
 }
 
@@ -155,7 +155,7 @@ fn Player.start_line(mut r: Player, p: Project, n: u64) {
     let s = p.scenes[r.scene]
     let .Some(old) = r.talking else { return }
     let one = s.talks[old.talk].lines[n]
-    r.edit(s, one.set)
+    r.edit(p, one.set)
     if s.talk_box is .Some(b) { r.note(one.who, one.text, b.remembers) }
     let t = Talking { talk: old.talk, line: n, skip: old.skip, over: old.over }
     t.total = letters(r.words(p, t)).len()
@@ -176,8 +176,11 @@ fn Player.answer(mut r: Player, p: Project, n: u64) {
     if n >= all.len() { return }
     let c = s.talks[t.talk].choices[all[n]]
     if s.talk_box is .Some(b) { r.note(b.you, c.text, b.remembers) }
-    r.edit(s, c.set)
-    if c.talk.is_empty() { r.end_talk(p, t.talk) } else { r.start_talk(p, c.talk) }
+    r.edit(p, c.set)
+    if !c.talk.is_empty() { r.start_talk(p, c.talk); return }
+    r.end_talk(p, t.talk)
+    r.enter_state(p, c.state)
+    r.place(p)
 }
 fn Player.note(mut r: Player, who: str, text: str, most: u64) {
     r.said.push(Said { who: who.clone(), text: text.clone() })
@@ -194,7 +197,7 @@ fn Player.end_talk(mut r: Player, p: Project, talk: u64) {
     r.talking = .None
     r.before = .None
     if s.talk_box is .Some(b) { r.turn_on(s, b.panel, false); r.turn_on(s, b.log, false) }
-    r.edit(s, s.talks[talk].set)
+    r.edit(p, s.talks[talk].set)
     r.place(p)
 }
 

@@ -74,7 +74,7 @@ async function play() {
     if (!result && ++retries > 2) { lost = true; failed(); return }
     if (result) retries = 0
     played += seconds
-    if (every > 0 && played >= every) keep()
+    if (e.nako_wants_save(at) || every > 0 && played >= every) keep()
     mixer?.pump()
     if (result === 1) last = null
     else wake()

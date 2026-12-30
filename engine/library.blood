@@ -80,7 +80,9 @@ fn Animations.clip(a: Animations, name: str) -> Option<u64> {
 }
 fn Library.content(b: Library, id: str, image: str, text: str) fails { BadProject } {
     if !image.is_empty() && !b.pictures.contains(image) { fail problem("$id: unknown image $image") }
-    for ch in text.chars() { if ch != 10 && !b.glyphs.contains(ch.to_u64().to_u32()) { fail problem("$id: missing font or character ${std.text.from_scalar(ch.to_u64().to_u32())}") } }
+    // The time needs letters that the text itself doesn't have.
+    let all = if text.contains("{time}") || text.contains("{day}") { "${text}0123456789: apm" } else { text.clone() }
+    for ch in all.chars() { if ch != 10 && !b.glyphs.contains(ch.to_u64().to_u32()) { fail problem("$id: missing font or character ${std.text.from_scalar(ch.to_u64().to_u32())}") } }
 }
 fn Project.check_box(p: Project, id: str, box: str) fails { BadProject } {
     if !box.is_empty() && p.box(box).is_none() { fail problem("$id: unknown box $box") }

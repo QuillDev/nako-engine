@@ -49,7 +49,8 @@ pub struct World {
     /// How bright loaded surfaces are in the light and out of it, how strongly they glow, and where that light comes from. People keep their own.
     pub light: f32 = 1.0
     pub dark: f32 = 0.6
-    /// The colour of what is out of the light.
+    /// The colour of the light, and of what is out of it.
+    pub light_color: u32 = 0xffffff
     pub dark_color: u32 = 0xffffff
     pub glow: f32 = 1.0
     /// The colour far things fade into, and how much of it each metre adds.
@@ -68,6 +69,8 @@ pub struct World {
     /// How many steps the game takes a second.
     pub ticks: u32 = TICKS
     pub sun: V3 = V3 { x: 0.41, y: 0.73, z: 0.547 }
+    /// How the light changes over a project's day, in order. These replace the light, sky, sun and bloom above.
+    pub hours: Vec<Hour> = []
 }
 
 pub fn World.save(w: World) -> str { std.json.encode_pretty(w) }

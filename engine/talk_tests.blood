@@ -160,6 +160,15 @@ test "one card fits however many answers there are, and only the picked answer w
     assert last.visible && last.at.y == 24.0 && last.h == 22.0
 }
 
+test "an answer can end the talk and put the scene in another state" {
+    let p = asking()
+    p.scenes[0].states = [State { id: "walk" }, State { id: "sleep", holds: true }]
+    p.scenes[0].talks[0].choices[1].state = "sleep"
+    let r = asked(p)
+    tap(mut r, p, "2")
+    assert !shows_now(r, "panel") && r.state == 1 && r.count("fond") == 2
+}
+
 test "letters sound while they type and not once the line is out" {
     let p = asking()
     let r = p.begin()

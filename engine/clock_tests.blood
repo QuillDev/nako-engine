@@ -1,0 +1,93 @@
+namespace engine
+
+/// A day of 24 seconds that starts at 6. A lamp comes on at 18 and goes off at 6, and a seed takes five seconds to come up. S sleeps until 6 and saves.
+priv const DAYS: str = """
+{"width":100,"height":100,"start":"a","save":"days","clock":{"seconds":24,"start":6,"minutes":30,"twelve":true},"scenes":[{"id":"a","saves":true,
+ "events":[{"on":"KeyDown","key":"s","set":[{"until":6},{"save":true}]}],
+ "states":[{"id":"walk","events":[{"on":"KeyDown","key":"m","state":"menu"}]},{"id":"menu","holds":true,"events":[{"on":"KeyDown","key":"m","state":"walk"}]}],
+ "layers":[{"id":"w","screen":true,"w":100,"h":100,"view":{"world":{"hours":[{"at":6,"light":1,"lamps":0},{"at":18,"light":0.2,"lamps":1}]},"span":8,"stands":[
+  {"sprite":{"id":"lamp","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"off","cells":[0]},{"id":"on","cells":[0]}],"stages":[{"id":"day","clip":"off","at":18,"next":"night"},{"id":"night","clip":"on","at":6,"next":"day"}]}},
+  {"sprite":{"id":"seed","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"seed","cells":[0]},{"id":"sprout","cells":[0]}],"stages":[{"id":"sown","clip":"seed","seconds":5,"next":"up"},{"id":"up","clip":"sprout"}]}}]}}]}]}
+"""
+priv fn days(text: str = DAYS) -> Project { Project.load(text) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } } }
+priv fn strike(mut r: Player, p: Project, key: str) {
+    r.send(p, Signal { phase: .KeyDown, key: key.clone() })
+    r.send(p, Signal { phase: .KeyUp, key: key.clone() })
+}
+priv fn pass_time(mut r: Player, p: Project, seconds: f32) { r.send(p, Signal { phase: .Tick, seconds }) }
+priv fn looks(r: Player, i: u64) -> str { r.cast()[i].now.clip.clone() }
+
+test "a lamp comes on in the evening and goes off in the morning, and the clock reads the new day" {
+    let p = days()
+    let r = p.begin()
+    assert r.filled(p, "{day} {time}") == "1 6:00 am" && looks(r, 0) == "off"
+    pass_time(mut r, p, 11.7)
+    assert r.filled(p, "{time}") == "5:30 pm" && looks(r, 0) == "off"
+    pass_time(mut r, p, 0.6)
+    assert r.filled(p, "{time}") == "6:00 pm" && looks(r, 0) == "on"
+    pass_time(mut r, p, 6.0)
+    assert r.filled(p, "{day} {time}") == "2 12:00 am" && looks(r, 0) == "on"
+    pass_time(mut r, p, 6.0)
+    assert r.filled(p, "{day}") == "2" && looks(r, 0) == "off"
+}
+
+test "sleeping wakes up the next morning with everything grown as if the night had passed, and saves once" {
+    let p = days()
+    let r = p.begin()
+    pass_time(mut r, p, 1.0)
+    assert !r.wants_save()
+    strike(mut r, p, "s")
+    assert r.filled(p, "{day} {time}") == "2 6:00 am" && looks(r, 0) == "off" && looks(r, 1) == "sprout"
+    assert r.wants_save() && !r.wants_save()
+    strike(mut r, p, "s")
+    assert r.filled(p, "{day} {time}") == "3 6:00 am"
+}
+
+test "whatever the bedtime, one night passes and what changes in the morning changes once" {
+    let stages = "[{\"id\":\"day\",\"clip\":\"off\",\"at\":6,\"next\":\"night\"},{\"id\":\"night\",\"clip\":\"on\",\"at\":6,\"next\":\"day\"}]"
+    let text = DAYS.replace("[{\"id\":\"day\",\"clip\":\"off\",\"at\":18,\"next\":\"night\"},{\"id\":\"night\",\"clip\":\"on\",\"at\":6,\"next\":\"day\"}]", stages)
+    for seconds in ["24", "600", "1200", "100000"] {
+        for bedtime in ["18.0099", "18", "21.37", "23.99", "0", "3.3", "5.99"] {
+            let p = days(text.replace("\"seconds\":24,\"start\":6", "\"seconds\":$seconds,\"start\":$bedtime"))
+            let r = p.begin()
+            strike(mut r, p, "s")
+            let day: u32 = if bedtime == "0" || bedtime == "3.3" || bedtime == "5.99" { 1 } else { 2 }
+            assert r.now() == Now { day, hour: 6.0 } && looks(r, 0) == "on"
+        }
+    }
+}
+
+test "time stands still in a menu and goes on from a save" {
+    let p = days()
+    let r = p.begin()
+    pass_time(mut r, p, 13.2)
+    strike(mut r, p, "m")
+    pass_time(mut r, p, 30.0)
+    assert r.filled(p, "{day} {time}") == "1 7:00 pm"
+    let text = r.save_text(p)
+    let q = p.begin()
+    assert q.offer_text(p, text)
+    q.resume(p)
+    assert q.filled(p, "{day} {time}") == "1 7:00 pm" && looks(q, 0) == "on"
+}
+
+test "the light changes evenly between two hours, over midnight too" {
+    let w = World { hours: [Hour { at: 6.0, light: 1.0 }, Hour { at: 18.0, light: 0.0, lamps: 1.0 }] }
+    let light = [w.air(.Some(h)).light.x for h in [6.0f32, 12.0, 18.0, 0.0, 3.0]]
+    assert light[0] == 1.0 && std.f32.abs(light[1] - 0.5) < 0.001 && light[2] == 0.0
+    assert std.f32.abs(light[3] - 0.5) < 0.001 && std.f32.abs(light[4] - 0.75) < 0.001
+    assert std.f32.abs(w.air(.Some(0.0)).lamps - 0.5) < 0.001
+}
+
+test "a save from before a game had days still loads, on the first morning" {
+    let p = days()
+    let q = p.begin()
+    assert q.offer_text(p, "{\"version\":1,\"scene\":\"a\",\"kept\":[]}")
+    q.resume(p)
+    assert q.filled(p, "{day} {time}") == "1 6:00 am"
+}
+
+test "hours need a clock" {
+    let result = try Project.load(DAYS.replace("\"clock\":{\"seconds\":24,\"start\":6,\"minutes\":30,\"twelve\":true},", ""))
+    assert result is .Err(e) && e.why.contains("clock")
+}
