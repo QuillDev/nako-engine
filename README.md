@@ -86,7 +86,7 @@ Replay includes the game interface but not live F3 readings, simulation, audio p
 
 ## Try it
 
-Requires Blood 0.0.24.
+Requires Blood 0.0.27.
 
 ```sh
 git submodule update --init --recursive nako-native

@@ -18,11 +18,16 @@ async function load(url) {
 export const app = {
   // A city opened with ?city=100000 or ?city=neo-tokyo is never kept over the saved scene.
   keep: town ? `nako-engine-${town}` : city ? 'nako-engine-city' : 'nako-engine',
-  start(e, handle, { put, tell: send }, redraw) {
+  start(page, handle, { put, tell: send }, redraw) {
+    const { wasm: e, signal } = page
     wake = () => { if (document.documentElement.dataset.plays !== 'true') redraw() }
     tell = (kind, ...args) => send(kind, 0, ...args)
     const say = text => { tell(KIND.status, 0, 0, 0, 0, text); wake() }
-    plays = (x, y) => e.nako_plays_at(handle, x, y) > 0
+    plays = (x, y) => {
+      if (signal.aborted) return false
+      try { return e.nako_plays_at(handle, x, y) > 0 }
+      catch (error) { page.fail(error); return false }
+    }
     tell(KIND.about, 0, 0, 0, 0, JSON.stringify({ agent: navigator.userAgent, ratio: devicePixelRatio, screen: [screen.width, screen.height], cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory, webgpu: !!navigator.gpu, city: town ?? city }))
     if (city) tell(KIND.city, Math.min(city, 2_500_000))
     if (town) { const [id, ...place] = TOWNS[town]; tell(KIND.town, ...place, id) }

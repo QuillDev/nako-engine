@@ -1,5 +1,6 @@
 import { openBrowser } from './webgpu/browser.js'
 import { connectMixer } from './mixer.js'
+import { guardExports } from './wasm.js'
 import { controls } from './controls.js'
 
 async function bundle(progress) {
@@ -25,8 +26,10 @@ function context() {
 }
 
 export async function play(canvas, options = {}) {
-  let e, at, host, lost
+  let e, at, host, lost, failed = false
   function fail(error) {
+    if (failed) return
+    failed = true
     lost = error
     if (host) {
       try { host.close(false) } finally {
@@ -49,16 +52,20 @@ export async function play(canvas, options = {}) {
       WebAssembly.instantiateStreaming(fetch(new URL('./app.wasm', import.meta.url)), { env: gpu.imports }),
       bundle(options.progress),
     ])
-    if (lost) throw lost
-    e = wasm.instance.exports
+    if (failed) throw lost
+    e = guardExports(wasm.instance.exports, fail)
     e.__wasm_call_ctors?.()
     at = pass(data, e.play_open)
     if (!at) throw Error('Could not open game')
-    host = launch(canvas, options, e, at, pass, gpu, fail)
+    const session = launch(canvas, options, e, at, pass, gpu, fail)
+    host = session.host
+    session.sync()
     return host
   } catch (error) {
-    if (at) e.play_close(at)
-    gpu.close()
+    if (host) host.close(false)
+    else {
+      try { if (at) e.play_close(at) } finally { gpu.close() }
+    }
     throw error
   }
 }
@@ -180,10 +187,14 @@ function launch(canvas, options, e, at, pass, gpu, fail) {
       events.abort()
       observer.disconnect()
       cancelAnimationFrame(request)
-      mixer?.close()
-      if (options.audio === undefined) audio?.close().catch(() => {})
-      if (document.pointerLockElement === canvas) document.exitPointerLock()
-      try { e.play_close(at) } finally { gpu.close() }
+      try {
+        mixer?.close()
+        e.play_close(at)
+      } finally {
+        if (options.audio === undefined) audio?.close().catch(() => {})
+        if (document.pointerLockElement === canvas) document.exitPointerLock()
+        gpu.close()
+      }
     },
   }
   const input = controls(canvas, host, options, signal)
@@ -194,6 +205,5 @@ function launch(canvas, options, e, at, pass, gpu, fail) {
   document.addEventListener('visibilitychange', sync, { signal })
   const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync() })
   observer.observe(canvas)
-  sync()
-  return host
+  return { host, sync }
 }
