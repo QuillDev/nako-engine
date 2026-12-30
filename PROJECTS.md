@@ -1,6 +1,6 @@
 # File-driven games
 
-Put `project.json` next to `assets/registry.json`. Use the existing registry format with `Texture`, `Model` and `Sound` assets. Sounds are 16-bit WAV at 48000 Hz. The browser player is silent for now. Layers and world objects refer to ids, not paths. Use `{"assets":[]}` for an input-only project. Keep the game and its assets in their own repository.
+Put `project.json` next to `assets/registry.json`. Use the existing registry format with `Texture`, `Model` and `Sound` assets. Sounds are 16-bit WAV at 48000 Hz. In a browser, sound starts after the first click or key press. Layers and world objects refer to ids, not paths. Use `{"assets":[]}` for an input-only project. Keep the game and its assets in their own repository.
 
 ```json
 {

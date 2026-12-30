@@ -1,5 +1,5 @@
 // The engine produces interleaved signed 16-bit stereo at 48 kHz.
-export function connectMixer(e, at, audio, destination, fail) {
+export function connectMixer(e, mix, audio, destination, fail) {
   if (!audio) return
   const gain = audio.createGain()
   gain.connect(destination ?? audio.destination)
@@ -15,7 +15,7 @@ export function connectMixer(e, at, audio, destination, fail) {
       if (audio.state !== 'running') return stop()
       const until = audio.currentTime + .14
       while (next < until) {
-        if (!e.play_audio(at, start, bytes)) return stop()
+        if (!mix(start, bytes)) return stop()
         const pcm = new Int16Array(e.memory.buffer, start, frames * 2)
         const buffer = audio.createBuffer(2, frames, 48000)
         for (let channel = 0; channel < 2; channel++) {

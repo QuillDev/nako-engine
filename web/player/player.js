@@ -54,6 +54,14 @@ async function play() {
     console.warn('Could not read the save', error)
   }
   const every = e.nako_save_every(at)
+  let audio
+  try { audio = new AudioContext() } catch { audio = null }
+  const mixer = connectMixer(e, (start, n) => e.nako_audio(at, start, n), audio, undefined, error => console.warn('Could not play sound', error))
+  // Browsers keep sound off until the first press.
+  function listen() {
+    if (!stopped && !document.hidden && audio?.state === 'suspended') audio.resume().catch(() => {})
+  }
+  for (const name of ['pointerdown', 'pointerup', 'keydown']) addEventListener(name, listen)
   function wake() {
     if (!stopped && !request && !lost && visible && !document.hidden) request = requestAnimationFrame(step)
   }
@@ -61,12 +69,13 @@ async function play() {
     request = 0
     const seconds = last == null ? 1 / 60 : Math.min(.05, (now - last) / 1000)
     last = now
-    const result = e.nako_step(at, seconds, +reduced.matches, +redraw)
+    const result = e.nako_step(at, seconds, +reduced.matches, +redraw, +(audio?.state === 'running'))
     redraw = !result
     if (!result && ++retries > 2) { lost = true; failed(); return }
     if (result) retries = 0
     played += seconds
     if (every > 0 && played >= every) keep()
+    mixer?.pump()
     if (result === 1) last = null
     else wake()
   }
@@ -107,9 +116,17 @@ async function play() {
   addEventListener('pagehide', event => {
     if (stopped) return
     keep()
-    if (!event.persisted) { stopped = true; cancelAnimationFrame(request); e.nako_close(at) }
+    if (!event.persisted) {
+      mixer?.close()
+      stopped = true
+      cancelAnimationFrame(request)
+      e.nako_close(at)
+    }
   })
-  document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); resume() })
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { keep(); mixer?.stop(); audio?.suspend().catch(() => {}) } else listen()
+    resume()
+  })
   canvas.addEventListener('webglcontextlost', () => { lost = true; resume() })
   reduced.addEventListener('change', resume)
   new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; resume() }).observe(canvas)
