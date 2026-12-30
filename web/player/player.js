@@ -12,7 +12,13 @@ async function play() {
   let request, last, retries = 0, redraw = true, visible = true, lost = false, pointer = null
   const [wasm, data] = await Promise.all([unpack('@wasm@'), unpack('@bundle@')])
   const env = webgl(canvas, () => e.memory, () => { lost = false; resume() })
-  const { instance: { exports: e } } = await WebAssembly.instantiate(wasm, { env })
+  const { instance } = await WebAssembly.instantiate(wasm, { env })
+  let stopped = false
+  const e = guardExports(instance.exports, () => {
+    stopped = true
+    cancelAnimationFrame(request)
+    failed()
+  })
   e.__wasm_call_ctors()
   function pass(bytes, run) {
     const start = e.blood_alloc(bytes.length, 16) >>> 0
@@ -33,7 +39,7 @@ async function play() {
   let played = 0
   function keep() {
     played = 0
-    if (!slot || lost) return
+    if (!slot || stopped || lost) return
     const text = read((start, n) => e.nako_save(at, start, n))
     if (text) try { localStorage.setItem(slot, text) } catch (error) { console.warn('Could not save', error) }
   }
@@ -43,10 +49,13 @@ async function play() {
       localStorage.setItem(`${slot}.unusable`, text)
       localStorage.removeItem(slot)
     }
-  } catch (error) { console.warn('Could not read the save', error) }
+  } catch (error) {
+    if (stopped) throw error
+    console.warn('Could not read the save', error)
+  }
   const every = e.nako_save_every(at)
   function wake() {
-    if (!request && !lost && visible && !document.hidden) request = requestAnimationFrame(step)
+    if (!stopped && !request && !lost && visible && !document.hidden) request = requestAnimationFrame(step)
   }
   function step(now) {
     request = 0
@@ -69,6 +78,7 @@ async function play() {
     wake()
   }
   function send(input) {
+    if (stopped) return
     const grip = pass(encoder.encode(JSON.stringify(input)), (start, n) => e.nako_input(at, start, n))
     canvas.style.cursor = ['pointer', 'grab', 'grabbing'][grip]
     wake()
@@ -94,7 +104,11 @@ async function play() {
     if (!event.repeat) send({phase:name === 'keydown' ? 'KeyDown' : 'KeyUp', key:event.key})
   })
   addEventListener('blur', () => { pointer = null; send({phase:'Cancel'}) })
-  addEventListener('pagehide', event => { keep(); if (!event.persisted) { lost = true; cancelAnimationFrame(request); e.nako_close(at) } })
+  addEventListener('pagehide', event => {
+    if (stopped) return
+    keep()
+    if (!event.persisted) { stopped = true; cancelAnimationFrame(request); e.nako_close(at) }
+  })
   document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); resume() })
   canvas.addEventListener('webglcontextlost', () => { lost = true; resume() })
   reduced.addEventListener('change', resume)

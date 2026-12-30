@@ -14,5 +14,5 @@ rm -f "$out"
 LIB="$x/crt/lib/x86_64;$x/sdk/lib/um/x86_64;$x/sdk/lib/ucrt/x86_64" \
   INCLUDE="$x/crt/include;$x/sdk/include/ucrt;$x/sdk/include/um;$x/sdk/include/shared;$x/sdk/include/winrt" \
   CPATH="$x/crt/include:$x/sdk/include/ucrt:$x/sdk/include/um:$x/sdk/include/shared:$x/sdk/include/winrt" \
-  "${BLOOD:-$HOME/.blood/toolchains/v0.0.24/blood}" build editor.native.main --opt 1 --target x86_64-pc-windows-msvc -o "$out"
+  "${BLOOD:-$HOME/.blood/toolchains/v0.0.27/blood}" build editor.native.main --opt 1 --target x86_64-pc-windows-msvc -o "$out"
 python3 native/windows/no_console.py "$out"

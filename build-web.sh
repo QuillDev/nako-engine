@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 OUT=${1:?usage: build-web.sh OUT}
-BLOOD=${BLOOD:-$HOME/.blood/toolchains/v0.0.24/blood}
+BLOOD=${BLOOD:-$HOME/.blood/toolchains/v0.0.27/blood}
 mkdir -p "$OUT"
 # Blood skips linking while its last output is there, so only a build that fails or is stopped removes it.
 trap 'rm -f "$OUT/app.wasm"' EXIT

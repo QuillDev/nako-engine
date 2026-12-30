@@ -36,6 +36,7 @@ parts = {
     'bundle': compressed(bundle),
     'title': html.escape(settings.get('title', 'Nako Engine')),
     'width': str(int(settings['width'])), 'height': str(int(settings['height'])),
+    'guard': (here.parent / 'host/wasm.js').read_text(encoding='utf-8'),
     'renderer': (root / 'nako-native/renderer/webgl/webgl.js').read_text(encoding='utf-8'),
 }
 

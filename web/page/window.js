@@ -37,12 +37,15 @@ async function start() {
     canvas: document.getElementById('surface'), transparent: true, onError,
     imports: module => ({ ...unused(module), ...draws, nako_now: () => performance.now(), nako_has_webgpu: () => Number(!!gpu), nako_clip_scene: clipScene }),
   })
+  if (page.signal.aborted) return
   const e = page.wasm
   memory = e.memory
-  const handle = e.native_open(innerWidth, innerHeight, Number(matchMedia('(prefers-reduced-motion: reduce)').matches))
+  let handle
+  try { handle = e.native_open(innerWidth, innerHeight, Number(matchMedia('(prefers-reduced-motion: reduce)').matches)) }
+  catch (error) { page.fail(error); return }
   if (!handle) { page.stop(); throw Error('The window could not open.') }
   const messages = connect(page, handle, { keep: app.keep })
-  app.start(e, handle, messages, wake)
+  app.start(page, handle, messages, wake)
   function keep() {
     const length = e.nako_recording(handle, 0, 0) >>> 0, at = e.blood_alloc(length, 16) >>> 0
     e.nako_recording(handle, at, length)
@@ -69,6 +72,7 @@ async function start() {
     const state = e.native_turn(handle)
     if (!state) return false
     messages.serve()
+    if (page.signal.aborted) return false
     if (state === 2) wake()
     draw()
     return true

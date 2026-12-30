@@ -4,7 +4,7 @@ set -eu
 out=${1:?usage: build.sh OUTPUT_DIR [EXTRA_SCENE ...]}
 shift
 here=$(cd "$(dirname "$0")" && pwd)
-compiler=${BLOOD:-$HOME/.blood/toolchains/v0.0.24/blood}
+compiler=${BLOOD:-$HOME/.blood/toolchains/v0.0.27/blood}
 mkdir -p "$out"
 rm -f "$out/app.wasm"
 "$compiler" build engine.entry --target wasm32-unknown-unknown --emit cdylib -o "$out/app.wasm"
