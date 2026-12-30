@@ -113,12 +113,16 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
         }
         last = now
         for s in std.mem.take(mut r.sounds) { let _ = audio.send(s.once(engine.Camera {})) }
+        // A graphics card holds each frame it shows until the screen is ready for it.
+        let paced = false
         if r.dirty {
             let f = b.frame(p, r, port) ?? return 4
-            r.dirty = win.present(f).is_none()
+            let shown = win.present(f)
+            r.dirty = shown.is_none()
+            paced = shown.is_some() && shown != .Some(.Cpu)
         }
         wait = paused || !r.active(p)
-        if !wait {
+        if !wait && !paced {
             let ns = std.perf.now_ns() - now
             if ns < 16_666_667 { std.time.sleep(std.time.Duration { ns: (16_666_667 - ns).to_i64() }) }
         }
