@@ -36,6 +36,8 @@ pub struct TalkBox {
     pub buttons: Vec<TalkButton> = [], pub keys: Vec<TalkKey> = [], pub pace: f32 = 45.0
     /// `over` is the picture of the answer that is picked out. `you` is who the log says gave it.
     pub choices: Vec<ChoiceSlot> = [], pub over: str = "", pub you: str = "", pub voices: Vec<TalkVoice> = []
+    /// Whether answers show the number key that picks them. The keys work either way.
+    pub numbers: bool = true
 }
 
 @derive(std.Json)
@@ -188,7 +190,8 @@ fn Player.lay_out(mut r: Player, p: Project) {
         r.turn_on(s, b.choices[k].layer, used)
         if !used { continue }
         let n = k + all.len() - b.choices.len()
-        r.write(s, b.choices[k].text, "${n + 1}. ${s.talks[t.talk].choices[all[n]].text}")
+        let said = s.talks[t.talk].choices[all[n]].text
+        r.write(s, b.choices[k].text, if b.numbers { "${n + 1}. $said" } else { said.clone() })
         if s.layer(b.choices[k].layer) is .Some(i) { r.places[i].image = if t.pick == .Some(n) && !b.over.is_empty() { b.over.clone() } else { s.layers[i].image.clone() } }
     }
     r.write(s, b.name, who)
