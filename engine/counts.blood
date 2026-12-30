@@ -1,0 +1,55 @@
+/// Whole numbers a game keeps through every scene, such as what is carried or how someone feels.
+namespace engine
+
+@derive(std.Json)
+pub struct Count { pub id: str, pub start: i64 = 0, pub least: i64 = 0, pub most: i64 = 99 }
+/// Holds while the count is within both ends that are given.
+@derive(std.Json)
+pub struct Need { pub count: str, pub least: Option<i64> = .None, pub most: Option<i64> = .None }
+@derive(std.Json)
+pub struct Tally { pub id: str, pub value: i64, pub least: i64, pub most: i64 }
+
+fn Project.tallies(p: Project) -> Vec<Tally> { [Tally { id: c.id.clone(), value: c.start, least: c.least, most: c.most } for c in p.counts] }
+fn has_count(counts: [Count], id: str) -> bool {
+    for c in counts { if c.id == id { return true } }
+    false
+}
+fn check_needs(counts: [Count], needs: [Need], who: str) fails { BadProject } {
+    for n in needs { if !has_count(counts, n.count) { fail problem("$who: unknown count ${n.count}") } }
+}
+fn Project.check_counts(p: Project) fails { BadProject } {
+    for i in 0..p.counts.len() {
+        let c = p.counts[i]
+        if c.id.is_empty() || has_count(p.counts[0..i], c.id) || c.least >= c.most || c.start < c.least || c.start > c.most { fail problem("invalid or duplicate count ${c.id}") }
+    }
+}
+
+pub fn Player.count(r: Player, id: str) -> i64 {
+    for t in r.tallies { if t.id == id { return t.value } }
+    0
+}
+fn Player.add(mut r: Player, id: str, by: i64) {
+    for i in 0..r.tallies.len() {
+        if r.tallies[i].id == id { r.tallies[i].value = std.num.min(std.num.max(r.tallies[i].value + by, r.tallies[i].least), r.tallies[i].most) }
+    }
+}
+fn Player.meets(r: Player, needs: [Need]) -> bool {
+    for n in needs {
+        let now = r.count(n.count)
+        if n.least is .Some(a) && now < a { return false }
+        if n.most is .Some(b) && now > b { return false }
+    }
+    true
+}
+/// Put the numbers into text that names them, such as `{apple}`.
+fn Player.filled(r: Player, text: str) -> str {
+    let out = text.clone()
+    if !text.contains("{") { return out }
+    for t in r.tallies { out = out.replace("{${t.id}}", "${t.value}") }
+    out
+}
+/// How full a count is, from 0 to 1.
+fn Player.fullness(r: Player, id: str) -> f32 {
+    for t in r.tallies { if t.id == id { return (t.value - t.least).to_f32() / (t.most - t.least).to_f32() } }
+    0.0
+}

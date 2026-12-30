@@ -36,17 +36,21 @@ pub struct Player {
     /// The solid ground of each scene. `Library.begin` fills it.
     floors: Vec<Solid> = []
     talking: Option<Talking> = .None, pub said: Vec<Said> = [], pub auto: bool = false
+    pub tallies: Vec<Tally> = []
+    /// Sounds to play once. The host takes them after every signal.
+    pub sounds: Vec<Sound> = []
 }
 
 pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
     let r = Player { scene: p.scene(p.start) ?? 0, layout: Layout { camera: Point {} }, reduced }
+    r.tallies = p.tallies()
     r.enter(p, r.scene)
     r
 }
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
     let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
-    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto }
+    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, tallies: std.mem.take(mut r.tallies), sounds: std.mem.take(mut r.sounds) }
     for l in s.layers {
         if l.view is .Some(v) {
             r.stands = v.starts()
@@ -58,10 +62,17 @@ fn Player.enter(mut r: Player, p: Project, scene: u64) {
 }
 fn Player.place(mut r: Player, p: Project) {
     r.layout = p.scenes[r.scene].layout(r.places, p.width, p.height)
+    let s = p.scenes[r.scene]
+    for i in 0..s.layers.len() {
+        let l = s.layers[i]
+        let under = if s.layer(l.parent) is .Some(j) { r.layout.positions[j].visible } else { true }
+        if !under || !r.meets(l.needs) { r.layout.positions[i].visible = false }
+    }
     r.dirty = true
 }
 fn Player.edit(mut r: Player, s: Scene, edits: [Edit]) {
     for e in edits {
+        if !e.count.is_empty() { r.add(e.count, e.by); continue }
         if !e.clip.is_empty() { for i in 0..r.stands.len() { if r.stands[i].now.id == e.id { r.stands[i].now.show(e.clip, r.stands[i].now.flip); r.dirty = true } }; continue }
         let .Some(i) = s.layer(e.id) else { continue }
         if e.enabled is .Some(on) { r.places[i].enabled = on }
@@ -191,7 +202,9 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
             let fresh = input.phase == .KeyDown && !r.held.contains(input.key)
             if input.phase == .KeyUp { r.held.retain { k => k != input.key } } else if !r.held.contains(input.key) { r.held.push(input.key.clone()) }
             if r.talking.is_some() { if fresh { r.talk_key(p, input.key) }; return }
-            if !r.fire(p, if input.phase == .KeyDown { .KeyDown } else { .KeyUp }, "", input.key) && fresh { r.use_near(p, input.key) }
+            // A key that repeats while it is held down counts once.
+            if input.phase == .KeyDown && !fresh { return }
+            if !r.fire(p, if input.phase == .KeyDown { .KeyDown } else { .KeyUp }, "", input.key) && input.phase == .KeyDown { r.use_near(p, input.key) }
             return
         }
         .Exit | .Cancel => {

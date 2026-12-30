@@ -1,4 +1,4 @@
-/// A standalone project never starts an editor, watcher, audio thread or walking game.
+/// A standalone project never starts an editor, watcher or walking game.
 namespace engine.native
 
 fn open_project(folder: str) -> (engine.Project, engine.Library, engine.Uploads) needs { std.sys.Fs } fails { engine.BadProject } {
@@ -15,6 +15,7 @@ fn open_project(folder: str) -> (engine.Project, engine.Library, engine.Uploads)
         match a.kind {
             .Model => b.model(p, mut data, a.id, file)?
             .Texture => b.image(mut data, a.id, file)?
+            .Sound => b.sound(mut data, a.id, file)?
             _ => fail engine.BadProject { why: "unsupported asset ${a.id}" }
         }
     }
@@ -25,12 +26,12 @@ fn open_project(folder: str) -> (engine.Project, engine.Library, engine.Uploads)
 @derive(std.Json)
 struct Report {
     scene: str, state: str, camera: engine.Point, layers: Vec<engine.Placement>, positions: Vec<engine.Position>
-    animation: Option<engine.Playing>, reaction: engine.Reaction
+    animation: Option<engine.Playing>, reaction: engine.Reaction, counts: Vec<engine.Tally>
 }
 fn report(p: engine.Project, b: engine.Library, r: engine.Player) -> bool needs { std.sys.Stdio } {
     if b.frame(p, r, p.viewport(p.width, p.height)).is_none() { std.sys.Stdio.eprintln("cannot compose scene"); return false }
     let s = p.scenes[r.scene]
-    let line = std.json.encode(Report { scene: s.id.clone(), state: if s.states.is_empty() { "" } else { s.states[r.state].id.clone() }, camera: r.layout.camera, layers: r.places.clone(), positions: r.layout.positions.clone(), animation: r.playing.clone(), reaction: r.reaction })
+    let line = std.json.encode(Report { scene: s.id.clone(), state: if s.states.is_empty() { "" } else { s.states[r.state].id.clone() }, camera: r.layout.camera, layers: r.places.clone(), positions: r.layout.positions.clone(), animation: r.playing.clone(), reaction: r.reaction, counts: r.tallies.clone() })
     std.sys.Stdio.write_out("$line\n") ?? return false
     true
 }
@@ -61,10 +62,23 @@ fn signal(win: desktop.Window, e: input.Event, port: engine.Viewport) -> Option<
         _ => .None
     }
 }
-fn play_project(p: engine.Project, b: engine.Library, move data: engine.Uploads, reduced: bool) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Clock } {
+fn play_project(p: engine.Project, b: engine.Library, move data: engine.Uploads, reduced: bool) -> u8 needs { Host, gfx.Driver, std.Unsafe, std.sys.Clock, std.tasks.Tasks } {
+    let audio = std.sync.Channel.unbounded<engine.Noise>()
+    let code = scope {
+        let sound = fork { run_sound(audio) }
+        let code = show_project(p, b, move data, reduced, audio)
+        audio.close()
+        sound.join_ok()
+        code
+    }
+    std.sync.Channel.release(move audio)
+    code
+}
+fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads, reduced: bool, audio: std.sync.Channel<engine.Noise>) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Clock } {
     let win = desktop.Window.open(p.title, p.width, p.height) ?? return 2
     defer desktop.Window.close(move win)
-    let engine.Uploads { meshes, pictures } = data
+    let engine.Uploads { meshes, pictures, clips } = data
+    for clip in move clips { let _ = audio.send(.Clip { clip: move clip }) }
     let slot = engine.PATCH + 1
     for m in move meshes { if !win.mesh(slot, move m) { return 3 }; slot += 1 }
     slot = 0
@@ -91,6 +105,7 @@ fn play_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
         let now = std.perf.now_ns()
         if !paused { r.send(p, engine.Signal { phase: .Tick, seconds: std.f32.min(0.05, (now - last).to_f32() * 0.000000001) }) }
         last = now
+        for s in std.mem.take(mut r.sounds) { let _ = audio.send(s.once(engine.Camera {})) }
         if r.dirty {
             let f = b.frame(p, r, port) ?? return 4
             r.dirty = win.present(f).is_none()
@@ -103,7 +118,7 @@ fn play_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
     }
 }
 
-pub fn project(mode: str) -> u8 needs { desktop.Host, gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+pub fn project(mode: str) -> u8 needs { Host, gfx.Driver, std.tasks.Tasks, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     let args = std.os.args()
     let required = if mode == "--trace" { 3u64 } else { 2u64 }
     let reduced = args.len() == required + 1 && args[required] == "--reduced"

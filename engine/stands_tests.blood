@@ -24,3 +24,21 @@ test "picking turns towards the plant and holds the picker still until it is don
     r.send(p, Signal { phase: .Tick, seconds: 1.0 })
     assert r.stands[0].now.clip == "stand" && r.stands[0].at.x > 0.3
 }
+
+test "a menu that holds the scene stops walking until it closes, and a held key opens it once" {
+    let text = PATCH_OF_GROUND.replace("\"layers\":[", "\"states\":[{\"id\":\"walk\",\"set\":[{\"id\":\"menu\",\"visible\":false}],\"events\":[{\"on\":\"KeyDown\",\"key\":\"m\",\"state\":\"menu\"}]},{\"id\":\"menu\",\"holds\":true,\"set\":[{\"id\":\"menu\",\"visible\":true}],\"events\":[{\"on\":\"KeyDown\",\"key\":\"m\",\"state\":\"walk\"}]}],\"layers\":[{\"id\":\"menu\",\"screen\":true},")
+    let p = Project.load(text) catch { BadProject { .. } => { assert false; return } }
+    let r = p.begin()
+    let at = Aabb { min: v3(-9.0, 0.0, -9.0), max: v3(9.0, 0.0, 9.0) }
+    r.floors = [Solid.new([Tri { a: v3(-9.0, 0.0, -9.0), b: v3(-9.0, 0.0, 9.0), c: v3(9.0, 0.0, 9.0) }, Tri { a: v3(-9.0, 0.0, -9.0), b: v3(9.0, 0.0, 9.0), c: v3(9.0, 0.0, -9.0) }], at)]
+    for _ in 0..4u64 { r.send(p, Signal { phase: .KeyDown, key: "m" }) }
+    assert r.layout.positions[0].visible
+    r.send(p, Signal { phase: .KeyDown, key: "d" })
+    r.send(p, Signal { phase: .KeyDown, key: "e" })
+    r.send(p, Signal { phase: .Tick, seconds: 0.5 })
+    assert r.stands[0].at.x == 0.0 && r.stands[1].now.clip == "ripe"
+    r.send(p, Signal { phase: .KeyUp, key: "m" })
+    r.send(p, Signal { phase: .KeyDown, key: "m" })
+    r.send(p, Signal { phase: .Tick, seconds: 0.5 })
+    assert !r.layout.positions[0].visible && r.stands[0].at.x > 0.3
+}

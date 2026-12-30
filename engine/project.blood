@@ -8,6 +8,7 @@ pub struct Project {
     pub components: Vec<Component> = []
     pub scenes: Vec<Scene>
     pub font: Option<BitmapFont> = .None
+    pub counts: Vec<Count> = []
 }
 
 /// Equal cells, left to right then down. `chars` is in Unicode scalar order on the sheet. `widths` gives each one its own advance.
@@ -28,8 +29,9 @@ pub struct Scene {
 @derive(std.Json)
 pub struct Camera2 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub follow: str = "" }
 
+/// While a state `holds`, nobody walks or uses anything.
 @derive(std.Json)
-pub struct State { pub id: str, pub set: Vec<Edit> = [], pub events: Vec<Event> = [] }
+pub struct State { pub id: str, pub holds: bool = false, pub set: Vec<Edit> = [], pub events: Vec<Event> = [] }
 
 @derive(Copy, std.Json)
 pub struct Area { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32, pub h: f32, pub ellipse: bool = false }
@@ -54,6 +56,8 @@ pub struct Layer {
     pub hit: Vec<Area> = [], pub drag: Option<Drag> = .None
     /// Screen-space crop. `beside` docks a panel to either side of another layer at the given gap.
     pub crop: Option<Area> = .None, pub beside: str = "", pub gap: f32 = 0.0
+    /// It only shows while these hold. `meter` names a count, and shows as much of the picture from its left as that is full.
+    pub needs: Vec<Need> = [], pub meter: str = ""
 }
 
 /// One transparent, live world per scene. `span` is an orthographic view's height in metres; zero uses perspective.
@@ -62,6 +66,10 @@ pub struct View {
     pub world: World, pub actor: str = ""
     pub target: V3 = V3 {}, pub yaw: f32 = 0.0, pub pitch: f32 = 0.0
     pub distance: f32 = 5.0, pub span: f32 = 0.0, pub smooth: bool = true
+    /// Blend the edges of standing drawings and use their smaller copies.
+    pub soft: bool = false
+    /// Pixels drawn for each one of the window, each way. At 0 the view is drawn at the size of its layer.
+    pub detail: f32 = 0.0
     pub aim: str = "", pub basis: str = "", pub gain: V3 = V3 {}, pub limit: V3 = V3 {}
     pub sway: str = "", pub impulse: V3 = V3 {}, pub ease: f32 = 12.0, pub damping: f32 = 8.0
     /// Drawings standing in the world. With `follow` naming one, `target` is measured from its feet.
@@ -93,11 +101,13 @@ pub struct SlideIn { pub dy: f32, pub seconds: f32, pub reveal: Option<f32> = .N
 /// Missing fields leave the live layer alone. Text is literal, including newlines.
 @derive(std.Json)
 pub struct Edit {
-    pub id: str, pub enabled: Option<bool> = .None, pub visible: Option<bool> = .None, pub image: Option<str> = .None, pub text: Option<str> = .None
+    pub id: str = "", pub enabled: Option<bool> = .None, pub visible: Option<bool> = .None, pub image: Option<str> = .None, pub text: Option<str> = .None
     pub x: Option<f32> = .None, pub y: Option<f32> = .None, pub dx: f32 = 0.0, pub dy: f32 = 0.0
     pub play: Option<Playback> = .None, pub slide: Option<SlideIn> = .None, pub focus: f32 = 0.0
     /// With `id` naming a standing drawing, the clip it changes to.
     pub clip: str = ""
+    /// Add `by` to a count instead.
+    pub count: str = "", pub by: i64 = 0
 }
 
 pub struct BadProject { pub why: str }
@@ -127,8 +137,12 @@ pub fn Scene.sprite(s: Scene, id: str) -> Option<(u64, u64)> {
     .None
 }
 
-fn Scene.check_edits(s: Scene, edits: [Edit]) fails { BadProject } {
+fn Scene.check_edits(s: Scene, edits: [Edit], counts: [Count]) fails { BadProject } {
     for e in edits {
+        if !e.count.is_empty() {
+            if !has_count(counts, e.count) { fail problem("${s.id}: unknown count ${e.count}") }
+            continue
+        }
         if !e.clip.is_empty() {
             if !s.has_clip(e.id, e.clip) { fail problem("${s.id}: unknown clip ${e.clip} of ${e.id}") }
             continue
@@ -158,7 +172,7 @@ fn Project.check_events(p: Project, s: Scene, events: [Event]) fails { BadProjec
             if (e.on == .Cross || e.on == .Loop || e.on == .Drop || e.on == .Drag) && s.layers[i].drag.is_none() { fail problem("${e.target}: not draggable") }
         }
         if !e.talk.is_empty() && s.talk(e.talk).is_none() { fail problem("${s.id}: unknown talk ${e.talk}") }
-        s.check_edits(e.set)?
+        s.check_edits(e.set, p.counts)?
     }
 }
 
@@ -168,6 +182,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
     if p.scene(p.start).is_none() { fail problem("unknown start scene ${p.start}") }
     if p.font is .Some(f) && (f.columns == 0 || f.w == 0 || f.h == 0 || f.advance == 0 || f.chars.is_empty() || !f.widths.is_empty() && f.widths.len() != letters(f.chars).len()) { fail problem("invalid bitmap font") }
     p.compose()?
+    p.check_counts()?
     for n in 0..p.scenes.len() {
         let s = p.scenes[n]
         if s.id.is_empty() || p.scene(s.id) != .Some(n) { fail problem("empty or duplicate scene ${s.id}") }
@@ -182,6 +197,8 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
             for id in [l.parent.clone(), l.beside.clone()] {
                 if !id.is_empty() && (s.layer(id) ?? i) >= i { fail problem("${l.id}: expected earlier layer $id") }
             }
+            check_needs(p.counts, l.needs, l.id)?
+            if !l.meter.is_empty() && !has_count(p.counts, l.meter) { fail problem("${l.id}: unknown count ${l.meter}") }
             if l.w < 0.0 || l.h < 0.0 { fail problem("${l.id}: negative size") }
             if l.crop is .Some(c) && (c.ellipse || c.w <= 0.0 || c.h <= 0.0) { fail problem("${l.id}: invalid crop rectangle") }
             for r in l.hit { if r.w <= 0.0 || r.h <= 0.0 { fail problem("${l.id}: invalid hit area") } }
@@ -194,17 +211,17 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
             }
             if l.view is .Some(v) {
                 v.check_stands(l.id)?
-                s.check_uses(v)?
+                s.check_uses(v, p.counts)?
                 if live || v.span < 0.0 || v.distance <= 0.05 || l.w < 1.0 || l.h < 1.0 || l.w > 16384.0 || l.h > 16384.0 || v.ease <= 0.0 || v.damping <= 0.0 || v.limit.x < 0.0 || v.limit.y < 0.0 || v.limit.z < 0.0 { fail problem("${l.id}: expected one valid world view") }
                 live = true
             }
         }
         p.check_events(s, s.events)?
-        s.check_talks(p.font.is_some())?
+        s.check_talks(p.font.is_some(), p.counts)?
         for i in 0..s.states.len() {
             let a = s.states[i]
             if a.id.is_empty() || s.state(a.id) != .Some(i) { fail problem("${s.id}: empty or duplicate state ${a.id}") }
-            s.check_edits(a.set)?
+            s.check_edits(a.set, p.counts)?
             p.check_events(s, a.events)?
         }
     }

@@ -11,7 +11,7 @@ pub struct Standee { pub sprite: Sprite, pub at: V3 = V3 {}, pub tall: f32 = 1.7
 
 /// What one of `keys` does while this drawing shows `clip`, or any clip when that is empty. `hint` is the prompt's picture.
 @derive(std.Json)
-pub struct Use { pub keys: Vec<str>, pub clip: str = "", pub hint: str = "", pub set: Vec<Edit> = [], pub state: str = "", pub talk: str = "" }
+pub struct Use { pub keys: Vec<str>, pub clip: str = "", pub hint: str = "", pub needs: Vec<Need> = [], pub set: Vec<Edit> = [], pub state: str = "", pub talk: str = "" }
 
 @derive(std.Json)
 pub struct StandNow { pub at: V3, pub fall: f32 = 0.0, pub now: SpriteNow, pub face: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 } }
@@ -37,11 +37,12 @@ fn Scene.has_clip(s: Scene, id: str, clip: str) -> bool {
     for l in s.layers { if l.view is .Some(v) && v.stand(id) is .Some(i) { return v.stands[i].sprite.clip(clip).is_some() } }
     false
 }
-fn Scene.check_uses(s: Scene, v: View) fails { BadProject } {
+fn Scene.check_uses(s: Scene, v: View, counts: [Count]) fails { BadProject } {
     if !v.prompt.is_empty() && (v.follow.is_empty() || s.layer(v.prompt).is_none()) { fail problem("${s.id}: invalid prompt ${v.prompt}") }
     for a in v.stands { for u in a.uses {
         if u.keys.is_empty() || !u.clip.is_empty() && a.sprite.clip(u.clip).is_none() || !u.state.is_empty() && s.state(u.state).is_none() || !u.talk.is_empty() && s.talk(u.talk).is_none() { fail problem("${a.sprite.id}: invalid use") }
-        s.check_edits(u.set)?
+        check_needs(counts, u.needs, a.sprite.id)?
+        s.check_edits(u.set, counts)?
     } }
 }
 fn View.camera(v: View, gaze: V3) -> Camera {
@@ -53,7 +54,9 @@ fn View.camera(v: View, gaze: V3) -> Camera {
 fn Sprite.is_busy(s: Sprite, a: SpriteNow) -> bool { !s.clips[s.clip(a.clip) ?? 0].next.is_empty() }
 
 /// The stand the followed one can use now, and which use fits. What it faces is nearer than what is behind it.
-fn View.usable(v: View, now: [StandNow]) -> Option<(u64, u64)> {
+fn Player.is_still(r: Player, s: Scene) -> bool { r.talking.is_some() || r.state < s.states.len() && s.states[r.state].holds }
+fn Player.usable(r: Player, v: View) -> Option<(u64, u64)> {
+    let now = r.stands.view_of()
     let who = v.stand(v.follow)?
     if v.stands[who].sprite.is_busy(now[who].now) { return .None }
     let from = now[who].at.add(now[who].face.times(0.45))
@@ -64,16 +67,17 @@ fn View.usable(v: View, now: [StandNow]) -> Option<(u64, u64)> {
         let far = std.f32.hypot(now[i].at.x - from.x, now[i].at.z - from.z)
         if i == who || far > s.reach || far >= least || std.f32.abs(now[i].at.y - now[who].at.y) > 0.6 { continue }
         for k in 0..s.uses.len() {
-            if s.uses[k].clip.is_empty() || s.uses[k].clip == now[i].now.clip { best = .Some((i, k)); least = far; break }
+            if (s.uses[k].clip.is_empty() || s.uses[k].clip == now[i].now.clip) && r.meets(s.uses[k].needs) { best = .Some((i, k)); least = far; break }
         }
     }
     best
 }
 fn Player.use_near(mut r: Player, p: Project, key: str) {
     let s = p.scenes[r.scene]
+    if r.is_still(s) { return }
     for l in s.layers {
         let .Some(v) = l.view else { continue }
-        let .Some((i, k)) = v.usable(r.stands) else { continue }
+        let .Some((i, k)) = r.usable(v) else { continue }
         let u = v.stands[i].uses[k]
         if !u.keys.contains(key) { continue }
         r.apply(p, Event { on: .KeyDown, set: u.set.clone(), state: u.state.clone(), talk: u.talk.clone() })
@@ -94,7 +98,7 @@ fn Player.point_out(mut r: Player, p: Project, l: Layer, v: View) {
     let shown = false
     let (x, y) = (r.places[n].x, r.places[n].y)
     let image = r.places[n].image.clone()
-    if r.talking.is_none() && v.stand(v.follow) is .Some(who) && v.usable(r.stands) is .Some((i, k)) {
+    if !r.is_still(s) && v.stand(v.follow) is .Some(who) && r.usable(v) is .Some((i, k)) {
         let top = r.stands[who].at
         top.y += v.stands[who].tall / std.f32.max(std.f32.cos(v.pitch), 0.2)
         if v.camera(r.gaze).project(top, l.w, l.h) is .Some((a, b)) {
@@ -153,7 +157,10 @@ fn Library.cards(b: Library, mut data: Uploads, v: View) -> Vec<Card> fails { Ba
 fn View.stand_in(v: View, mut scene: gfx.Scene, cards: [Card], now: [StandNow], camera: Camera) {
     let turn = turn_y(camera.yaw * 57.29578)
     let stretch = 1.0 / std.f32.max(std.f32.cos(camera.pitch), 0.2)
-    for i in 0..v.stands.len() {
+    // What blends has to be drawn from the back.
+    let order = [(if v.soft { 100000.0 + now[i].at.dot(camera.back()) } else { 100000.0f32 }.to_bits(), i) for i in 0..v.stands.len()]
+    order.sort()
+    for (_, i) in order {
         let s = v.stands[i]
         let cell = s.sprite.cell(now[i].now)
         let n = cell.v / s.sprite.h * s.sprite.columns + cell.u / s.sprite.w
@@ -165,7 +172,8 @@ fn View.stand_in(v: View, mut scene: gfx.Scene, cards: [Card], now: [StandNow], 
         let picture: Option<u64> = .Some(cards[i].picture)
         if scene.draws.len() == gfx.MOST_DRAWS { return }
         // The drawing has its own light and shade, so the world's leaves it alone.
-        scene.draws.push(gfx.MeshDraw { mesh, picture, shade_picture: picture, look: .Toon, inst: gfx.MeshInst { model, shade: [1.0; 4] } })
+        let shade_picture: Option<u64> = if v.soft { .None } else { picture }
+        scene.draws.push(gfx.MeshDraw { mesh, picture, shade_picture, look: if v.soft { .Glass } else { .Toon }, inst: gfx.MeshInst { model, shade: [1.0; 4], edge: [0.0; 4] } })
         if !s.casts_shadow { continue }
         let at = now[i].at
         let ball = gfx.Ball { at: [at.x, at.y + size.y * 0.5, at.z], r: size.length() * 0.5 }
@@ -229,7 +237,7 @@ fn Player.tread(mut r: Player, p: Project, dt: f32) {
             let s = v.stands[i].sprite
             let (cell, at) = (s.cell(r.stands[i].now), r.stands[i].at)
             if s.walk is .Some(w) {
-                let go: Option<(f32, f32, u64)> = if r.talking.is_some() || s.is_busy(r.stands[i].now) { .None } else { w.way(r.held) }
+                let go: Option<(f32, f32, u64)> = if r.is_still(p.scenes[r.scene]) || s.is_busy(r.stands[i].now) { .None } else { w.way(r.held) }
                 let way = if go is .Some((x, y, _)) { camera.right().times(x * w.speed).sub(camera.ahead().times(y * w.speed)) } else { V3 {} }
                 let next = v.tread(r.stands, i, way, dt, r.floors[r.scene])
                 r.stands[i] = move next
@@ -257,7 +265,7 @@ fn Player.treading(r: Player, s: Scene) -> bool {
         for i in 0..v.stands.len() {
             let a = v.stands[i].sprite
             if a.moves(r.stands[i].now, r.reduced) { return true }
-            if a.walk is .Some(w) && (w.way(r.held).is_some() && r.talking.is_none() || w.walks(r.stands[i].now)) { return true }
+            if a.walk is .Some(w) && (w.way(r.held).is_some() && !r.is_still(s) || w.walks(r.stands[i].now)) { return true }
         }
         if v.stand(v.follow) is .Some(i) && r.stands[i].at.sub(r.gaze).length() > 0.002 { return true }
     }

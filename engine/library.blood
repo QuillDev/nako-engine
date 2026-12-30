@@ -1,7 +1,7 @@
 /// The host reads bytes and uploads the returned resources. Both players resolve the same asset ids.
 namespace engine
 
-pub struct Uploads { pub meshes: Vec<gfx.Mesh> = [], pub pictures: Vec<(paint.Bitmap, bool)> = [] }
+pub struct Uploads { pub meshes: Vec<gfx.Mesh> = [], pub pictures: Vec<(paint.Bitmap, bool)> = [], pub clips: Vec<Clip> = [] }
 @derive(Copy)
 pub struct Picture { pub slot: u64, pub w: u64, pub h: u64 }
 struct Cast { index: Index, actor: Option<(u64, u64)>, cards: Vec<Card> = [] }
@@ -11,6 +11,13 @@ pub struct Library {
     glyphs: Map<u32, u64> = Map.new<u32, u64>()
     /// The baked tile grids of each scene's layers.
     grounds: Vec<Vec<Vec<Picture>>> = []
+    sounds: Vec<str> = []
+}
+
+pub fn Library.sound(mut b: Library, mut data: Uploads, id: str, file: [u8]) fails { BadProject } {
+    let clip = Clip.read(id, file) ?? fail problem("$id: expected a 16-bit WAV at $RATE samples a second")
+    data.clips.push(move clip)
+    b.sounds.push(id.clone())
 }
 
 pub fn Library.image(mut b: Library, mut data: Uploads, id: str, file: [u8]) fails { BadProject } {
@@ -119,9 +126,13 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
         for e in s.events { b.edits(cast, e.set)? }
         for t in s.talks {
             for l in t.lines { b.content(t.id, "", l.who)?; b.content(t.id, "", l.text)?; b.edits(cast, l.set)? }
+            for c in t.choices { b.content(t.id, "", c.text)?; b.edits(cast, c.set)? }
             b.edits(cast, t.set)?
         }
-        if s.talk_box is .Some(box) { for a in box.buttons { b.content(a.layer, a.over, "")?; b.content(a.layer, a.on, "")? } }
+        if s.talk_box is .Some(box) {
+            b.content(s.id, box.over, box.you)?
+            for v in box.voices { for id in v.sounds { if !b.sounds.contains(id) { fail problem("${s.id}: unknown sound $id") } } }
+            for a in box.buttons { b.content(a.layer, a.over, "")?; b.content(a.layer, a.on, "")? } }
         for a in s.states {
             b.edits(cast, a.set)?
             for e in a.events { b.edits(cast, e.set)? }

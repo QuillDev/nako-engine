@@ -110,7 +110,7 @@ pub fn Player.active(r: Player, p: Project) -> bool {
     if r.pointer.is_some() && r.capture.is_none() && r.pick(s, true) != r.hovered { return true }
     for e in s.events { if e.on == .After && (r.age == 0.0 || e.seconds > r.age) { return true } }
     for e in s.bindings(r.state) { if e.on == .After && (r.elapsed == 0.0 || e.seconds > r.elapsed) { return true } }
-    if r.strolling(s) || r.treading(s) || r.speaking() { return true }
+    if r.strolling(s) || r.treading(s) || r.speaking(s) { return true }
     for i in 0..r.places.len() {
         if r.places[i].entrance.is_some() { return true }
         if s.layers[i].drag is .Some(d) && d.return_y is .Some(y) && r.places[i].y != y && r.capture.is_none() { return true }

@@ -65,3 +65,53 @@ test "the log shows who said what, and hiding shows the scene until any key" {
     tap(mut r, p, "x")
     assert shows_now(r, "panel") && reads_now(r, "name") == "b"
 }
+
+/// The chat above, asking for an apple at the end. Giving one needs one.
+priv fn asking() -> Project {
+    let text = CHAT.replace("\"start\":\"a\",", "\"start\":\"a\",\"counts\":[{\"id\":\"apple\",\"start\":1},{\"id\":\"fond\",\"start\":5,\"most\":10}],")
+        .replace("\"text\":\"hi\"}]}", "\"text\":\"hi\"}],\"choices\":[{\"text\":\"give\",\"needs\":[{\"count\":\"apple\",\"least\":1}],\"set\":[{\"count\":\"apple\",\"by\":-1},{\"count\":\"fond\",\"by\":9}],\"talk\":\"glad\"},{\"text\":\"bad\",\"set\":[{\"count\":\"fond\",\"by\":-3}]}]},{\"id\":\"glad\",\"lines\":[{\"who\":\"b\",\"text\":\"big hi\"}]}")
+        .replace("\"pace\":10,", "\"pace\":10,\"choices\":[{\"layer\":\"one\",\"text\":\"one-text\"},{\"layer\":\"two\",\"text\":\"two-text\"}],\"voices\":[{\"who\":\"a\",\"sounds\":[\"blip\"]}],")
+        .replace("{\"id\":\"log\",", "{\"id\":\"one\",\"parent\":\"panel\",\"y\":10,\"w\":50,\"h\":10},{\"id\":\"one-text\",\"parent\":\"one\"},{\"id\":\"two\",\"parent\":\"panel\",\"y\":30,\"w\":50,\"h\":10},{\"id\":\"two-text\",\"parent\":\"two\"},{\"id\":\"log\",")
+    Project.load(text) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } }
+}
+priv fn asked(p: Project) -> Player {
+    let r = p.begin()
+    for key in ["t", "e", "e", "e"] { tap(mut r, p, key) }
+    r
+}
+
+test "an answer changes the counts and where the talk goes, and one without its need isn't offered" {
+    let p = asking()
+    let r = asked(p)
+    assert shows_now(r, "one") && reads_now(r, "one-text") == "1. give" && reads_now(r, "two-text") == "2. bad"
+    r.send(p, Signal { phase: .Down, x: 5.0, y: 15.0 })
+    assert reads_now(r, "name") == "b" && r.count("apple") == 0 && r.count("fond") == 10
+    for _ in 0..2u64 { tap(mut r, p, "e") }
+    assert !shows_now(r, "panel")
+    for key in ["t", "e", "e", "e"] { tap(mut r, p, key) }
+    assert !shows_now(r, "one") && reads_now(r, "two-text") == "1. bad"
+    tap(mut r, p, "1")
+    assert !shows_now(r, "panel") && r.count("fond") == 7
+}
+
+test "pressing on, clicking elsewhere, auto and skip never answer for the player" {
+    let p = asking()
+    let r = asked(p)
+    r.auto = true
+    tap(mut r, p, "e")
+    r.send(p, Signal { phase: .Down, x: 190.0, y: 5.0 })
+    r.send(p, Signal { phase: .Tick, seconds: 30.0 })
+    assert shows_now(r, "one") && r.count("apple") == 1 && r.count("fond") == 5
+}
+
+test "letters sound while they type and not once the line is out" {
+    let p = asking()
+    let r = p.begin()
+    tap(mut r, p, "t")
+    r.send(p, Signal { phase: .Tick, seconds: 0.5 })
+    assert !r.sounds.is_empty() && r.sounds[0].sound == "blip"
+    tap(mut r, p, "e")
+    r.sounds = []
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert r.sounds.is_empty()
+}

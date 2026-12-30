@@ -33,7 +33,7 @@ fn open(bytes: [u8], reduced: bool) -> Option<Session> {
     }
     b.bind(p, mut data) ?? return .None
     let resources = gfx.Resources.new()
-    let engine.Uploads { meshes, pictures } = data
+    let engine.Uploads { meshes, pictures, .. } = data
     let slot = engine.PATCH + 1
     for m in move meshes { if !resources.mesh(slot, move m) { return .None }; slot += 1 }
     slot = 0
