@@ -27,7 +27,7 @@ registry = (assets / 'registry.json').read_bytes()
 bundle = bytearray(record(scene) + record(registry))
 for asset in json.loads(registry).get('assets', []):
     path = (assets / asset['file']).resolve()
-    if not path.is_relative_to(assets.resolve()) or asset['kind'] not in ('Texture', 'Model'):
+    if not path.is_relative_to(assets.resolve()) or asset['kind'] not in ('Texture', 'Model', 'Sound'):
         raise ValueError('Invalid project asset')
     bundle += record(path.read_bytes())
 

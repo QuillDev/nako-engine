@@ -1,6 +1,6 @@
 # File-driven games
 
-Put `project.json` next to `assets/registry.json`. Use the existing registry format with `Texture` and `Model` assets. Layers and world objects refer to ids, not paths. Use `{"assets":[]}` for an input-only project. Keep the game and its assets in their own repository.
+Put `project.json` next to `assets/registry.json`. Use the existing registry format with `Texture`, `Model` and `Sound` assets. Sounds are 16-bit WAV at 48000 Hz. The browser player is silent for now. Layers and world objects refer to ids, not paths. Use `{"assets":[]}` for an input-only project. Keep the game and its assets in their own repository.
 
 ```json
 {
@@ -60,6 +60,16 @@ Define reusable groups in `components` alongside `scenes`. An instance is a laye
 On a child, `right` with a fixed `w` pins its right edge that many pixels from its parent's right edge, ignoring `x`. Without `w`, it stretches from `x` to that inset. `bottom` works the same way with `h` and `y`. Give the parent a size on that axis. For a resizable frame, pin fixed corners and stretch only the strips between them.
 
 Use `parts` to override `image`, `text`, `color` or `visible` on an instance. At load, parts become ordinary layers with dotted ids for input, edits and traces. Keep these ids unique. Expansion allows up to 4096 added layers across definitions and scenes. The frame budget still applies.
+
+## Sprites, standing drawings and talks
+
+A layer can hold a tile map in `tiles` and animated `sprites` that walk with held keys and stop at solid tiles and each other's `body`. See [TileMap and Sprite](engine/tiles.blood). `camera.follow` can name a sprite.
+
+In a `view`, `stands` puts flat drawings upright in the 3D world. They walk on its solid models and cast shadows. `follow` names the one the camera keeps to, and `uses` says what it can do beside another. `soft:true` blends their edges, and `detail:2` draws the view at twice the window's pixels. See [Standee and Use](engine/stands.blood).
+
+`counts` are whole numbers kept through every scene. Edits add to them with `count` and `by`, `needs` tests them, `{id}` in text shows one and `meter` fills a picture by it. See [Count and Need](engine/counts.blood).
+
+`talks` are conversations with lines that type out, and choices that change counts or lead to another talk. `talk_box` names the layers, buttons, keys and voices they use. See [Talk and TalkBox](engine/talk.blood).
 
 ## World time and saves
 

@@ -28,6 +28,8 @@ fn open(bytes: [u8], reduced: bool) -> Option<Session> {
         match a.kind {
             .Model => b.model(p, mut data, a.id, file) ?? return .None
             .Texture => b.image(mut data, a.id, file) ?? return .None
+            // Checked like in the native player, but nothing plays them here yet.
+            .Sound => b.sound(mut data, a.id, file) ?? return .None
             _ => return .None
         }
     }
