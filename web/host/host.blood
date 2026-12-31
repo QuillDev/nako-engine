@@ -31,7 +31,9 @@ fn unpack(data: [u8]) -> bool needs { std.sys.Fs } {
         let path = std.text.from_utf8_slice(data[at..at + name]) ?? return false
         if path.is_empty() || path.starts_with("/") || path.contains("\\") || path.contains(":") || path.split("/").contains("..") { return false }
         at += name
-        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".") ?? return false
+        // A file at the top has no folder to make.
+        let folder = std.path.parent(path) ?? ""
+        if !folder.is_empty() { std.sys.Fs.make_dir_all(folder) ?? return false }
         std.sys.Fs.write(path, data[at..at + size].to_vec()) ?? return false
         at += size
     }
