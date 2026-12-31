@@ -211,8 +211,10 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
         }
         let style = shadow ?? w.shadow
         out.shadow = style.look()
+        out.shadow.dark *= air.shadows
         out.suns = camera.suns(width.to_f32() / height.to_f32(), style.from(air.sun), w.anchor_distant_shadows)
-        out.casters = w.casters(index, models, out.suns, people)
+        if w.surface_lamps && w.lamp_shadows > 0.0 { look_from_lamps(mut out, if camera.span > 0.0 { camera.target } else { camera.eye() }, w.lamp_shadows) }
+        out.casters = w.casters(index, models, out, people)
     }
     // The farthest first, so nearer glass goes over it.
     let order = [(glass[i].0.to_bits(), i) for i in 0..glass.len()]

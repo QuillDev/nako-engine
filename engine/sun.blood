@@ -48,8 +48,38 @@ fn holds(m: [f32; 16], b: gfx.Ball) -> bool {
     std.f32.abs(at.x) + r < 0.97 && std.f32.abs(at.y) + r < 0.97
 }
 
+/// How many lamps cast shadows at once, and how far to each side they see for every metre down.
+const SHADY: u64 = 2
+const SPREAD: f32 = 4.0
+/// Nothing closer below a lamp than this is in its way, such as the lantern it hangs in.
+const LANTERN: f32 = 0.3
+fn shine(l: gfx.Lamp, at: V3) -> f32 { let way = v3(l.at[0], l.at[1], l.at[2]).sub(at); brightness(v3(l.color[0], l.color[1], l.color[2])) / (way.dot(way) + l.size * l.size) }
+/// Gives the lamps that shine most at `at` a view of their own, in place of the sun's widest. The lamps come strongest first, and one about to lose its turn has no shadow left by then.
+fn look_from_lamps(mut s: gfx.Scene, at: V3, dark: f32) {
+    let n = std.num.min(s.lamps.len(), SHADY)
+    if n == 0 { return }
+    s.suns.truncate(gfx.MOST_SUNS - SHADY)
+    let next = if s.lamps.len() > SHADY { shine(s.lamps[SHADY], at) } else { 0.0f32 }
+    for i in 0..n {
+        let strong = shine(s.lamps[i], at)
+        s.lamps[i].sun = .Some(s.suns.len())
+        s.lamps[i].dark = dark * std.f32.clamp((strong - next) / std.f32.max(strong * 0.25, 0.000001), 0.0, 1.0)
+        s.suns.push(gfx.lamp_view(s.lamps[i].at, SPREAD, LANTERN, BEHIND))
+    }
+}
+/// The place of the lamp that a view is from, or nothing when it is the sun's.
+fn lamp_of(s: gfx.Scene, view: u64) -> Option<V3> {
+    for l in s.lamps { if l.sun == .Some(view) { return .Some(v3(l.at[0], l.at[1], l.at[2])) } }
+    .None
+}
+/// Whether a ball can throw a shadow under a lamp.
+fn is_under(lamp: V3, b: gfx.Ball) -> bool {
+    let down = lamp.y - b.at[1] + b.r
+    down > LANTERN && std.f32.hypot(b.at[0] - lamp.x, b.at[2] - lamp.z) - b.r < down * SPREAD * 1.4143
+}
+
 /// `people` are the ones who are bent by a pose, and which.
-fn World.casters(w: World, index: Index, models: [Loaded], suns: [[f32; 16]], people: [(u64, u64)]) -> Vec<gfx.Caster> {
+fn World.casters(w: World, index: Index, models: [Loaded], scene: gfx.Scene, people: [(u64, u64)]) -> Vec<gfx.Caster> {
     let out: Vec<gfx.Caster> = []
     for at in index.models {
         let o = w.objects[at]
@@ -68,9 +98,11 @@ fn World.casters(w: World, index: Index, models: [Loaded], suns: [[f32; 16]], pe
             let m = one.materials[k]
             if m.look == .Glass || m.look == .Patch { continue }
             let ball = if pose.is_some() { body } else { spot.ball(one.balls[k]) }
-            for sun in 0..suns.len() {
-                if shades(suns[sun], ball) { out.push(gfx.Caster { mesh: one.mesh + k, sun, model, picture: if m.is_cut && m.picture is .Some(p) { .Some(p + one.picture) } else { .None }, pose }) }
-                if holds(suns[sun], ball) { break }
+            let held = false
+            for sun in 0..scene.suns.len() {
+                let lamp = lamp_of(scene, sun)
+                if if lamp is .Some(l) { is_under(l, ball) } else { !held && shades(scene.suns[sun], ball) } { out.push(gfx.Caster { mesh: one.mesh + k, sun, model, picture: if m.is_cut && m.picture is .Some(p) { .Some(p + one.picture) } else { .None }, pose }) }
+                if lamp.is_none() && holds(scene.suns[sun], ball) { held = true }
             }
         }
     }

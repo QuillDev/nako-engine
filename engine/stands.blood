@@ -197,9 +197,16 @@ fn View.stand_in(v: View, mut scene: gfx.Scene, cards: [Card], now: [StandNow], 
         if !s.casts_shadow { continue }
         let at = now[i].on.at
         let ball = gfx.Ball { at: [at.x, at.y + size.y * 0.5, at.z], r: size.length() * 0.5 }
+        let held = false
         for sun in 0..scene.suns.len() {
-            if shades(scene.suns[sun], ball) { scene.casters.push(gfx.Caster { mesh, sun, model, picture }) }
-            if holds(scene.suns[sun], ball) { break }
+            if lamp_of(scene, sun) is .Some(lamp) {
+                // It turns towards the lamp, since one seen from its side has hardly any shadow.
+                let round = turn_around(UP, std.f32.atan2(lamp.x - at.x, lamp.z - at.z))
+                if is_under(lamp, ball) { scene.casters.push(gfx.Caster { mesh, sun, model: transform(at, round, size), picture }) }
+                continue
+            }
+            if !held && shades(scene.suns[sun], ball) { scene.casters.push(gfx.Caster { mesh, sun, model, picture }) }
+            if holds(scene.suns[sun], ball) { held = true }
         }
     }
 }

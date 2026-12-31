@@ -100,6 +100,8 @@ A world's `hours` say how the light looks at certain hours, and it changes evenl
 
 A stage with `at` instead of `seconds` goes on to `next` at that hour. An edit with `until` skips to the next time it is that hour, with everything that happens on the way, and one with `save:true` saves the game. Together they make sleeping. See [Clock and Hour](engine/clock.blood).
 
+With `surface_lamps:true`, a world's `lamp_shadows` from 0 to 1 has the two strongest lamps near the camera cast shadows that dark. While they shine, the sun's shadows only reach as far as its two nearest views: about 24 metres from the camera in the corners of a wide picture, and about 40 straight ahead. An hour's `shadows`, also from 0 to 1, is how much of the sun's shadows is left then, so they can fade at night.
+
 ## Live settings
 
 A world's `shadow:{dark,soft,long,turn,hue,tint}` says how the sun's shadows look at every hour. Without it they look as they always did.
