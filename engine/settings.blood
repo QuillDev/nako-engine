@@ -1,4 +1,4 @@
-/// Settings that change while the game runs: how shadows look and the time of day. Sliders move them.
+/// Settings that change while the game runs: sound volume, mouse sensitivity, shadows and the time of day. Sliders move them.
 namespace engine
 
 /// How the sun's shadows look. At `dark` 1 they get no sun, at 0 they don't show, and towards 2 they lose the light of the sky too.
@@ -8,7 +8,7 @@ namespace engine
 pub struct ShadowStyle { pub dark: f32 = 1.0, pub soft: f32 = 1.0, pub long: f32 = 1.0, pub turn: f32 = 0.0, pub hue: f32 = 230.0, pub tint: f32 = 0.0 }
 
 @derive(Copy, Eq, std.Json)
-pub enum Setting { ShadowDark, ShadowSoft, ShadowLong, ShadowTurn, ShadowHue, ShadowTint, Hour }
+pub enum Setting { ShadowDark, ShadowSoft, ShadowLong, ShadowTurn, ShadowHue, ShadowTint, Hour, Volume, MouseSensitivity }
 const SHADOWS: [(Setting, str); 6] = [(.ShadowDark, "{ShadowDark}"), (.ShadowSoft, "{ShadowSoft}"), (.ShadowLong, "{ShadowLong}"), (.ShadowTurn, "{ShadowTurn}"), (.ShadowHue, "{ShadowHue}"), (.ShadowTint, "{ShadowTint}")]
 
 /// Pressing or dragging across a layer with one sets something between `least` at its left and `most` at its right, in steps of `step`.
@@ -18,10 +18,10 @@ pub struct Slider { pub sets: Setting, pub least: f32, pub most: f32, pub step: 
 
 fn ShadowStyle.is_valid(s: ShadowStyle) -> bool { s.dark >= 0.0 && s.dark <= 2.0 && s.soft >= 0.0 && s.soft <= 8.0 && s.long > 0.0 && s.tint >= 0.0 && s.tint <= 1.0 }
 fn ShadowStyle.get(s: ShadowStyle, which: Setting) -> f32 {
-    match which { .ShadowDark => s.dark, .ShadowSoft => s.soft, .ShadowLong => s.long, .ShadowTurn => s.turn, .ShadowHue => s.hue, .ShadowTint => s.tint, .Hour => 0.0 }
+    match which { .ShadowDark => s.dark, .ShadowSoft => s.soft, .ShadowLong => s.long, .ShadowTurn => s.turn, .ShadowHue => s.hue, .ShadowTint => s.tint, .Hour | .Volume | .MouseSensitivity => 0.0 }
 }
 fn ShadowStyle.set(mut s: ShadowStyle, which: Setting, v: f32) {
-    match which { .ShadowDark => s.dark = v, .ShadowSoft => s.soft = v, .ShadowLong => s.long = v, .ShadowTurn => s.turn = v, .ShadowHue => s.hue = v, .ShadowTint => s.tint = v, .Hour => {} }
+    match which { .ShadowDark => s.dark = v, .ShadowSoft => s.soft = v, .ShadowLong => s.long = v, .ShadowTurn => s.turn = v, .ShadowHue => s.hue = v, .ShadowTint => s.tint = v, .Hour | .Volume | .MouseSensitivity => {} }
 }
 /// Which way shadows fall from, when the sun is there.
 fn ShadowStyle.from(s: ShadowStyle, sun: V3) -> V3 {
@@ -44,6 +44,8 @@ fn Slider.check(s: Slider, l: Layer, clock: bool) fails { BadProject } {
     low.set(s.sets, s.least)
     high.set(s.sets, s.most)
     if !l.has_size() || s.least >= s.most || s.step < 0.0 || !low.is_valid() || !high.is_valid() { fail problem("${l.id}: invalid slider") }
+    if s.sets == .Volume && (s.least < 0.0 || s.most > 100.0) { fail problem("${l.id}: volume must be between 0 and 100 percent") }
+    if s.sets == .MouseSensitivity && s.least <= 0.0 { fail problem("${l.id}: mouse sensitivity must be positive") }
     if s.sets == .Hour && (!clock || !is_hour(s.least) || !is_hour(s.most)) { fail problem("${l.id}: an hour slider needs a clock, and hours below 24") }
 }
 /// The shadows of this scene's world as they are now.
@@ -52,7 +54,13 @@ pub fn Player.shadow(r: Player, w: World) -> ShadowStyle {
     for (which, v) in r.tuned { out.set(which, v) }
     out
 }
+/// Volume and mouse sensitivity are percentages of each cue or view's own value.
+fn Player.percent(r: Player, which: Setting) -> f32 {
+    for (setting, v) in r.tuned { if setting == which { return v } }
+    100.0
+}
 fn Player.setting(r: Player, s: Scene, which: Setting) -> f32 {
+    if which == .Volume || which == .MouseSensitivity { return r.percent(which) }
     if which == .Hour { return r.world.now.hour }
     for l in s.layers { if l.view is .Some(v) { return r.shadow(v.world).get(which) } }
     r.shadow(World {}).get(which)
@@ -83,9 +91,12 @@ fn tidy(v: f32) -> str {
 }
 /// Put the settings into text that names them, such as `{ShadowDark}`.
 fn Player.with_settings(r: Player, p: Project, move text: str) -> str {
-    if !text.contains("{Shadow") { return text }
     let out = text
-    for (which, name) in SHADOWS { out = out.replace(name, tidy(r.setting(p.scenes[r.scene], which))) }
+    if out.contains("{Volume}") { out = out.replace("{Volume}", tidy(r.percent(.Volume))) }
+    if out.contains("{MouseSensitivity}") { out = out.replace("{MouseSensitivity}", tidy(r.percent(.MouseSensitivity))) }
+    if out.contains("{Shadow") {
+        for (which, name) in SHADOWS { out = out.replace(name, tidy(r.setting(p.scenes[r.scene], which))) }
+    }
     out
 }
 /// Text an edit asked to have copied since the last call, for the host to put on the clipboard.

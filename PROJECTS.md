@@ -120,7 +120,11 @@ With `surface_lamps:true`, a world's `lamp_shadows` from 0 to 1 has the two stro
 
 A world's `shadow:{dark,soft,long,turn,hue,tint}` says how the sun's shadows look at every hour. Without it they look as they always did.
 
-A layer with a size and a `slider:{sets,least,most,step}` changes a setting while the game runs. Its box and picture show from the left up to where it is, so put a second layer behind it for the empty part. `sets` is `ShadowDark`, `ShadowSoft`, `ShadowLong`, `ShadowTurn`, `ShadowHue`, `ShadowTint` or `Hour`. The first six last for the run and aren't saved. `Hour` needs a `clock` and only moves the light: nothing grows on the way and the day stays the same.
+A layer with a size and a `slider:{sets,least,most,step}` changes a setting while the game runs. Its box and picture show from the left up to where it is, so put a second layer behind it for the empty part. Settings last across scenes for this run, not in a save.
+
+`sets: "Volume"` scales the loudness of new sound cues from 0 (mute) to 100. `sets: "MouseSensitivity"` scales each first-person view's `sensitivity` by a positive percentage. Both start at 100. For example, `{"sets":"MouseSensitivity","least":25,"most":200,"step":5}` lets players turn at a quarter to twice the usual speed. Use `{MouseSensitivity}%` to show the value.
+
+For lighting, use `ShadowDark`, `ShadowSoft`, `ShadowLong`, `ShadowTurn`, `ShadowHue`, `ShadowTint` or `Hour`. `Hour` needs a `clock` and only moves the light: nothing grows on the way and the day stays the same.
 
 Text shows a setting where it has its name, as in `{ShadowDark}`. An edit with `copy` puts text on the clipboard, with the same names filled in, and one with `reset:true` puts back what the sliders changed, except the hour. A state with `stops_clock:true` keeps the hour still while everyone goes on walking. Linux windows can't copy yet. See [ShadowStyle and Slider](engine/settings.blood).
 
