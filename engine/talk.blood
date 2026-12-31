@@ -381,7 +381,6 @@ fn Player.speak(mut r: Player, p: Project, dt: f32) {
         if y != r.places[i].y { r.places[i].y = y; r.place(p) }
     }
 }
-const MOST_SOUNDS: u64 = 8
 /// One sound at most for the letters that just came out. Spaces and marks are silent.
 fn Player.voice(mut r: Player, b: TalkBox, who: str, fresh: [u32], from: u64) {
     let best: Option<u64> = .None
@@ -391,9 +390,9 @@ fn Player.voice(mut r: Player, b: TalkBox, who: str, fresh: [u32], from: u64) {
     for i in 0..fresh.len() {
         let ch = fresh[i]
         let spoken = ch >= 48 && ch <= 57 || ch >= 65 && ch <= 90 || ch >= 97 && ch <= 122 || ch > 191
-        if !spoken || (from + i) % v.every != 0 || r.sounds.len() >= MOST_SOUNDS { continue }
+        if !spoken || (from + i) % v.every != 0 { continue }
         // The letter decides which, so a line always sounds the same and never drones.
-        r.sounds.push(Sound { sound: v.sounds[ch.to_u64() % v.sounds.len()].clone(), reach: 0.0, loud: v.loud })
+        r.cue(v.sounds[ch.to_u64() % v.sounds.len()], v.loud)
         return
     }
 }

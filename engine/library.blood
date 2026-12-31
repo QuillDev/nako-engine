@@ -93,6 +93,7 @@ fn Library.look(b: Library, p: Project, s: Scene, id: str, look: str) fails { Ba
 }
 fn Library.edits(b: Library, p: Project, cast: Option<Cast>, edits: [Edit]) fails { BadProject } {
     for e in edits {
+        if !e.sound.is_empty() && !b.sounds.contains(e.sound) { fail problem("unknown sound ${e.sound}") }
         if !e.clip.is_empty() || !e.stage.is_empty() { continue }
         b.content(e.id, e.image ?? "", e.text ?? "")?
         p.check_box(e.id, e.box ?? "")?
@@ -131,8 +132,11 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
             if l.view is .Some(v) {
                 let one = b.cast(v)?
                 one.cards = b.cards(mut data, v)?
-                for a in v.stands { for u in a.uses { b.content(a.sprite.id, u.hint, "")? } }
                 cast = .Some(move one)
+                for a in v.stands { for u in a.uses {
+                    b.content(a.sprite.id, u.hint, "")?
+                    b.edits(p, cast, u.set)?
+                } }
             }
         }
         for e in s.events { b.edits(p, cast, e.set)? }
