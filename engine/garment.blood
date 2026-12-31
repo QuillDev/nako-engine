@@ -1,0 +1,162 @@
+/// NAKO_cloth in a binary glTF. All data arrays are accessor indices. One cage
+/// can carry several material parts, including trim that shares its motion.
+namespace engine
+
+@derive(std.Json)
+struct ClothEntry {
+    root: u64, gravity: V3, drag: f32, iterations: u64
+    points: u64, joints: u64, weights: u64, links: u64, compliance: u64
+    ends: u64, indices: u64, influence: u64
+    bumpers: Vec<Bumper> = [], panels: Vec<PanelEntry>
+}
+@derive(Copy, std.Json)
+struct PanelEntry { part: u64, rows: u64, smooth: bool = true }
+struct Panel { part: u64, rows: Vec<u64>, smooth: bool, rest: gfx.Mesh }
+struct Garment {
+    cloth: Cloth, panels: Vec<Panel> = []
+    ends: Vec<u64>, influences: Vec<(u64, f32)>
+}
+
+priv fn cloth_array(g: Gltf, bin: [u8], id: u64, wide: u64, floats: bool, count: u64 = 0) -> Numbers fails { BadModel } {
+    let n = numbers(g, bin, id)?
+    if n.wide != wide || (n.component == 5126) != floats || (count != 0 && n.count != count) { fail bad("Mismatched cloth arrays") }
+    n
+}
+priv fn checked_float(n: Numbers, bin: [u8], i: u64, k: u64 = 0) -> f32 fails { BadModel } {
+    let v = part(n, bin, i, k)
+    if !std.f32.is_finite(v) { fail bad("Invalid cloth value") }
+    v
+}
+priv fn checked_index(n: Numbers, bin: [u8], i: u64, k: u64, limit: u64) -> u64 fails { BadModel } {
+    let j = whole(n, bin, i, k).to_u64()
+    if j >= limit { fail bad("Invalid cloth index") }
+    j
+}
+fn read_cloth(g: Gltf, bin: [u8], e: ClothEntry, bones: u64, parts: [Part]) -> Garment fails { BadModel } {
+    if e.root >= bones || e.drag < 0.0 || e.iterations == 0 || e.iterations > 32 || e.panels.is_empty() { fail bad("Invalid cloth settings") }
+    let c = Cloth { root: e.root, drag: e.drag, gravity: e.gravity, iterations: e.iterations }
+    for b in e.bumpers {
+        if b.joint >= bones || b.radius <= 0.0 { fail bad("Invalid cloth collider") }
+        c.bumpers.push(b)
+    }
+    let p = cloth_array(g, bin, e.points, 4, true)?
+    let joints = cloth_array(g, bin, e.joints, 4, false, p.count)?
+    let weights = cloth_array(g, bin, e.weights, 4, true, p.count)?
+    for i in 0..p.count {
+        let at = v3(checked_float(p, bin, i)?, checked_float(p, bin, i, 1)?, checked_float(p, bin, i, 2)?)
+        let guide = Guide { at, pull: checked_float(p, bin, i, 3)?, bones: [0; 4], weights: [0.0; 4] }
+        let sum = 0.0f32
+        for j in 0..4u64 {
+            guide.bones[j] = checked_index(joints, bin, i, j, bones)?
+            guide.weights[j] = checked_float(weights, bin, i, j)?
+            if guide.weights[j] < 0.0 { fail bad("Negative cloth weight") }
+            sum += guide.weights[j]
+        }
+        if std.f32.abs(sum - 1.0) > 0.001 { fail bad("Cloth joint weights must sum to one") }
+        c.guides.push(guide)
+    }
+    let links = cloth_array(g, bin, e.links, 2, false)?
+    let soft = cloth_array(g, bin, e.compliance, 1, true, links.count)?
+    for i in 0..links.count {
+        let a = checked_index(links, bin, i, 0, p.count)?
+        let b = checked_index(links, bin, i, 1, p.count)?
+        let give = checked_float(soft, bin, i)?
+        if give < 0.0 || a == b { fail bad("Invalid cloth link") }
+        if c.guides[a].pull < 0.0 && c.guides[b].pull < 0.0 { continue }
+        let length = c.guides[a].at.sub(c.guides[b].at).length()
+        c.threads.push(Thread { a, b, give, length })
+    }
+    // Each row is a weighted sum of displacements, not absolute positions.
+    let ends = cloth_array(g, bin, e.ends, 1, false)?
+    let ids = cloth_array(g, bin, e.indices, 1, false)?
+    let influence = cloth_array(g, bin, e.influence, 1, true, ids.count)?
+    let out = Garment { cloth: move c, ends: Vec.with_capacity(ends.count), influences: Vec.with_capacity(ids.count) }
+    let start = 0u64
+    for i in 0..ends.count {
+        let end = whole(ends, bin, i, 0).to_u64()
+        if end <= start || end > ids.count { fail bad("Invalid cloth row") }
+        let sum = 0.0f32
+        for j in start..end {
+            let weight = checked_float(influence, bin, j)?
+            if weight < 0.0 { fail bad("Negative cloth influence") }
+            sum += weight
+            out.influences.push((checked_index(ids, bin, j, 0, p.count)?, weight))
+        }
+        if std.f32.abs(sum - 1.0) > 0.001 { fail bad("Cloth influences must sum to one") }
+        out.ends.push(end)
+        start = end
+    }
+    if start != ids.count { fail bad("Unused cloth influences") }
+    let seen = Vec.filled(parts.len(), false)
+    for panel in e.panels {
+        let k = panel.part
+        if k >= parts.len() || seen[k] { fail bad("Invalid cloth part") }
+        seen[k] = true
+        let map = cloth_array(g, bin, panel.rows, 1, false, parts[k].mesh.points.len())?
+        let rows: Vec<u64> = Vec.with_capacity(map.count)
+        for i in 0..map.count { rows.push(checked_index(map, bin, i, 0, ends.count)?) }
+        out.panels.push(Panel { part: k, rows: move rows, smooth: panel.smooth, rest: parts[k].mesh.clone() })
+    }
+    move out
+}
+
+/// A player owns the moving points. The rest shape (including any other
+/// instances of this model in the same view) never needs a new upload.
+pub struct Draping {
+    scene: u64 = 0, model: u64 = 0, clip: str = "", state: Drape = Drape {}
+    pub uploads: Vec<(u64, gfx.Mesh)> = []
+}
+fn Garment.wrap(g: Garment, mut d: Draping, mut scene: gfx.Scene, pose: u64, model: Loaded) {
+    let delta = [d.state.points[i].sub(g.cloth.guides[i].at) for i in 0..g.cloth.guides.len()]
+    let shifts: Vec<V3> = Vec.with_capacity(g.ends.len())
+    let start = 0u64
+    for end in g.ends {
+        let shift = V3 {}
+        for i in start..end {
+            let (j, weight) = g.influences[i]
+            shift = shift.add(delta[j].times(weight))
+        }
+        shifts.push(shift)
+        start = end
+    }
+    let normals = Vec.filled(shifts.len(), V3 {})
+    for panel in g.panels {
+        let mesh = panel.rest.clone()
+        for i in 0..mesh.points.len() {
+            let p = mesh.points[i]
+            let by = shifts[panel.rows[i]]
+            mesh.points[i] = gfx.MeshPoint {
+                pos: [p.pos[0] + by.x, p.pos[1] + by.y, p.pos[2] + by.z]
+                joints: [g.cloth.root.to_f32(), 0.0, 0.0, 0.0], weights: [1.0, 0.0, 0.0, 0.0], ..p
+            }
+        }
+        // Sum over all triangles sharing a row, even across a material split.
+        if panel.smooth {
+            for i in 0..mesh.indices.len() / 3 {
+                let a = corner(mesh, i * 3)
+                let normal = corner(mesh, i * 3 + 1).sub(a).cross(corner(mesh, i * 3 + 2).sub(a))
+                for j in 0..3u64 {
+                    let row = panel.rows[mesh.indices[i * 3 + j].to_u64()]
+                    normals[row] = normals[row].add(normal)
+                }
+            }
+        }
+        let old = model.mesh + panel.part
+        let slot = model.mesh + model.materials.len() + d.uploads.len()
+        for i in 0..scene.draws.len() {
+            if scene.draws[i].pose == .Some(pose) && scene.draws[i].mesh == old { scene.draws[i].mesh = slot }
+        }
+        for i in 0..scene.casters.len() {
+            if scene.casters[i].pose == .Some(pose) && scene.casters[i].mesh == old { scene.casters[i].mesh = slot }
+        }
+        d.uploads.push((slot, move mesh))
+    }
+    // Convert square metres to square millimetres before normalizing small folds.
+    for i in 0..g.panels.len() {
+        if !g.panels[i].smooth { continue }
+        for j in 0..g.panels[i].rows.len() {
+            let n = normals[g.panels[i].rows[j]].times(1000000.0).unit()
+            if n.dot(n) > 0.0 { d.uploads[i].1.points[j].normal = [n.x, n.y, n.z] }
+        }
+    }
+}

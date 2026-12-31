@@ -1,0 +1,128 @@
+/// Cloth lives in the space of a moving joint. A turn or zoom of the whole model
+/// must not stretch the fabric. Only the guides and the colliders follow the rig.
+namespace engine
+
+@derive(Copy)
+struct Guide { at: V3, bones: [u64; 4], weights: [f32; 4], pull: f32 }
+@derive(Copy)
+struct Thread { a: u64, b: u64, length: f32, give: f32 }
+@derive(Copy, std.Json)
+struct Bumper { joint: u64, a: V3, b: V3, radius: f32 }
+struct Cloth {
+    root: u64, gravity: V3, drag: f32, iterations: u64
+    guides: Vec<Guide> = [], threads: Vec<Thread> = [], bumpers: Vec<Bumper> = []
+}
+struct Drape {
+    remainder: f32 = 0.0
+    points: Vec<V3> = [], velocity: Vec<V3> = [], last: Vec<V3> = []
+    bumpers: Vec<Bumper> = [], tension: Vec<f32> = []
+}
+
+/// Inverse of a rigid transform with uniform scale.
+fn cloth_space(m: [f32; 16]) -> Option<[f32; 16]> {
+    let size = m[0] * m[0] + m[1] * m[1] + m[2] * m[2]
+    if size < 0.00000001 || !std.f32.is_finite(size) { return .None }
+    // A nonuniformly scaled or sheared root would turn a sphere into an ellipsoid.
+    let axes = [v3(m[i * 4], m[i * 4 + 1], m[i * 4 + 2]) for i in 0..3u64]
+    for i in 0..3u64 {
+        if std.f32.abs(axes[i].dot(axes[i]) - size) > size * 0.001 || std.f32.abs(axes[i].dot(axes[(i + 1) % 3])) > size * 0.001 { return .None }
+    }
+    let inv = IDENTITY
+    for i in 0..3u64 { for j in 0..3u64 { inv[4 * i + j] = m[4 * j + i] / size } }
+    let p = apply_turn(inv, v3(m[12], m[13], m[14]))
+    inv[12] = 0.0 - p.x; inv[13] = 0.0 - p.y; inv[14] = 0.0 - p.z
+    .Some(inv)
+}
+
+fn Guide.target(g: Guide, joints: [[f32; 16]]) -> V3 {
+    let p = V3 {}
+    for i in 0..4u64 { if g.weights[i] > 0.0 { p = p.add(apply(joints[g.bones[i]], g.at).times(g.weights[i])) } }
+    p
+}
+
+/// The same distance constraint holds warp, weft, diagonals and longer, softer
+/// spans across a fold. Accumulate the XPBD multiplier within one substep only.
+fn Cloth.relax(c: Cloth, mut d: Drape, elapsed: f32, reverse: bool) {
+    for i in 0..c.threads.len() {
+        let j = if reverse { c.threads.len() - 1 - i } else { i }
+        let t = c.threads[j]
+        let (a, b) = (d.points[t.a], d.points[t.b])
+        let delta = b.sub(a)
+        let n = delta.length()
+        if n < 0.0000001 { continue }
+        let left = c.guides[t.a].pull >= 0.0
+        let right = c.guides[t.b].pull >= 0.0
+        let soft = t.give / (elapsed * elapsed)
+        let force = (n - t.length - soft * d.tension[j]) / (soft + (if left && right { 2.0 } else { 1.0 }))
+        d.tension[j] += force
+        let by = delta.times(force / n)
+        if left { d.points[t.a] = a.add(by) }
+        if right { d.points[t.b] = b.sub(by) }
+    }
+}
+fn Cloth.clear_body(c: Cloth, mut d: Drape, next: [Bumper], fraction: f32) {
+    for j in 0..next.len() {
+        let (old, new) = (d.bumpers[j], next[j])
+        let a = old.a.add(new.a.sub(old.a).times(fraction))
+        let b = old.b.add(new.b.sub(old.b).times(fraction))
+        let radius = new.radius
+        // Exactly on the axis, any perpendicular clears the capsule.
+        let axis = b.sub(a).unit()
+        let sideways = axis.cross(UP).unit()
+        let fallback = if sideways.dot(sideways) > 0.0 { sideways } else { v3(1.0, 0.0, 0.0) }
+        for i in 0..d.points.len() {
+            if c.guides[i].pull < 0.0 { continue }
+            let p = d.points[i]
+            let off = p.sub(on_edge(p, a, b))
+            let sq = off.dot(off)
+            if sq < radius * radius {
+                let direction = if sq > 0.0000000001 { off.times(1.0 / std.f32.sqrt(sq)) } else { fallback }
+                d.points[i] = p.add(direction.times(radius)).sub(off)
+            }
+        }
+    }
+}
+
+fn Cloth.step(c: Cloth, mut d: Drape, pose: gfx.Pose, seconds: f32) -> bool {
+    let inv = cloth_space(pose.joints[c.root]) ?? return false
+    let joints = [multiply(inv, m) for m in pose.joints]
+    let targets = [g.target(joints) for g in c.guides]
+    let hits = [Bumper { a: apply(joints[b.joint], b.a), b: apply(joints[b.joint], b.b), ..b } for b in c.bumpers]
+    if d.points.is_empty() {
+        d.points = targets.clone()
+        d.velocity = Vec.filled(targets.len(), V3 {})
+        d.last = targets.clone()
+        d.bumpers = hits.clone()
+        d.tension = Vec.filled(c.threads.len(), 0.0)
+    }
+    // Fractional substeps carry across draws. A display running just below
+    // 120 Hz must not double the number of constraint passes per second.
+    let h = 1.0f32 / 120.0
+    let dt = std.f32.clamp(seconds, 0.0, 8.0 * h)
+    if dt <= 0.0 { return true }
+    let prior = d.remainder
+    let count = ((dt + prior) / h).to_u64()
+    d.remainder = dt + prior - h * count.to_f32()
+    let keep = std.f32.exp(0.0 - c.drag * h)
+    let before = Vec.filled(targets.len(), V3 {})
+    for k in 0..count {
+        let fraction = std.f32.clamp(((k + 1).to_f32() * h - prior) / dt, 0.0, 1.0)
+        for i in 0..targets.len() {
+            let p = d.points[i]
+            before[i] = p
+            let aim = d.last[i].add(targets[i].sub(d.last[i]).times(fraction))
+            let pull = c.guides[i].pull
+            let free = p.add(d.velocity[i].times(keep * h)).add(c.gravity.times(h * h))
+            d.points[i] = if pull < 0.0 { aim } else { aim.add(free.sub(aim).times(1.0 / (1.0 + pull * h * h))) }
+        }
+        for j in 0..d.tension.len() { d.tension[j] = 0.0 }
+        for pass in 0..c.iterations {
+            c.relax(mut d, h, pass % 2 != 0)
+            c.clear_body(mut d, hits, fraction)
+        }
+        for i in 0..targets.len() { d.velocity[i] = d.points[i].sub(before[i]).times(1.0 / h) }
+    }
+    d.last = move targets
+    d.bumpers = move hits
+    true
+}

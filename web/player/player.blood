@@ -1,6 +1,7 @@
 namespace engine.web
 
 linear struct Session {
+    draping: engine.Draping = engine.Draping {}
     project: engine.Project, library: engine.Library, player: engine.Player
     resources: gfx.Resources, renderer: Option<gfx.Renderer> = .None, mixer: engine.Mixer = engine.Mixer.new()
 }
@@ -144,9 +145,11 @@ pub fn nako_audio(at: u64, mut out: [u8]) -> u32 {
     if heard { 1 } else { 0 }
 }
 
-fn Session.draw(mut s: Session) -> bool needs { gfx.Driver } {
+fn Session.draw(mut s: Session, seconds: f32) -> bool needs { gfx.Driver } {
     let p = s.project
-    let f = s.library.frame(p, s.player, p.viewport(p.width, p.height)) ?? return false
+    let f = s.library.draped(p, s.player, p.viewport(p.width, p.height), mut s.draping, seconds) ?? return false
+    let updates = std.mem.take(mut s.draping.uploads)
+    for (slot, mesh) in move updates { if !s.resources.mesh(slot, move mesh) { return false } }
     let shown = gfx.show(mut s.renderer, .Canvas, f, mut s.resources, p.width, p.height) ?? return false
     s.player.dirty = !shown
     true
@@ -161,7 +164,7 @@ pub fn nako_step(at: u64, dt: f32, reduced: u32, redraw: u32, audible: u32) -> u
     for sound in std.mem.take(mut s.player.sounds) { if audible != 0 { s.mixer.obey(sound.once(engine.Camera {})) } }
     let ok = true
     if s.player.dirty || redraw != 0 {
-        provide { webgl.Gl } { provide { webgl.Renderer } { ok = s.draw() } }
+        provide { webgl.Gl } { provide { webgl.Renderer } { ok = s.draw(dt) } }
     }
     let result: u32 = if !ok { 0 } else if s.player.dirty || s.player.active(s.project) { 2 } else { 1 }
     std.hot.box_put(at, move s)

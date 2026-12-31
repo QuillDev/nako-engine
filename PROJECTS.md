@@ -49,6 +49,17 @@ For dialogue, layer a panel, portrait and `text` over a running world, or put th
 
 A layer with `view:{world,actor,...}` places a live 3D world at `x,y,w,h`. Use model objects, not editor cubes. There is one such view per scene, with one animated object named by `actor`. The sky is transparent unless specified. `span` selects orthographic height; zero uses perspective. `play:{clip,from,to}` selects a named GLB animation range. `looping` repeats it. `still` and `hold` select a reduced motion sample and duration. For pointer tracking, `look` names a layer whose center is the origin, `source` a draggable layer. `aim` and `sway` name nodes in the view, `basis` a joint for reorienting the axes, `gain` radians per pixel, `limit` maximum rotations. `blend` is a second sample time in the clip; `weight` controls how much to mix in on focus, hover or drag.
 
+### Optional cloth
+
+For an animated actor, put `NAKO_cloth` in the GLB's top-level `extensions` and list it in `extensionsUsed`. Keep the usual skin as the fallback for still instances and reduced motion. The simulation uses metres in bind space, relative to the uniformly scaled `root` joint. Use the model's joint order and triangle part order. Set `gravity:{x,y,z}`, `drag` per second and `iterations` (1 to 32 passes per 120 Hz step). Optional `bumpers` are joint-driven capsules: `{joint,a:{x,y,z},b:{x,y,z},radius}`. There is no cloth self-collision.
+
+The following fields reference binary accessors. Indices are unsigned integers, all other values are floats.
+
+* `points` (VEC4) holds cage positions and attraction to the skin in s⁻². Negative pins the point, zero lets it hang. `joints` and `weights` are VEC4s per point. Weights sum to one.
+* `links` (VEC2) pairs cage indices. `compliance` (SCALAR) gives each pair's softness, zero for a fixed length. Include diagonals for shear and softer links across folds for bending.
+* `indices` and `influence` (SCALAR) map cage displacements to the detailed surface. `ends` (SCALAR) gives each row's exclusive end in those arrays, starting the first row at zero. Row weights sum to one. For a one-to-one map use consecutive indices, weights of one and ends starting at one.
+* `panels` lists `{part,rows,smooth}`. `part` is the zero-based part number. `rows` references one SCALAR row index per mesh vertex. Reuse a row across a seam to share motion and normals. Set `smooth:false` to keep original normals on trim.
+
 ## First person
 
 On a perspective `view`, add `first_person` instead of `follow`. `at` is the starting point on a level floor. `height` raises the eye above it. The view's `yaw` and `pitch` are radians, initially facing negative Z at zero. `lens` is the tangent of half the vertical field of view. The camera stays put across state changes, even when a state `holds`. Disable the view layer to return the pointer for a menu. In the browser click to capture the mouse, Escape to release it. A `Look` signal carries relative pixel motion in `x,y`.

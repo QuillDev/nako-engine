@@ -108,7 +108,12 @@ struct Springs { colliders: Vec<ColliderEntry> = [], @std.Json(rename: "collider
 @derive(std.Json)
 struct Spots { grids: Vec<Grid> = [], lamps: Vec<Lamp> = [] }
 @derive(std.Json)
-struct Extras { @std.Json(rename: "NAKO_light_spots") spots: Option<Spots> = .None, @std.Json(rename: "VRMC_vrm") vrm: Option<Vrm> = .None, @std.Json(rename: "VRMC_springBone") springs: Option<Springs> = .None }
+struct Extras {
+    @std.Json(rename: "NAKO_cloth") cloth: Option<ClothEntry> = .None
+    @std.Json(rename: "NAKO_light_spots") spots: Option<Spots> = .None
+    @std.Json(rename: "VRMC_vrm") vrm: Option<Vrm> = .None
+    @std.Json(rename: "VRMC_springBone") springs: Option<Springs> = .None
+}
 @derive(std.Json)
 struct Gltf {
     @std.Json(rename: "bufferViews") views: Vec<BufferView> = []
@@ -116,7 +121,7 @@ struct Gltf {
     materials: Vec<MaterialEntry> = [], textures: Vec<Texture> = [], images: Vec<ImageEntry> = [], extensions: Extras = Extras {}
 }
 
-priv fn bad(why: str) -> BadModel { BadModel { why: why.clone() } }
+fn bad(why: str) -> BadModel { BadModel { why: why.clone() } }
 
 /// The file's JSON and its binary part.
 fn chunks(file: [u8]) -> ([u8], [u8]) fails { BadModel } {
@@ -132,7 +137,7 @@ fn chunks(file: [u8]) -> ([u8], [u8]) fails { BadModel } {
 @derive(Copy)
 struct Numbers { at: u64, step: u64, count: u64, wide: u64, component: u32 }
 
-priv fn numbers(g: Gltf, bin: [u8], index: u64) -> Numbers fails { BadModel } {
+fn numbers(g: Gltf, bin: [u8], index: u64) -> Numbers fails { BadModel } {
     if index >= g.accessors.len() { fail bad("The file points at missing data") }
     let a = g.accessors[index]
     let wide: u64 = match a.shape { "SCALAR" => 1, "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, "MAT4" => 16, _ => 0 }
@@ -146,12 +151,12 @@ priv fn numbers(g: Gltf, bin: [u8], index: u64) -> Numbers fails { BadModel } {
     if a.count == 0 || a.offset + (a.count - 1) * step + wide * each > v.length || v.offset + v.length > bin.len() { fail bad("The file points outside itself") }
     Numbers { at: v.offset + a.offset, step, count: a.count, wide, component: a.component }
 }
-priv fn whole(n: Numbers, bin: [u8], i: u64, k: u64) -> u32 {
+fn whole(n: Numbers, bin: [u8], i: u64, k: u64) -> u32 {
     let at = n.at + i * n.step
     match n.component { 5121 => bin[at + k].to_u32(), 5123 => std.bytes.load_u16_le(bin, at + k * 2).to_u32(), _ => std.bytes.load_u32_le(bin, at + k * 4) }
 }
 /// Whole numbers stand for 0 to 1.
-priv fn part(n: Numbers, bin: [u8], i: u64, k: u64) -> f32 {
+fn part(n: Numbers, bin: [u8], i: u64, k: u64) -> f32 {
     let v = whole(n, bin, i, k)
     match n.component { 5121 => v.to_f32() / 255.0, 5123 => v.to_f32() / 65535.0, _ => std.f32.from_bits(v) }
 }
@@ -394,6 +399,7 @@ fn assemble(g: Gltf, text: [u8], bin: [u8], move pictures: Vec<paint.Bitmap>, an
         out.rig = .Some(move own)
     } else { out.bounds = bounds(out.parts, gfx.Pose {}) }
     out.pictures = move pictures
+    if animated && g.extensions.cloth is .Some(entry) { motion.garment = .Some(read_cloth(g, bin, entry, motion.joints.len(), out.parts)?) }
     if g.extensions.spots is .Some(s) {
         for one in s.grids { if !one.is_valid() { fail bad("The model's light can't be read") } }
         out.light = s.grids.clone()

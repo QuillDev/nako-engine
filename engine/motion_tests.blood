@@ -172,3 +172,39 @@ test "a bound point follows its parent around an arc when playing, looping or bl
     let adjusted = a.pose(start, .None, 0.0, [Adjustment { node, turn: turn_y(90.0) }]) ?? { assert false; return }
     assert alike(apply(adjusted.joints[0], p), v3(0.0, 0.0, -1.0))
 }
+
+test "a hanging edge follows its pin without stretching when the model turns and zooms" {
+    let pin = Guide { at: V3 {}, bones: [1; 4], weights: [1.0, 0.0, 0.0, 0.0], pull: -1.0 }
+    let c = Cloth {
+        root: 0, drag: 8.0, gravity: v3(0.0, -9.8, 0.0), iterations: 3
+        guides: [pin, Guide { at: v3(0.25, 0.0, 0.0), pull: 0.0, ..pin }]
+        threads: [Thread { a: 0, b: 1, length: 0.25, give: 0.0 }]
+    }
+    let d = Drape {}
+    let root = transform(v3(2.0, 1.0, 0.0), turn_y(60.0), v3(2.0, 2.0, 2.0))
+    for i in 0..90u64 {
+        let lift = std.f32.min(0.4, i.to_f32() * 0.01)
+        let shift = IDENTITY
+        shift[13] = lift
+        let pose = gfx.Pose { joints: [root, multiply(root, shift)] }
+        assert c.step(mut d, pose, 1.0 / 60.0)
+        assert alike(d.points[0], v3(0.0, lift, 0.0))
+        assert std.f32.abs(d.points[1].sub(d.points[0]).length() - 0.25) < 0.001
+    }
+    assert alike(d.points[1], v3(0.0, 0.15, 0.0))
+}
+
+test "a moving capsule pushes loose cloth out, even from its centre line" {
+    let c = Cloth {
+        root: 0, drag: 8.0, gravity: V3 {}, iterations: 2
+        guides: [Guide { at: V3 {}, bones: [0; 4], weights: [1.0, 0.0, 0.0, 0.0], pull: 0.0 }]
+        bumpers: [Bumper { joint: 1, a: UP, b: UP.times(-1.0), radius: 0.2 }]
+    }
+    let d = Drape {}
+    assert c.step(mut d, gfx.Pose { joints: [IDENTITY, IDENTITY] }, 1.0 / 120.0)
+    let away = d.points[0].unit()
+    assert std.f32.abs(away.y) < 0.001 && std.f32.abs(d.points[0].length() - 0.2) < 0.001
+    let moving = transform(away.times(0.3), NO_TURN, v3(1.0, 1.0, 1.0))
+    assert c.step(mut d, gfx.Pose { joints: [IDENTITY, moving] }, 1.0 / 120.0)
+    assert d.points[0].dot(away) >= 0.499
+}

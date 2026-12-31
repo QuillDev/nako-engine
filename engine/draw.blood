@@ -31,7 +31,7 @@ pub fn cube() -> gfx.Mesh {
     m
 }
 
-priv fn corner(m: gfx.Mesh, i: u64) -> V3 { let p = m.points[m.indices[i].to_u64()].pos; v3(p[0], p[1], p[2]) }
+fn corner(m: gfx.Mesh, i: u64) -> V3 { let p = m.points[m.indices[i].to_u64()].pos; v3(p[0], p[1], p[2]) }
 
 /// Splits a model into what the editor keeps and what goes to the renderer, or nothing when the slots run out.
 pub fn Model.place(move m: Model, name: str, mesh: u64, picture: u64, collision: bool = true) -> Option<(Loaded, Vec<gfx.Mesh>, Vec<paint.Bitmap>)> {
@@ -94,6 +94,11 @@ fn World.ground(w: World, index: Index, models: [Loaded], at: V3) -> Option<f32>
 /// `acting` is the one object that moves by itself, and how it stands. Every other person stands still.
 /// The cubes are the crowd at `CUBES`, which `Index.changes` keeps up to date.
 pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, preview: Option<Object> = .None, now: Option<Air> = .None, shadow: Option<ShadowStyle> = .None) -> gfx.Scene {
+    let (scene, _) = w.compose(index, models, camera, width, height, background, acting, preview, now, shadow)
+    move scene
+}
+fn World.compose(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, preview: Option<Object>, now: Option<Air>, shadow: Option<ShadowStyle>) -> (gfx.Scene, Option<u64>) {
+    let actor: Option<u64> = .None
     let air = now ?? w.air(.None)
     let sun = if w.shadows { air.sun } else { v3(0.45, 0.8, 0.6).unit() }
     let people: Vec<(u64, u64)> = []
@@ -126,7 +131,7 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
         let place = transform(o.at, o.rotation(), o.size)
         let pose: Option<u64> = .None
         if one.rig.is_some() {
-            if acting is .Some(a) && a.0 == at { out.poses.push(a.1.clone()); pose = .Some(out.poses.len() - 1) }
+            if acting is .Some(a) && a.0 == at { out.poses.push(a.1.clone()); pose = .Some(out.poses.len() - 1); actor = pose }
             else {
                 if still[i].is_none() { out.poses.push(one.still.clone()); still[i] = .Some(out.poses.len() - 1) }
                 pose = still[i]
@@ -220,5 +225,5 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
     let order = [(glass[i].0.to_bits(), i) for i in 0..glass.len()]
     order.sort()
     for i in 0..order.len() { out.draws.push(glass[order[order.len() - 1 - i].1].1) }
-    out
+    (move out, actor)
 }

@@ -90,6 +90,7 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
     if !saved.is_empty() && !r.offer_text(p, saved) { keeper.set_aside() }
     let port = p.viewport(p.width, p.height)
     let released = false
+    let draping = engine.Draping {}
     let paused = false
     let wait = false
     let last = std.perf.now_ns()
@@ -115,8 +116,8 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
         if w == 0 || h == 0 { wait = true; continue }
         port = p.viewport(w, h)
         let now = std.perf.now_ns()
+        let seconds = if paused { 0.0f32 } else { std.f32.min(0.05, (now - last).to_f32() * 0.000000001) }
         if !paused {
-            let seconds = std.f32.min(0.05, (now - last).to_f32() * 0.000000001)
             r.send(p, engine.Signal { phase: .Tick, seconds })
             if r.wants_save() || keeper.is_due(seconds) { keeper.keep(r.save_text(p)) }
         }
@@ -131,7 +132,9 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
         // A graphics card holds each frame it shows until the screen is ready for it.
         let paced = false
         if r.dirty {
-            let f = b.frame(p, r, port) ?? return 4
+            let f = b.draped(p, r, port, mut draping, seconds) ?? return 4
+            let updates = std.mem.take(mut draping.uploads)
+            for (at, mesh) in move updates { if !win.mesh(at, move mesh) { return 3 } }
             let shown = win.present(f)
             r.dirty = shown.is_none()
             paced = shown.is_some() && shown != .Some(.Cpu)
