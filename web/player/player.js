@@ -10,6 +10,7 @@ async function unpack(text) {
 function failed() { document.body.textContent = 'Could not play this project. Check the files and WebGL 2 support.' }
 async function play() {
   let request, last, retries = 0, redraw = true, visible = true, lost = false, pointer = null
+  let loading = document.getElementById('loading')
   const [wasm, data] = await Promise.all([unpack('@wasm@'), unpack('@bundle@')])
   const env = webgl(canvas, () => e.memory, () => { lost = false; resume() })
   const { instance } = await WebAssembly.instantiate(wasm, { env })
@@ -73,7 +74,10 @@ async function play() {
     syncMouse()
     redraw = !result
     if (!result && ++retries > 2) { lost = true; failed(); return }
-    if (result) retries = 0
+    if (result) {
+      retries = 0
+      if (loading) { loading.remove(); loading = null }
+    }
     played += seconds
     if (e.nako_wants_save(at) || every > 0 && played >= every) keep()
     mixer?.pump()
