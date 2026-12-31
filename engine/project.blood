@@ -127,6 +127,8 @@ pub struct Edit {
     pub id: str = "", pub enabled: Option<bool> = .None, pub visible: Option<bool> = .None, pub box: Option<str> = .None, pub image: Option<str> = .None, pub text: Option<str> = .None
     pub x: Option<f32> = .None, pub y: Option<f32> = .None, pub dx: f32 = 0.0, pub dy: f32 = 0.0
     pub play: Option<Playback> = .None, pub slide: Option<SlideIn> = .None, pub focus: f32 = 0.0
+    /// Play a sound once, with or without a layer change. `loud` goes from silent to full volume.
+    pub sound: str = "", pub loud: f32 = 1.0
     /// With `id` naming a sprite or standing drawing, the clip it changes to.
     pub clip: str = ""
     /// With `id` naming a sprite or standing drawing, the stage it enters.
@@ -173,6 +175,7 @@ pub fn Scene.sprite(s: Scene, id: str) -> Option<(u64, u64)> {
 
 fn Scene.check_edits(s: Scene, edits: [Edit], p: Project) fails { BadProject } {
     for e in edits {
+        if !e.sound.is_empty() && !(e.loud >= 0.0 && e.loud <= 1.0) { fail problem("${s.id}: expected loud from 0 to 1 for ${e.sound}") }
         if e.until is .Some(h) && (!is_hour(h) || p.clock.is_none()) { fail problem("${s.id}: cannot skip to hour $h") }
         if e.until.is_some() || e.save || e.reset || !e.copy.is_empty() { continue }
         if !e.count.is_empty() {
@@ -187,6 +190,7 @@ fn Scene.check_edits(s: Scene, edits: [Edit], p: Project) fails { BadProject } {
             if !(s.drawing(e.id) is .Some(a) && a.clip(e.clip).is_some()) { fail problem("${s.id}: unknown clip ${e.clip} of ${e.id}") }
             continue
         }
+        if !e.sound.is_empty() && e.id.is_empty() { continue }
         let i = s.layer(e.id) ?? fail problem("${s.id}: unknown layer ${e.id}")
         if (e.box ?? "") != "" && !s.layers[i].has_size() { fail problem("${e.id}: a box needs a size") }
         if e.slide is .Some(t) && t.seconds <= 0.0 { fail problem("${e.id}: slide needs a duration") }

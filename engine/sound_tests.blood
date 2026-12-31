@@ -72,3 +72,41 @@ test "a stereo WAV becomes one channel, and another rate is refused" {
     assert Clip.read("x", stereo(48000)) is .Some(c) && c.pcm == [200, 6]
     assert Clip.read("x", stereo(44100)).is_none() && Clip.read("x", [1, 2, 3]).is_none()
 }
+
+test "a click and the text it reveals on arrival each sound once at the chosen volume" {
+    let p = Project.load("""
+    {"width":40,"height":20,"start":"a","scenes":[
+      {"id":"a","layers":[{"id":"button","w":20,"h":20}],
+       "events":[{"on":"Click","target":"button","scene":"b","set":[{"sound":"tap","loud":0.5}]}]},
+      {"id":"b","layers":[{"id":"label"}],"states":[{"id":"ready","set":[
+        {"id":"label","text":"OK","sound":"pop"},{"sound":"tap","loud":0}]}]}]}
+    """) ?? { assert false; return }
+    let r = p.begin()
+    r.send(p, Signal { phase: .Down })
+    assert r.sounds.is_empty()
+    r.send(p, Signal { phase: .Up })
+    assert r.places[0].text == "OK" && r.sounds.len() == 2
+    let m = Mixer.new()
+    m.obey(.Clip { clip: steady("tap", 2) })
+    m.obey(.Clip { clip: steady("pop", 1) })
+    for sound in std.mem.take(mut r.sounds) { m.obey(sound.once(Camera {})) }
+    let out = m.mix(3)
+    assert is_near(heard_at(out, 0), 16970) && heard_at(out, 0) == heard_at(out, 1)
+    assert is_near(heard_at(out, 2), 5657) && heard_at(out, 4) == 0
+    r.advance(p, 0.5)
+    assert r.sounds.is_empty() && m.is_silent()
+}
+
+test "an unused key binding still needs a known sound and valid volume" {
+    let text = """
+    {"width":40,"height":20,"start":"a","scenes":[{"id":"a","layers":[],
+      "events":[{"on":"KeyDown","key":"x","set":[{"sound":"tap","loud":0.5}]}]}]}
+    """
+    let p = Project.load(text) ?? { assert false; return }
+    let b = Library {}
+    let data = Uploads {}
+    assert (try b.bind(p, mut data)).is_err()
+    b.sound(mut data, "tap", stereo(48000)) ?? { assert false; return }
+    b.bind(p, mut data) ?? { assert false; return }
+    for bad in ["-0.1", "1.1"] { assert (try Project.load(text.replace("0.5", bad))).is_err() }
+}

@@ -89,9 +89,16 @@ fn Player.place(mut r: Player, p: Project) {
     while i > 0 { i -= 1; if !s.layers[i].around.is_empty() { r.layout.wrap(s, i) } }
     r.dirty = true
 }
+const MOST_SOUNDS: u64 = 8
+fn Player.cue(mut r: Player, sound: str, loud: f32) {
+    if loud > 0.0 && r.sounds.len() < MOST_SOUNDS {
+        r.sounds.push(Sound { sound: sound.clone(), reach: 0.0, loud })
+    }
+}
 fn Player.edit(mut r: Player, p: Project, edits: [Edit]) {
     let s = p.scenes[r.scene]
     for e in edits {
+        if !e.sound.is_empty() { r.cue(e.sound, e.loud) }
         if e.until is .Some(hour) { r.skip_to(p, hour) }
         if e.save { r.keeps = true }
         if e.reset { r.tuned.clear(); r.dirty = true }
