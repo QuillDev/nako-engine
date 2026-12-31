@@ -51,12 +51,13 @@ A layer with `view:{world,actor,...}` places a live 3D world at `x,y,w,h`. Use m
 
 ### Optional cloth
 
-For an animated actor, put `NAKO_cloth` in the GLB's top-level `extensions` and list it in `extensionsUsed`. Keep the usual skin as the fallback for still instances and reduced motion. The simulation uses metres in bind space, relative to the uniformly scaled `root` joint. Use the model's joint order and triangle part order. Set `gravity:{x,y,z}`, `drag` per second and `iterations` (1 to 32 passes per 120 Hz step). Optional `bumpers` are joint-driven capsules: `{joint,a:{x,y,z},b:{x,y,z},radius}`. There is no cloth self-collision.
+For an animated actor, put `NAKO_cloth` in the GLB's top-level `extensions` and list it in `extensionsUsed`. Keep the usual skin as the fallback for still instances and reduced motion. The simulation uses metres in bind space, relative to the uniformly scaled `root` joint. Use the model's joint order and triangle part order. Set `gravity:{x,y,z}`, `drag` per second and `iterations` (1 to 32 constraint passes per step). `substeps` (1 to 8, default 1) multiplies the 120 Hz simulation rate for stiffer fabric at higher cost. Optional `bumpers` are joint-driven capsules: `{joint,a:{x,y,z},b:{x,y,z},radius}`. Optional `friction` is a nonnegative coefficient of sliding resistance at body and cloth contacts, zero by default.
 
 The following fields reference binary accessors. Indices are unsigned integers, all other values are floats.
 
 * `points` (VEC4) holds cage positions and attraction to the skin in s⁻². Negative pins the point, zero lets it hang. `joints` and `weights` are VEC4s per point. Weights sum to one.
-* `links` (VEC2) pairs cage indices. `compliance` (SCALAR) gives each pair's softness, zero for a fixed length. Include diagonals for shear and softer links across folds for bending.
+* `links` (VEC2) pairs cage indices. `compliance` (SCALAR) gives each pair's softness, zero for a fixed length. Optional `lengths` (SCALAR) gives each link’s unstretched length in metres, for example from a flat pattern. Without it the starting positions set the lengths. Include diagonals for shear and softer links across folds for bending.
+* For self-contact, supply `faces` (VEC3 of cage indices per triangle) and a positive `thickness` in metres. Start without intersections and use a thickness smaller than the narrowest triangle altitude. Points resist crossing nearby faces, not edge against edge. Use more substeps for fast motion or fine folds.
 * `indices` and `influence` (SCALAR) map cage displacements to the detailed surface. `ends` (SCALAR) gives each row's exclusive end in those arrays, starting the first row at zero. Row weights sum to one. For a one-to-one map use consecutive indices, weights of one and ends starting at one.
 * `panels` lists `{part,rows,smooth}`. `part` is the zero-based part number. `rows` references one SCALAR row index per mesh vertex. Reuse a row across a seam to share motion and normals. Set `smooth:false` to keep original normals on trim.
 

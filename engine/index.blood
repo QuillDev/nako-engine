@@ -50,8 +50,18 @@ priv fn box_of(models: [Loaded], o: Object) -> Aabb {
 }
 
 pub fn Index.new(w: World, models: [Loaded]) -> Index {
-    let n = w.objects.len()
-    let out = Index { boxes: [box_of(models, o) for o in w.objects], spot: Vec.filled(n, NONE), place: Vec.filled(n, 0) }
+    let out = Index.from_boxes([box_of(models, o) for o in w.objects])
+    for i in out.order {
+        let at = i.to_u64()
+        if w.objects[at].model.is_empty() || find(models, w.objects[at].model).is_none() { out.spot[at] = out.cubes.len().to_u32(); out.cubes.push(i) }
+    }
+    for i in 0..out.boxes.len() { if out.spot[i] == NONE { out.models.push(i) } }
+    out
+}
+
+fn Index.from_boxes(move boxes: Vec<Aabb>) -> Index {
+    let n = boxes.len()
+    let out = Index { boxes: move boxes, spot: Vec.filled(n, NONE), place: Vec.filled(n, 0) }
     if n == 0 { return out }
     let all = out.boxes[0]
     for b in out.boxes { all = both(all, b) }
@@ -67,9 +77,7 @@ pub fn Index.new(w: World, models: [Loaded]) -> Index {
         let at = i.to_u64()
         out.place[at] = out.order.len().to_u32()
         out.order.push(i)
-        if w.objects[at].model.is_empty() || find(models, w.objects[at].model).is_none() { out.spot[at] = out.cubes.len().to_u32(); out.cubes.push(i) }
     }
-    for i in 0..n { if out.spot[i] == NONE { out.models.push(i) } }
     let below = n
     while below > 1 || out.levels.is_empty() {
         let count = (below + FAN - 1) / FAN
@@ -106,8 +114,16 @@ pub fn Index.touch(mut x: Index, w: World, models: [Loaded], i: u64) {
 /// Every object whose box touches this one.
 pub fn Index.near(x: Index, b: Aabb) -> Vec<u64> {
     let out: Vec<u64> = []
-    if x.boxes.is_empty() { return out }
-    let left: Vec<(u64, u64)> = [(x.levels.len(), 0)]
+    let stack: Vec<(u64, u64)> = []
+    x.query(b, mut stack, mut out)
+    out
+}
+
+/// Reuse the traversal buffers for repeated queries against a single index.
+fn Index.query(x: Index, b: Aabb, mut left: Vec<(u64, u64)>, mut out: Vec<u64>) {
+    out.clear()
+    if x.boxes.is_empty() { return }
+    left.push((x.levels.len(), 0))
     while !left.is_empty() {
         let (level, i) = left.pop() ?? break
         if !touches(x.part(level, i), b) { continue }
@@ -115,7 +131,6 @@ pub fn Index.near(x: Index, b: Aabb) -> Vec<u64> {
         let below = if level == 1 { x.order.len() } else { x.levels[level - 2].len() }
         for k in i * FAN..std.num.min((i + 1) * FAN, below) { left.push((level - 1, k)) }
     }
-    out
 }
 
 /// The closest object the ray enters.

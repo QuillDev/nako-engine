@@ -10,6 +10,7 @@ struct Thread { a: u64, b: u64, length: f32, give: f32 }
 struct Bumper { joint: u64, a: V3, b: V3, radius: f32 }
 struct Cloth {
     root: u64, gravity: V3, drag: f32, iterations: u64
+    substeps: u64 = 1, thickness: f32 = 0.0, friction: f32 = 0.0, faces: Vec<[u64; 3]> = []
     guides: Vec<Guide> = [], threads: Vec<Thread> = [], bumpers: Vec<Bumper> = []
 }
 struct Drape {
@@ -60,12 +61,13 @@ fn Cloth.relax(c: Cloth, mut d: Drape, elapsed: f32, reverse: bool) {
         if right { d.points[t.b] = b.sub(by) }
     }
 }
-fn Cloth.clear_body(c: Cloth, mut d: Drape, next: [Bumper], fraction: f32) {
+fn Cloth.clear_body(c: Cloth, mut d: Drape, next: [Bumper], fraction: f32, before: [V3], interval: f32) {
     for j in 0..next.len() {
         let (old, new) = (d.bumpers[j], next[j])
         let a = old.a.add(new.a.sub(old.a).times(fraction))
         let b = old.b.add(new.b.sub(old.b).times(fraction))
         let radius = new.radius
+        let bounds = both(Aabb { min: a, max: a }, Aabb { min: b, max: b }).grown(radius)
         // Exactly on the axis, any perpendicular clears the capsule.
         let axis = b.sub(a).unit()
         let sideways = axis.cross(UP).unit()
@@ -73,11 +75,20 @@ fn Cloth.clear_body(c: Cloth, mut d: Drape, next: [Bumper], fraction: f32) {
         for i in 0..d.points.len() {
             if c.guides[i].pull < 0.0 { continue }
             let p = d.points[i]
-            let off = p.sub(on_edge(p, a, b))
+            if !touches(bounds, Aabb { min: p, max: p }) { continue }
+            let near = on_edge(p, a, b)
+            let off = p.sub(near)
             let sq = off.dot(off)
             if sq < radius * radius {
                 let direction = if sq > 0.0000000001 { off.times(1.0 / std.f32.sqrt(sq)) } else { fallback }
-                d.points[i] = p.add(direction.times(radius)).sub(off)
+                let by = direction.times(radius).sub(off)
+                if c.friction > 0.0 {
+                    let t = near.sub(a).dot(axis) / std.f32.max(b.sub(a).length(), 0.000001)
+                    let motion = new.a.sub(old.a).times(1.0 - t).add(new.b.sub(old.b).times(t))
+                    let slip = p.sub(before[i]).sub(motion.times(interval))
+                    by = by.sub(resistance(slip, direction, c.friction * by.length()))
+                }
+                d.points[i] = p.add(by)
             }
         }
     }
@@ -96,9 +107,9 @@ fn Cloth.step(c: Cloth, mut d: Drape, pose: gfx.Pose, seconds: f32) -> bool {
         d.tension = Vec.filled(c.threads.len(), 0.0)
     }
     // Fractional substeps carry across draws. A display running just below
-    // 120 Hz must not double the number of constraint passes per second.
-    let h = 1.0f32 / 120.0
-    let dt = std.f32.clamp(seconds, 0.0, 8.0 * h)
+    // the simulation rate must not double the number of constraint passes per second.
+    let h = 1.0f32 / (120.0 * c.substeps.to_f32())
+    let dt = std.f32.clamp(seconds, 0.0, 8.0 / 120.0)
     if dt <= 0.0 { return true }
     let prior = d.remainder
     let count = ((dt + prior) / h).to_u64()
@@ -116,9 +127,11 @@ fn Cloth.step(c: Cloth, mut d: Drape, pose: gfx.Pose, seconds: f32) -> bool {
             d.points[i] = if pull < 0.0 { aim } else { aim.add(free.sub(aim).times(1.0 / (1.0 + pull * h * h))) }
         }
         for j in 0..d.tension.len() { d.tension[j] = 0.0 }
+        let folds = c.contacts(before, d.points)
         for pass in 0..c.iterations {
             c.relax(mut d, h, pass % 2 != 0)
-            c.clear_body(mut d, hits, fraction)
+            for fold in folds { fold.separate(mut d.points, before, c.thickness, c.friction) }
+            c.clear_body(mut d, hits, fraction, before, std.f32.min(fraction, h / dt))
         }
         for i in 0..targets.len() { d.velocity[i] = d.points[i].sub(before[i]).times(1.0 / h) }
     }

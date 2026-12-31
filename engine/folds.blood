@@ -1,0 +1,75 @@
+/// Point against triangle contacts on a deforming cage. Keep the side and the
+/// material coordinates of the contact for all iterations of one substep.
+namespace engine
+
+struct Fold { ids: [u64; 4], weights: [f32; 4], share: [f32; 4], normal: V3 }
+
+fn resistance(slip: V3, normal: V3, limit: f32) -> V3 {
+    let along = slip.sub(normal.times(slip.dot(normal)))
+    along.times(std.f32.min(1.0, limit / std.f32.max(along.length(), 0.0000001)))
+}
+
+priv fn Fold.offset(f: Fold, points: [V3]) -> V3 {
+    let v = points[f.ids[0]]
+    for i in 1..4u64 { v = v.add(points[f.ids[i]].times(f.weights[i])) }
+    v
+}
+
+fn Fold.separate(f: Fold, mut points: Vec<V3>, before: [V3], thickness: f32, friction: f32) {
+    let offset = f.offset(points)
+    let depth = thickness - offset.dot(f.normal)
+    if depth <= 0.0 { return }
+    let by = f.normal.times(depth)
+    if friction > 0.0 { by = by.sub(resistance(offset.sub(f.offset(before)), f.normal, friction * depth)) }
+    for i in 0..4u64 {
+        let j = f.ids[i]
+        points[j] = points[j].add(by.times(f.share[i]))
+    }
+}
+
+fn Cloth.contacts(c: Cloth, before: [V3], predicted: [V3]) -> Vec<Fold> {
+    let folds: Vec<Fold> = []
+    if c.faces.is_empty() { return folds }
+    let boxes: Vec<Aabb> = Vec.with_capacity(before.len())
+    for i in 0..before.len() {
+        let a = before[i]
+        let b = predicted[i]
+        boxes.push(both(Aabb { min: a, max: a }, Aabb { min: b, max: b }))
+    }
+    let index = Index.from_boxes(move boxes)
+    let stack: Vec<(u64, u64)> = []
+    let candidates: Vec<u64> = []
+    for face in c.faces {
+        let tri = Tri { a: before[face[0]], b: before[face[1]], c: before[face[2]] }
+        let box = both(both(index.boxes[face[0]], index.boxes[face[1]]), index.boxes[face[2]])
+        let u = tri.b.sub(tri.a)
+        let v = tri.c.sub(tri.a)
+        let cross = u.cross(v)
+        let denom = cross.dot(cross)
+        if denom < 1.0e-12 { continue }
+        index.query(box.grown(c.thickness), mut stack, mut candidates)
+        for p in candidates {
+            if p == face[0] || p == face[1] || p == face[2] { continue }
+            let near = tri.closest(before[p])
+            let off = before[p].sub(near)
+            let normal = if off.dot(off) > 1.0e-12 { off.unit() } else { cross.unit() }
+            let q = near.sub(tri.a)
+            let b = q.cross(v).dot(cross) / denom
+            let third = u.cross(q).dot(cross) / denom
+            let weights = [1.0f32, third + b - 1.0, 0.0 - b, 0.0 - third]
+            let f = Fold { ids: [p, face[0], face[1], face[2]], weights, share: weights, normal }
+            if f.offset(predicted).dot(normal) > c.thickness && off.dot(off) > c.thickness * c.thickness { continue }
+            // Pinned points carry no correction. For equal masses, divide by
+            // the sum of squared gradients so the two sides meet exactly once.
+            let total = 0.0f32
+            for i in 0..4u64 {
+                if c.guides[f.ids[i]].pull < 0.0 { f.share[i] = 0.0 }
+                total += f.share[i] * f.share[i]
+            }
+            if total < 0.000001 { continue }
+            for i in 0..4u64 { f.share[i] = f.share[i] / total }
+            folds.push(move f)
+        }
+    }
+    folds
+}
