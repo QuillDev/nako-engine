@@ -29,14 +29,20 @@ fn Animations.live(a: Animations, v: View, playing: Playing, reaction: Reaction)
     if !v.sway.is_empty() && a.node(v.sway) is .Some(node) { turns.push(Adjustment { node, turn: turn_xyz(v3(0.0, 0.0, reaction.turn.z)) }) }
     a.pose(from, to, reaction.mix, turns)
 }
-fn Library.world(b: Library, p: Project, v: View, r: Player, w: u32, h: u32) -> Option<gfx.Scene> {
+fn Library.world(b: Library, p: Project, v: View, r: Player, w: u32, h: u32, mut d: Draping, seconds: f32) -> Option<gfx.Scene> {
     let .Some(c) = b.casts[r.scene] else { return .None }
     let acting: Option<(u64, gfx.Pose)> = if c.actor is .Some((i, m)) && r.playing is .Some(a) {
         .Some((i, b.motion[m].live(v, a, r.reaction)?))
     } else { .None }
     let camera = if v.first_person.is_some() { r.eye } else { v.camera(r.gaze) }
     let air = v.world.air(if p.clock is .Some(k) { .Some(k.seen(r.world.now.hour)) } else { .None })
-    let world = v.world.scene(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air), .Some(r.shadow(v.world)))
+    let (world, actor) = v.world.compose(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air), .Some(r.shadow(v.world)))
+    if seconds >= 0.0 && !r.reduced && actor is .Some(j) && c.actor is .Some((_, m)) && r.playing is .Some(a) && b.motion[m].garment is .Some(g) {
+        if d.scene != r.scene || d.model != m || d.clip != a.track.clip {
+            d = Draping { scene: r.scene, model: m, clip: a.track.clip.clone() }
+        }
+        if g.cloth.step(mut d.state, world.poses[j], seconds) { g.wrap(mut d, mut world, j, b.models[m]) }
+    }
     if air.sky.is_none() { world.background = [0.0; 4] }
     v.stand_in(mut world, c.cards, r.cast(), camera, air, r.shadow(v.world).long)
     world.smooth = v.smooth
@@ -91,6 +97,13 @@ fn Library.label(b: Library, port: Viewport, mut f: gfx.Frame, font: BitmapFont,
 }
 
 pub fn Library.frame(b: Library, p: Project, r: Player, port: Viewport) -> Option<gfx.Frame> {
+    let d = Draping {}
+    b.draped(p, r, port, mut d, -1.0)
+}
+
+/// Upload `d.uploads` before presenting the frame. Hidden actors have no simulation history.
+pub fn Library.draped(b: Library, p: Project, r: Player, port: Viewport, mut d: Draping, seconds: f32) -> Option<gfx.Frame> {
+    d.uploads.clear()
     let s = p.scenes[r.scene]
     let f = gfx.Frame.new(port.w, port.h, 1.0)
     f.clear(0)
@@ -125,10 +138,11 @@ pub fn Library.frame(b: Library, p: Project, r: Player, port: Viewport) -> Optio
         if !b.tiled(port, mut f, l, b.grounds[r.scene][i], live.actors, pos.at, clip) { return .None }
         if l.view is .Some(v) {
             let k = if v.detail > 0.0 { std.f32.min(v.detail * port.scale, 5120.0 / std.f32.max(l.w, l.h)) } else { 1.0 }
-            let scene = b.world(p, v, r, std.f32.round(l.w * k).to_u32(), std.f32.round(l.h * k).to_u32())?
+            let scene = b.world(p, v, r, std.f32.round(l.w * k).to_u32(), std.f32.round(l.h * k).to_u32(), mut d, seconds)?
             if !f.scene(move scene) || !port.quad(mut f, gfx.SCENE, rect, clip, full, l.color) { return .None }
         }
         if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.filled(p, live.text), Point { x: pos.at.x + l.pad.x, y: pos.at.y + l.pad.y }, clip, color) { return .None }
     }
+    if d.uploads.is_empty() && !d.state.points.is_empty() { d = Draping {} }
     .Some(move f)
 }
