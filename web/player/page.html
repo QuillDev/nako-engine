@@ -6,8 +6,22 @@
 <style>
   body { margin: 0; background: black; color: white; height: 100dvh; display: grid; place-items: center; overflow: hidden }
   canvas { width: min(100vw, @width@ * 100dvh / @height@); image-rendering: pixelated; touch-action: none; cursor: pointer }
+  #loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: min(28px, 6dvh); background: @background@; color: @color@; cursor: wait; font: 1rem system-ui }
+  #loading img { max-width: min(60vw, 336px); max-height: 50dvh; image-rendering: pixelated }
+  @media (prefers-reduced-motion: no-preference) {
+    #loading span { width: min(36vw, 144px); height: 4px; overflow: hidden; background: color-mix(in srgb, currentColor 24%, transparent) }
+    #loading span::before { content: ""; display: block; width: 33.333%; height: 100%; background: currentColor; animation: slide 900ms ease-in-out infinite alternate }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #loading span::before { content: "Loading…" }
+  }
+  @keyframes slide { to { transform: translateX(200%) } }
 </style>
 <canvas width="@width@" height="@height@" aria-label="@title@"></canvas>
+<div id="loading" role="progressbar" aria-label="Loading @title@">
+  @logo@
+  <span></span>
+</div>
 <script type="module">
 @renderer@
 @guard@

@@ -24,6 +24,8 @@ build/editor --play DIR
 
 `--check-project` resolves ids, loads the registry, checks clip ranges and font coverage, then composes the first frame without opening a window. `--trace` also prints one JSON snapshot after each input, including the active scene and state, layer values and positions, camera, animation and turns. No renderer is started. Add `--reduced` to any native command for reduced motion. The browser package contains every registry entry, not just the starting scene. Only package trusted folders with assets meant to ship.
 
+The browser player shows a moving bar until the first frame, or “Loading…” with reduced motion. To customize it, add `"loading": {"image":"ui.brand.logo", "background":"#101020", "color":"#ffaabb"}` to `project.json`. All three fields are optional. Use a small registered PNG or JPEG texture: the packer embeds it in the page so it appears before the game downloads.
+
 For the example above, this `inputs.json` visits `a`, `b`, then `a`:
 
 ```json
