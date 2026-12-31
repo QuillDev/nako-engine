@@ -47,8 +47,9 @@ fn passes(from: f32, to: f32, at: f32) -> bool {
     if to == from { false } else if to > from { at > from && at <= to } else { at > from || at <= to }
 }
 /// World time goes on by `dt` seconds. Returns whether any stage changed.
-fn Entities.pass(mut w: Entities, p: Project, dt: f32) -> bool {
+fn Entities.pass(mut w: Entities, p: Project, dt: f32, stopped: bool = false) -> bool {
     let .Some(c) = p.clock else { return w.grow(p, dt, 0.0, 0.0) }
+    if stopped { return w.grow(p, dt, 0.0, 0.0) }
     let to = w.now.hour + dt * 24.0 / c.seconds
     w.go_to(p, dt, if to >= 24.0 { to - 24.0 } else { to })
 }

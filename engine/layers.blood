@@ -36,7 +36,7 @@ fn Library.world(b: Library, p: Project, v: View, r: Player, w: u32, h: u32) -> 
     } else { .None }
     let camera = v.camera(r.gaze)
     let air = v.world.air(if p.clock is .Some(k) { .Some(k.seen(r.world.now.hour)) } else { .None })
-    let world = v.world.scene(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air))
+    let world = v.world.scene(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air), .Some(r.shadow(v.world)))
     if air.sky.is_none() { world.background = [0.0; 4] }
     v.stand_in(mut world, c.cards, r.cast(), camera, air)
     world.smooth = v.smooth
@@ -109,6 +109,7 @@ pub fn Library.frame(b: Library, p: Project, r: Player, port: Viewport) -> Optio
         let color = l.color
         let part = clip
         if !l.meter.is_empty() && rect.w > 0.0 { part.w = std.f32.min(part.w, rect.x + rect.w * r.fullness(l.meter) - part.x) }
+        if l.slider is .Some(k) { part.w = std.f32.min(part.w, rect.x + rect.w * r.along(s, k) - part.x) }
         if p.box(live.box) is .Some(n) {
             if !port.box(mut f, p.boxes[n], rect, part) { return .None }
             color = p.boxes[n].color ?? color

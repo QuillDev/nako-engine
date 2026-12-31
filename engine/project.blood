@@ -42,8 +42,9 @@ pub struct Scene {
 pub struct Camera2 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub follow: str = "" }
 
 /// While a state `holds`, the world is paused: nobody walks, nothing grows and drawings stand still. Layers and the state's own timers go on.
+/// With `stops_clock` only the time of day stands still.
 @derive(std.Json)
-pub struct State { pub id: str, pub holds: bool = false, pub set: Vec<Edit> = [], pub events: Vec<Event> = [] }
+pub struct State { pub id: str, pub holds: bool = false, pub stops_clock: bool = false, pub set: Vec<Edit> = [], pub events: Vec<Event> = [] }
 
 @derive(Copy, std.Json)
 pub struct Area { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32, pub h: f32, pub ellipse: bool = false }
@@ -73,7 +74,7 @@ pub struct Layer {
     /// Screen-space crop. `beside` docks a panel to either side of another layer at the given gap.
     pub crop: Option<Area> = .None, pub beside: str = "", pub gap: f32 = 0.0
     /// It only shows while these hold. `meter` names a count, and shows as much of the box and picture from the left as that is full.
-    pub needs: Vec<Need> = [], pub meter: str = ""
+    pub needs: Vec<Need> = [], pub meter: str = "", pub slider: Option<Slider> = .None
     /// It only shows while there is a saved game to resume.
     pub saved: bool = false
 }
@@ -134,6 +135,8 @@ pub struct Edit {
     pub count: str = "", pub by: i64 = 0
     /// Skip to the next time it is this hour instead, as if the time had passed. `save` has the game saved.
     pub until: Option<f32> = .None, pub save: bool = false
+    /// Put this text on the clipboard instead, with numbers and settings filled in. `reset` puts back what sliders changed, except the hour.
+    pub copy: str = "", pub reset: bool = false
 }
 
 pub struct BadProject { pub why: str }
@@ -171,7 +174,7 @@ pub fn Scene.sprite(s: Scene, id: str) -> Option<(u64, u64)> {
 fn Scene.check_edits(s: Scene, edits: [Edit], p: Project) fails { BadProject } {
     for e in edits {
         if e.until is .Some(h) && (!is_hour(h) || p.clock.is_none()) { fail problem("${s.id}: cannot skip to hour $h") }
-        if e.until.is_some() || e.save { continue }
+        if e.until.is_some() || e.save || e.reset || !e.copy.is_empty() { continue }
         if !e.count.is_empty() {
             if !has_count(p.counts, e.count) { fail problem("${s.id}: unknown count ${e.count}") }
             continue
@@ -247,6 +250,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
             for id in l.around { if (s.layer(id) ?? 0) <= i { fail problem("${l.id}: expected later layer $id") } }
             if !l.box.is_empty() && !l.has_size() { fail problem("${l.id}: a box needs a size") }
             check_needs(p.counts, l.needs, l.id)?
+            if l.slider is .Some(k) { k.check(l, p.clock.is_some())? }
             if !l.meter.is_empty() && !has_count(p.counts, l.meter) { fail problem("${l.id}: unknown count ${l.meter}") }
             if l.w < 0.0 || l.h < 0.0 { fail problem("${l.id}: negative size") }
             if l.crop is .Some(c) && (c.ellipse || c.w <= 0.0 || c.h <= 0.0) { fail problem("${l.id}: invalid crop rectangle") }
@@ -263,6 +267,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
                 for a in v.stands { if s.sprite(a.sprite.id).is_some() { fail problem("${s.id}: duplicate drawing ${a.sprite.id}") } }
                 s.check_uses(v, p)?
                 v.world.check_hours(l.id, p.clock.is_some())?
+                if !v.world.shadow.is_valid() { fail problem("${l.id}: invalid shadow") }
                 if live || v.span < 0.0 || v.distance <= 0.05 || l.w < 1.0 || l.h < 1.0 || l.w > 16384.0 || l.h > 16384.0 || v.ease <= 0.0 || v.damping <= 0.0 || v.limit.x < 0.0 || v.limit.y < 0.0 || v.limit.z < 0.0 { fail problem("${l.id}: expected one valid world view") }
                 live = true
             }

@@ -60,6 +60,8 @@ pub struct World {
     pub lamps: Vec<Lamp> = []
     /// Whether things that bring no light of their own cast shadows from the sun.
     pub shadows: bool = false
+    /// How those shadows look, at every hour.
+    pub shadow: ShadowStyle = ShadowStyle {}
     /// Reuse distant sun shadows during small camera moves. Distant edges may shift in steps.
     pub anchor_distant_shadows: bool = false
     /// With sun shadows, let the nearest lamps light surfaces without baked lighting.

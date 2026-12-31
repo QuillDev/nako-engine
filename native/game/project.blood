@@ -113,6 +113,7 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
             if r.wants_save() || keeper.is_due(seconds) { keeper.keep(r.save_text(p)) }
         }
         last = now
+        if r.wants_copy() is .Some(text) { let _ = win.put_text(text) }
         for s in std.mem.take(mut r.sounds) { let _ = audio.send(s.once(engine.Camera {})) }
         // A graphics card holds each frame it shows until the screen is ready for it.
         let paced = false

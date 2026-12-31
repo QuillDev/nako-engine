@@ -94,7 +94,8 @@ fn Player.tick(mut r: Player, p: Project, dt: f32) {
     if !r.is_paused(s) { r.stroll(p, dt) }
     if !still {
         let before = r.world.now
-        if r.world.pass(p, dt) { r.show_sprites(); r.dirty = true }
+        let stopped = r.state < s.states.len() && s.states[r.state].stops_clock
+        if r.world.pass(p, dt, stopped) { r.show_sprites(); r.dirty = true }
         if r.sees_time(p, before) { r.dirty = true }
     }
     r.tread(p, dt)

@@ -100,6 +100,14 @@ A world's `hours` say how the light looks at certain hours, and it changes evenl
 
 A stage with `at` instead of `seconds` goes on to `next` at that hour. An edit with `until` skips to the next time it is that hour, with everything that happens on the way, and one with `save:true` saves the game. Together they make sleeping. See [Clock and Hour](engine/clock.blood).
 
+## Live settings
+
+A world's `shadow:{dark,soft,long,turn,hue,tint}` says how the sun's shadows look at every hour. Without it they look as they always did.
+
+A layer with a size and a `slider:{sets,least,most,step}` changes a setting while the game runs. Its box and picture show from the left up to where it is, so put a second layer behind it for the empty part. `sets` is `ShadowDark`, `ShadowSoft`, `ShadowLong`, `ShadowTurn`, `ShadowHue`, `ShadowTint` or `Hour`. The first six last for the run and aren't saved. `Hour` needs a `clock` and only moves the light: nothing grows on the way and the day stays the same.
+
+Text shows a setting where it has its name, as in `{ShadowDark}`. An edit with `copy` puts text on the clipboard, with the same names filled in, and one with `reset:true` puts back what the sliders changed, except the hour. A state with `stops_clock:true` keeps the hour still while everyone goes on walking. Linux windows can't copy yet. See [ShadowStyle and Slider](engine/settings.blood).
+
 ## Events
 
 The first `states` entry runs its `set` on arrival. An event applies `set` edits in order, then enters `state` (preserve layers and playback) or `scene` (fresh layers and clocks). Only explicit links change scenes. Edits name a layer by `id`; missing fields stay unchanged. Use `x,y` to place or `dx,dy` to move, `text` for dialogue, `image` to swap assets, `box` to restyle a panel, `visible` to reveal a group, `play` to start an animation. Local bindings take priority over scene bindings. For the same input and target the first matching binding wins.
