@@ -38,7 +38,7 @@ fn Library.world(b: Library, p: Project, v: View, r: Player, w: u32, h: u32) -> 
     let air = v.world.air(if p.clock is .Some(k) { .Some(k.seen(r.world.now.hour)) } else { .None })
     let world = v.world.scene(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air), .Some(r.shadow(v.world)))
     if air.sky.is_none() { world.background = [0.0; 4] }
-    v.stand_in(mut world, c.cards, r.cast(), camera, air)
+    v.stand_in(mut world, c.cards, r.cast(), camera, air, r.shadow(v.world).long)
     world.smooth = v.smooth
     .Some(move world)
 }

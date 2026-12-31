@@ -26,3 +26,20 @@ test "the sun's shadows fade towards an hour that has none" {
     let dark = [lamplit(hours, .Some(h)).shadow.dark for h in [6.0f32, 12.0, 18.0]]
     assert dark[0] == 1.0 && std.f32.abs(dark[1] - 0.5) < 0.001 && dark[2] == 0.0
 }
+
+/// Where the shadow of a point falls on level ground.
+priv fn falls(lamp: V3, p: V3, ground: f32) -> V3 { lamp.add(p.sub(lamp).times((lamp.y - ground) / (lamp.y - p.y))) }
+
+test "a drawing's shadow under a lamp runs from its feet away from the lamp, and never gets longer than it is tall" {
+    let at = v3(3.0, 1.0, -2.0)
+    // Under a high lamp it is as long as it would really be. Beside a low one it stops at its own height.
+    for (lamp, tall, long, length) in [(v3(1.0, 6.0, -2.0), 1.0f32, 1.0f32, 0.5f32), (v3(1.0, 3.1, -2.0), 1.9, 1.0, 1.9), (v3(1.0, 2.0, -2.0), 1.9, 1.0, 1.9), (v3(1.0, 3.1, -2.0), 1.9, 1.5, 2.85), (v3(2.5, 3.1, -2.0), 1.9, 1.0, 0.5)] {
+        let .Some(m) = leaning(lamp, at, 1.5, tall, long) else { assert false; return }
+        let (feet, top) = (falls(lamp, apply(m, V3 {}), at.y), falls(lamp, apply(m, v3(0.0, 1.0, 0.0)), at.y))
+        assert feet.sub(at).length() < 0.001
+        assert top.sub(at).sub(v3(length, 0.0, 0.0)).length() < 0.001
+        // High enough for the renderer to find it at the feet.
+        assert apply(m, V3 {}).y > at.y + (lamp.y - at.y) * 0.05
+    }
+    assert leaning(v3(1.0, 1.1, -2.0), at, 1.5, 1.9, 1.0).is_none()
+}
