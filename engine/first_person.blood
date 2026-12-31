@@ -37,8 +37,9 @@ fn Player.turn(mut r: Player, p: Project, dx: f32, dy: f32) {
     let s = p.scenes[r.scene]
     if !r.mouse_look() || r.is_paused(s) || dx == 0.0 && dy == 0.0 { return }
     let .Some(f) = s.first_person() else { return }
-    r.eye.yaw = nearest_angle(r.eye.yaw - dx * f.sensitivity)
-    r.eye.pitch = std.f32.clamp(r.eye.pitch + dy * f.sensitivity, 0.0 - STEEPEST, STEEPEST)
+    let sensitivity = f.sensitivity * (r.percent(.MouseSensitivity) / 100.0)
+    r.eye.yaw = nearest_angle(r.eye.yaw - dx * sensitivity)
+    r.eye.pitch = std.f32.clamp(r.eye.pitch + dy * sensitivity, 0.0 - STEEPEST, STEEPEST)
     r.dirty = true
     r.refocus(p)
 }

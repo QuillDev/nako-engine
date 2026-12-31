@@ -101,8 +101,9 @@ fn Player.place(mut r: Player, p: Project) {
 }
 const MOST_SOUNDS: u64 = 8
 fn Player.cue(mut r: Player, sound: str, loud: f32) {
-    if loud > 0.0 && r.sounds.len() < MOST_SOUNDS {
-        r.sounds.push(Sound { sound: sound.clone(), reach: 0.0, loud })
+    let volume = loud * (r.percent(.Volume) / 100.0)
+    if volume > 0.0 && r.sounds.len() < MOST_SOUNDS {
+        r.sounds.push(Sound { sound: sound.clone(), reach: 0.0, loud: volume })
     }
 }
 fn Player.edit(mut r: Player, p: Project, edits: [Edit]) {
