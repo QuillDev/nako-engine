@@ -93,7 +93,7 @@ fn World.ground(w: World, index: Index, models: [Loaded], at: V3) -> Option<f32>
 
 /// `acting` is the one object that moves by itself, and how it stands. Every other person stands still.
 /// The cubes are the crowd at `CUBES`, which `Index.changes` keeps up to date.
-pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, preview: Option<Object> = .None, now: Option<Air> = .None) -> gfx.Scene {
+pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, preview: Option<Object> = .None, now: Option<Air> = .None, shadow: Option<ShadowStyle> = .None) -> gfx.Scene {
     let air = now ?? w.air(.None)
     let sun = if w.shadows { air.sun } else { v3(0.45, 0.8, 0.6).unit() }
     let people: Vec<(u64, u64)> = []
@@ -209,7 +209,9 @@ pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, wid
         if w.surface_lamps && out.lamps.is_empty() {
             out.lamps = [gfx.Lamp { at: [l.at.x, l.at.y, l.at.z], size: l.size, color: [l.color.x, l.color.y, l.color.z] } for l in strongest(w.lit(air.lamps), if camera.span > 0.0 { camera.target } else { camera.eye() })]
         }
-        out.suns = camera.suns(width.to_f32() / height.to_f32(), air.sun, w.anchor_distant_shadows)
+        let style = shadow ?? w.shadow
+        out.shadow = style.look()
+        out.suns = camera.suns(width.to_f32() / height.to_f32(), style.from(air.sun), w.anchor_distant_shadows)
         out.casters = w.casters(index, models, out.suns, people)
     }
     // The farthest first, so nearer glass goes over it.

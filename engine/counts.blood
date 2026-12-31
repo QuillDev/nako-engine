@@ -47,7 +47,7 @@ fn Player.filled(r: Player, p: Project, text: str) -> str {
     if !text.contains("{") { return out }
     for t in r.tallies() { out = out.replace("{${t.id}}", "${t.value}") }
     if p.clock is .Some(c) { out = out.replace("{day}", "${r.world.now.day}").replace("{time}", c.face(r.world.now.hour)) }
-    out
+    r.with_settings(p, move out)
 }
 /// How full a count is, from 0 to 1.
 fn Player.fullness(r: Player, id: str) -> f32 {

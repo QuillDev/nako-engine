@@ -1,0 +1,92 @@
+/// Settings that change while the game runs: how shadows look and the time of day. Sliders move them.
+namespace engine
+
+/// How the sun's shadows look. At `dark` 1 they get no sun, at 0 they don't show, and towards 2 they lose the light of the sky too.
+/// `soft` is how far their edges reach, from 0 to 8. `long` stretches them, and `turn` moves them round by degrees. Neither changes how bright the ground is.
+/// `tint` is how much of the colour at `hue` they take, from 0 to 1. `hue` goes round from red at 0 to green at 120 and blue at 240.
+@derive(Copy, Eq, std.Json)
+pub struct ShadowStyle { pub dark: f32 = 1.0, pub soft: f32 = 1.0, pub long: f32 = 1.0, pub turn: f32 = 0.0, pub hue: f32 = 230.0, pub tint: f32 = 0.0 }
+
+@derive(Copy, Eq, std.Json)
+pub enum Setting { ShadowDark, ShadowSoft, ShadowLong, ShadowTurn, ShadowHue, ShadowTint, Hour }
+const SHADOWS: [(Setting, str); 6] = [(.ShadowDark, "{ShadowDark}"), (.ShadowSoft, "{ShadowSoft}"), (.ShadowLong, "{ShadowLong}"), (.ShadowTurn, "{ShadowTurn}"), (.ShadowHue, "{ShadowHue}"), (.ShadowTint, "{ShadowTint}")]
+
+/// Pressing or dragging across a layer with one sets something between `least` at its left and `most` at its right, in steps of `step`.
+/// The layer's box and picture show from the left up to where it is.
+@derive(Copy, std.Json)
+pub struct Slider { pub sets: Setting, pub least: f32, pub most: f32, pub step: f32 = 0.0 }
+
+fn ShadowStyle.is_valid(s: ShadowStyle) -> bool { s.dark >= 0.0 && s.dark <= 2.0 && s.soft >= 0.0 && s.soft <= 8.0 && s.long > 0.0 && s.tint >= 0.0 && s.tint <= 1.0 }
+fn ShadowStyle.get(s: ShadowStyle, which: Setting) -> f32 {
+    match which { .ShadowDark => s.dark, .ShadowSoft => s.soft, .ShadowLong => s.long, .ShadowTurn => s.turn, .ShadowHue => s.hue, .ShadowTint => s.tint, .Hour => 0.0 }
+}
+fn ShadowStyle.set(mut s: ShadowStyle, which: Setting, v: f32) {
+    match which { .ShadowDark => s.dark = v, .ShadowSoft => s.soft = v, .ShadowLong => s.long = v, .ShadowTurn => s.turn = v, .ShadowHue => s.hue = v, .ShadowTint => s.tint = v, .Hour => {} }
+}
+/// Which way shadows fall from, when the sun is there.
+fn ShadowStyle.from(s: ShadowStyle, sun: V3) -> V3 {
+    let (a, b) = std.f32.sin_cos(s.turn / 57.29578)
+    v3((sun.x * b + sun.z * a) * s.long, sun.y, (sun.z * b - sun.x * a) * s.long).unit()
+}
+fn ShadowStyle.look(s: ShadowStyle) -> gfx.ShadowLook {
+    let tint: [f32; 3] = [1.0; 3]
+    for i in 0..3u64 {
+        // How far round the wheel this channel is from the hue, in sixths.
+        let far = std.f32.abs(std.f32.rem_euclid(s.hue - i.to_f32() * 120.0 + 180.0, 360.0) - 180.0) / 60.0
+        tint[i] = 1.0 - s.tint * (1.0 - std.f32.clamp(2.0 - far, 0.0, 1.0))
+    }
+    gfx.ShadowLook { dark: s.dark, soft: s.soft, tint }
+}
+
+fn Slider.check(s: Slider, l: Layer, clock: bool) fails { BadProject } {
+    let low = ShadowStyle {}
+    let high = ShadowStyle {}
+    low.set(s.sets, s.least)
+    high.set(s.sets, s.most)
+    if !l.has_size() || s.least >= s.most || s.step < 0.0 || !low.is_valid() || !high.is_valid() { fail problem("${l.id}: invalid slider") }
+    if s.sets == .Hour && (!clock || !is_hour(s.least) || !is_hour(s.most)) { fail problem("${l.id}: an hour slider needs a clock, and hours below 24") }
+}
+/// The shadows of this scene's world as they are now.
+pub fn Player.shadow(r: Player, w: World) -> ShadowStyle {
+    let out = w.shadow
+    for (which, v) in r.tuned { out.set(which, v) }
+    out
+}
+fn Player.setting(r: Player, s: Scene, which: Setting) -> f32 {
+    if which == .Hour { return r.world.now.hour }
+    for l in s.layers { if l.view is .Some(v) { return r.shadow(v.world).get(which) } }
+    r.shadow(World {}).get(which)
+}
+/// Move a slider to where the pointer is.
+fn Player.tune(mut r: Player, s: Scene, i: u64, x: f32) {
+    let .Some(k) = s.layers[i].slider else { return }
+    let pos = r.layout.positions[i]
+    let v = k.least + (k.most - k.least) * std.f32.clamp((x - pos.at.x) / std.f32.max(pos.w, 1.0), 0.0, 1.0)
+    if k.step > 0.0 { v = std.f32.min(k.least + std.f32.round((v - k.least) / k.step) * k.step, k.most) }
+    r.dirty = true
+    // Only the light moves. Nothing grows or happens on the way, as it would when skipping.
+    if k.sets == .Hour { r.world.now.hour = v; return }
+    r.tuned.retain { one => one.0 != k.sets }
+    r.tuned.push((k.sets, v))
+}
+/// How far along a slider is, from 0 to 1.
+fn Player.along(r: Player, s: Scene, k: Slider) -> f32 { std.f32.clamp((r.setting(s, k.sets) - k.least) / (k.most - k.least), 0.0, 1.0) }
+
+/// Up to two places after the point.
+fn tidy(v: f32) -> str {
+    let all = std.f32.round(std.f32.abs(v) * 100.0).to_u64()
+    let (whole, rest) = (all / 100, all % 100)
+    let sign = if v < 0.0 && all > 0 { "-" } else { "" }
+    if rest == 0 { return "$sign$whole" }
+    if rest % 10 == 0 { return "$sign$whole.${rest / 10}" }
+    "$sign$whole.${if rest < 10 { "0" } else { "" }}$rest"
+}
+/// Put the settings into text that names them, such as `{ShadowDark}`.
+fn Player.with_settings(r: Player, p: Project, move text: str) -> str {
+    if !text.contains("{Shadow") { return text }
+    let out = text
+    for (which, name) in SHADOWS { out = out.replace(name, tidy(r.setting(p.scenes[r.scene], which))) }
+    out
+}
+/// Text an edit asked to have copied since the last call, for the host to put on the clipboard.
+pub fn Player.wants_copy(mut r: Player) -> Option<str> { move r.copies.take() }

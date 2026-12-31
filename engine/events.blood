@@ -44,7 +44,9 @@ pub struct Player {
     pub saved: Option<Save> = .None, before: Option<Save> = .None
     /// Sounds to play once. The host takes them after every signal.
     pub sounds: Vec<Sound> = []
-    keeps: bool = false
+    keeps: bool = false, copies: Option<str> = .None
+    /// What sliders changed. It lasts for the run and isn't saved.
+    tuned: Vec<(Setting, f32)> = []
 }
 
 pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
@@ -56,7 +58,7 @@ pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
     let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, box: l.box.clone(), image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
-    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds), keeps: r.keeps }
+    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds), keeps: r.keeps, copies: std.mem.take(mut r.copies), tuned: std.mem.take(mut r.tuned) }
     for l in s.layers {
         let own: Vec<u64> = []
         for a in l.sprites { if r.world.ids.lookup(s.name_of(a.id)) is .Some(who) { own.push(who) } }
@@ -92,7 +94,9 @@ fn Player.edit(mut r: Player, p: Project, edits: [Edit]) {
     for e in edits {
         if e.until is .Some(hour) { r.skip_to(p, hour) }
         if e.save { r.keeps = true }
-        if e.until.is_some() || e.save { continue }
+        if e.reset { r.tuned.clear(); r.dirty = true }
+        if !e.copy.is_empty() { r.copies = .Some(r.filled(p, e.copy)) }
+        if e.until.is_some() || e.save || e.reset || !e.copy.is_empty() { continue }
         if !e.count.is_empty() { r.add(e.count, e.by); continue }
         if !e.clip.is_empty() || !e.stage.is_empty() {
             let .Some(who) = r.world.ids.lookup(s.name_of(e.id)) else { continue }
@@ -164,7 +168,7 @@ fn Player.pick(r: Player, s: Scene, hover: bool) -> Option<u64> {
         i -= 1
         if !r.over(s, i) { continue }
         let l = s.layers[i]
-        if !hover && l.drag.is_some() { return .Some(i) }
+        if !hover && (l.drag.is_some() || l.slider.is_some()) { return .Some(i) }
         for on in if hover { [Trigger.Hover, Trigger.Leave] } else { [Trigger.Press, Trigger.Click] } {
             if binding(own, on, l.id, "").is_some() || binding(s.events, on, l.id, "").is_some() { return .Some(i) }
         }
@@ -192,6 +196,7 @@ fn Player.drag(mut r: Player, p: Project, at: Point) {
     let .Some(old) = r.capture else { return }
     let c = old
     let i = c.layer
+    if s.layers[i].slider.is_some() { r.tune(s, i, at.x); return }
     let .Some(d) = s.layers[i].drag else { return }
     let (x, y) = (at.x - c.start.x, at.y - c.start.y)
     let (dx, dy) = (x - c.last.x, y - c.last.y)
@@ -252,6 +257,7 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
         r.capture = .None
         if r.pick(s, false) is .Some(i) {
             r.capture = .Some(Grab { layer: i, start: at, origin: Point { x: r.places[i].x, y: r.places[i].y } })
+            r.tune(s, i, at.x)
             let _ = r.fire(p, .Press, s.layers[i].id)
         } else { let _ = r.fire(p, .Press) }
     } else if r.capture.is_some() {

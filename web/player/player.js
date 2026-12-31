@@ -90,6 +90,9 @@ async function play() {
     if (stopped) return
     const grip = pass(encoder.encode(JSON.stringify(input)), (start, n) => e.nako_input(at, start, n))
     canvas.style.cursor = ['pointer', 'grab', 'grabbing'][grip]
+    // Browsers only allow this while handling a press.
+    const text = read((start, n) => e.nako_copy(at, start, n))
+    if (text) navigator.clipboard?.writeText(text).catch(error => console.warn('Could not copy', error))
     wake()
   }
   for (const [name, phase] of Object.entries({pointerdown:'Down', pointermove:'Move', pointerup:'Up', pointerleave:'Exit', pointercancel:'Cancel', lostpointercapture:'Cancel'})) {

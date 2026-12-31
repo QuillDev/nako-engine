@@ -93,6 +93,16 @@ pub fn nako_save(at: u64, mut out: [u8]) -> u32 {
     std.hot.box_put(at, move s)
     n
 }
+/// Text the game wants on the clipboard. Handing it over forgets it.
+@export("nako_copy")
+pub fn nako_copy(at: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Session>(at)
+    let text = s.player.wants_copy() ?? ""
+    let n = hand_over(text, mut out)
+    if n != 0 && out.is_empty() { s.player.copies = .Some(move text) }
+    std.hot.box_put(at, move s)
+    n
+}
 /// 0 when the saved text can't be used.
 @export("nako_offer")
 pub fn nako_offer(at: u64, bytes: [u8]) -> u32 {

@@ -1,0 +1,77 @@
+namespace engine
+
+/// A bar from 20 to 80 for how dark shadows are, one below it for the hour, and keys to copy, reset and stop the clock.
+priv const TUNED: str = """
+{"width":100,"height":100,"start":"a","clock":{"seconds":24,"start":6,"minutes":30},"scenes":[{"id":"a",
+ "events":[{"on":"KeyDown","key":"c","set":[{"copy":"dark {ShadowDark} long {ShadowLong} at {time}"}]},{"on":"KeyDown","key":"r","set":[{"reset":true}]}],
+ "states":[{"id":"walk","events":[{"on":"KeyDown","key":"t","state":"tune"}]},{"id":"tune","stops_clock":true}],
+ "layers":[{"id":"w","screen":true,"w":100,"h":100,"view":{"world":{"shadows":true,"shadow":{"dark":0.5,"long":1.25}},"span":8,"stands":[
+   {"sprite":{"id":"seed","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"seed","cells":[0]},{"id":"sprout","cells":[0]}],"stages":[{"id":"sown","clip":"seed","seconds":5,"next":"up"},{"id":"up","clip":"sprout"}]}}]}},
+  {"id":"dark","screen":true,"x":20,"y":10,"w":60,"h":10,"slider":{"sets":"ShadowDark","least":0,"most":2,"step":0.1}},
+  {"id":"hour","screen":true,"x":20,"y":30,"w":60,"h":10,"slider":{"sets":"Hour","least":0,"most":23.5}}]}]}
+"""
+priv fn tuned() -> Project { Project.load(TUNED) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } } }
+
+test "a slider follows the pointer in steps, stops at its ends, and its setting can be copied and put back" {
+    let p = tuned()
+    let r = p.begin()
+    assert r.filled(p, "{ShadowDark} {ShadowLong}") == "0.5 1.25"
+    r.send(p, Signal { phase: .Down, x: 51.0, y: 15.0 })
+    assert r.filled(p, "{ShadowDark}") == "1"
+    r.send(p, Signal { phase: .Move, x: 70.5, y: 90.0 })
+    assert r.filled(p, "{ShadowDark}") == "1.7"
+    r.send(p, Signal { phase: .Move, x: 5.0, y: 15.0 })
+    assert r.filled(p, "{ShadowDark}") == "0"
+    r.send(p, Signal { phase: .Move, x: 99.0, y: 15.0 })
+    assert r.filled(p, "{ShadowDark}") == "2"
+    r.send(p, Signal { phase: .Up, x: 99.0, y: 15.0 })
+    r.send(p, Signal { phase: .Move, x: 30.0, y: 15.0 })
+    assert r.filled(p, "{ShadowDark}") == "2" && r.wants_copy().is_none()
+    tap(mut r, p, "c")
+    assert r.wants_copy() is .Some(text) && text == "dark 2 long 1.25 at 6:00"
+    assert r.wants_copy().is_none()
+    tap(mut r, p, "r")
+    assert r.filled(p, "{ShadowDark}") == "0.5"
+}
+
+test "the hour slider moves only the light, and a stopped clock still lets things grow" {
+    let p = tuned()
+    let r = p.begin()
+    tap(mut r, p, "t")
+    r.send(p, Signal { phase: .Down, x: 50.0, y: 35.0 })
+    r.send(p, Signal { phase: .Move, x: 80.0, y: 35.0 })
+    r.send(p, Signal { phase: .Up, x: 80.0, y: 35.0 })
+    assert r.filled(p, "{day} {time}") == "1 23:30" && r.cast()[0].now.clip == "seed"
+    r.send(p, Signal { phase: .Tick, seconds: 6.0 })
+    assert r.filled(p, "{day} {time}") == "1 23:30" && r.cast()[0].now.clip == "sprout"
+}
+
+/// Whether something at `from` shades the origin.
+priv fn in_line(suns: [[f32; 16]], from: V3) -> bool {
+    let (p, q) = (apply(suns[0], V3 {}), apply(suns[0], from))
+    std.f32.abs(p.x - q.x) < 0.001 && std.f32.abs(p.y - q.y) < 0.001 && q.z < p.z
+}
+test "turning and stretching shadows moves only them, and the ground stays as bright" {
+    let c = Camera { target: V3 {}, yaw: 0.0, pitch: 0.6, distance: 6.0 }
+    let plain = World.load("{\"shadows\":true,\"sun\":{\"x\":1,\"y\":1,\"z\":1}}")?
+    let styled = World.load("{\"shadows\":true,\"sun\":{\"x\":1,\"y\":1,\"z\":1},\"shadow\":{\"long\":2,\"turn\":90}}")?
+    let (a, b) = (plain.scene(Index {}, [], c, 900, 500, 0, .None), styled.scene(Index {}, [], c, 900, 500, 0, .None))
+    assert a.sun == b.sun
+    // What shades the origin from one high is as far to the side as the shadow is long, a quarter turn round.
+    assert in_line(a.suns, v3(1.0, 1.0, 1.0)) && !in_line(b.suns, v3(1.0, 1.0, 1.0))
+    assert in_line(b.suns, v3(2.0, 1.0, -2.0))
+}
+
+test "a hue tints shadows towards its color, and one left out changes nothing" {
+    assert ShadowStyle { hue: 0.0, tint: 1.0 }.look().tint == [1.0, 0.0, 0.0]
+    assert ShadowStyle { hue: 180.0, tint: 0.5 }.look().tint == [0.5, 1.0, 1.0]
+    let (usual, plain) = (gfx.ShadowLook {}, ShadowStyle {}.look())
+    assert plain.dark == usual.dark && plain.soft == usual.soft && plain.tint == usual.tint
+}
+
+test "a slider that could set something impossible is refused" {
+    for (from, to) in [("\"least\":0,\"most\":2,", "\"least\":0,\"most\":3,"), ("\"most\":23.5", "\"most\":24"), ("\"least\":0,\"most\":2,", "\"least\":2,\"most\":0,"), ("\"dark\":0.5", "\"dark\":-1")] {
+        let result = try Project.load(TUNED.replace(from, to))
+        assert result is .Err(_)
+    }
+}
