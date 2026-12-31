@@ -216,7 +216,7 @@ fn Project.check_events(p: Project, s: Scene, events: [Event]) fails { BadProjec
             if s.layers[i].focus.is_none() { fail problem("${s.id}: use needs a focus box") }
         }
         let keyboard = e.on == .KeyDown || e.on == .KeyUp
-        if (keyboard || e.on == .Use) == e.key.is_empty() || (keyboard || e.on == .After) && !e.target.is_empty() { fail problem("${s.id}: invalid key or target") }
+        if (keyboard || e.on == .Use) == e.key.is_empty() || e.on == .After && !e.target.is_empty() { fail problem("${s.id}: invalid key or target") }
         if e.seconds < 0.0 || e.seconds != 0.0 && e.on != .After && e.on != .Hover { fail problem("${s.id}: invalid delay") }
         if e.on == .Click && e.target.is_empty() { fail problem("${s.id}: click needs a target") }
         if e.on == .Finish || e.on == .Hover || e.on == .Leave || e.on == .Cross || e.on == .Loop || e.on == .Drop || e.on == .Drag {

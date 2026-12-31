@@ -175,6 +175,21 @@ fn Player.fire(mut r: Player, p: Project, on: Trigger, id: str = "", key: str = 
     if binding(s.events, on, id, key) is .Some(i) { r.apply(p, s.events[i]); return true }
     false
 }
+/// Key bindings may list choices in order. Skip layers the player can't use.
+fn Player.fire_key(mut r: Player, p: Project, events: [Event], on: Trigger, key: str) -> bool {
+    for e in events {
+        if e.on != on || e.key != key { continue }
+        if !e.target.is_empty() {
+            let .Some(i) = p.scenes[r.scene].layer(e.target) else { continue }
+            if !r.layout.positions[i].visible || !r.places[i].enabled { continue }
+            // A stationary pointer must not immediately select the previous item again.
+            if !e.state.is_empty() && r.capture.is_none() { r.pointer = .None }
+        }
+        r.apply(p, e)
+        return true
+    }
+    false
+}
 fn Player.over(r: Player, s: Scene, i: u64) -> bool {
     r.pointer is .Some(point) && r.places[i].enabled && r.layout.positions[i].hit(s.layers[i], point)
 }
@@ -262,7 +277,9 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
             // A key that repeats while it is held down counts once.
             if input.phase == .KeyDown && !fresh { return }
             if fresh && r.focused is .Some(i) && r.layout.positions[i].visible && r.fire(p, .Use, s.layers[i].id, input.key) { return }
-            if !r.fire(p, if input.phase == .KeyDown { .KeyDown } else { .KeyUp }, "", input.key) && input.phase == .KeyDown { r.use_near(p, input.key) }
+            let on = if fresh { Trigger.KeyDown } else { Trigger.KeyUp }
+            if r.fire_key(p, s.bindings(r.state), on, input.key) || r.fire_key(p, s.events, on, input.key) { return }
+            if fresh { r.use_near(p, input.key) }
             return
         }
         .Exit | .Cancel => {
