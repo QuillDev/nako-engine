@@ -70,6 +70,7 @@ async function play() {
     const seconds = last == null ? 1 / 60 : Math.min(.05, (now - last) / 1000)
     last = now
     const result = e.nako_step(at, seconds, +reduced.matches, +redraw, +(audio?.state === 'running'))
+    syncMouse()
     redraw = !result
     if (!result && ++retries > 2) { lost = true; failed(); return }
     if (result) retries = 0
@@ -86,9 +87,38 @@ async function play() {
     redraw = true
     wake()
   }
+  let looking = false, pending = false, released = false
+  const locked = () => document.pointerLockElement === canvas
+  function syncMouse(press = false) {
+    if (stopped) return
+    const wants = !!e.nako_mouse_look(at)
+    const entering = wants && !looking
+    looking = wants
+    if (!looking) {
+      released = false
+      if (locked()) document.exitPointerLock()
+    } else if ((entering || press) && !locked() && !pending && canvas.requestPointerLock && navigator.userActivation?.isActive) {
+      pending = true
+      canvas.requestPointerLock()?.catch(() => { pending = false })
+    }
+  }
+  document.addEventListener('pointerlockerror', () => { pending = false })
+  document.addEventListener('pointerlockchange', () => {
+    pending = false
+    if (locked()) {
+      if (!looking || stopped) document.exitPointerLock()
+    } else if (looking) {
+      released = true
+      send({phase:'Cancel'})
+    }
+  })
+  canvas.addEventListener('mousemove', event => {
+    if (looking && (locked() || event.buttons & 1)) send({phase:'Look', x:event.movementX, y:event.movementY})
+  })
   function send(input) {
     if (stopped) return
     const grip = pass(encoder.encode(JSON.stringify(input)), (start, n) => e.nako_input(at, start, n))
+    syncMouse()
     canvas.style.cursor = ['pointer', 'grab', 'grabbing'][grip]
     // Browsers only allow this while handling a press.
     const text = read((start, n) => e.nako_copy(at, start, n))
@@ -98,6 +128,10 @@ async function play() {
   for (const [name, phase] of Object.entries({pointerdown:'Down', pointermove:'Move', pointerup:'Up', pointerleave:'Exit', pointercancel:'Cancel', lostpointercapture:'Cancel'})) {
     canvas.addEventListener(name, event => {
       if (!event.isPrimary || (pointer != null && event.pointerId !== pointer)) return
+      if (looking && pointer == null) {
+        if (phase === 'Down' && event.button === 0) syncMouse(true)
+        return
+      }
       if (phase === 'Down') {
         if (event.button !== 0) return
         pointer = event.pointerId
@@ -112,10 +146,17 @@ async function play() {
       if (phase === 'Up' && event.pointerType !== 'mouse') send({phase:'Exit'})
     })
   }
+  const held = new Map()
   for (const name of ['keydown', 'keyup']) addEventListener(name, event => {
-    if (!event.repeat) send({phase:name === 'keydown' ? 'KeyDown' : 'KeyUp', key:event.key})
+    if (event.repeat) return
+    if (looking && !released && name === 'keydown' && event.key !== 'Escape') syncMouse(true)
+    const code = event.code || event.key
+    const key = held.get(code) ?? (looking && event.key.length === 1 ? event.key.toLowerCase() : event.key)
+    if (name === 'keydown') held.set(code, key)
+    else held.delete(code)
+    send({phase:name === 'keydown' ? 'KeyDown' : 'KeyUp', key})
   })
-  addEventListener('blur', () => { pointer = null; send({phase:'Cancel'}) })
+  addEventListener('blur', () => { pointer = null; held.clear(); send({phase:'Cancel'}) })
   addEventListener('pagehide', event => {
     if (stopped) return
     keep()

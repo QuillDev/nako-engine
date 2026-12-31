@@ -1,7 +1,7 @@
 /// Boxes that line up with the axes: what a ray hits, and how far something can move.
 namespace engine
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub struct Aabb { pub min: V3, pub max: V3 }
 
 const SKIN: f32 = 0.0001

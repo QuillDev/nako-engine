@@ -152,3 +152,49 @@ test "a misspelled part cannot silently fall back to the default art" {
     """)
     assert result is .Err(e) && e.why.contains("first.marks")
 }
+
+test "first-person movement follows the eyes, slides along walls and stops on focus loss" {
+    let p = Project.load("""
+    {"width":100,"height":100,"start":"a","scenes":[{"id":"a","layers":[{"id":"view","w":100,"h":100,"view":{"world":{},"first_person":{
+      "speed":2,"sensitivity":0.01,"radius":0.25,"sound":"step","stride":1,
+      "solids":[{"min":{"x":1,"z":-5},"max":{"x":2,"y":2,"z":5}}]
+    }}}]}]}
+    """) catch { BadProject { .. } => { assert false; return } }
+    let r = p.begin()
+    r.send(p, Signal { phase: .Look, x: 157.08, y: 300.0 })
+    assert r.eye.pitch > 1.4 && r.eye.pitch < std.f32.PI * 0.5
+    r.send(p, Signal { phase: .KeyDown, key: "w" })
+    r.send(p, Signal { phase: .KeyDown, key: "d" })
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert std.f32.abs(r.eye.eye().x - 0.75) < 0.001 && std.f32.abs(r.eye.eye().z - 1.4142) < 0.001
+    assert r.sounds.len() == 1 && r.sounds[0].sound == "step"
+    r.send(p, Signal { phase: .Cancel })
+    let at = r.eye.eye()
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert r.eye.eye() == at
+}
+
+test "use follows the nearest visible prompt, not one out of reach, behind a wall or behind the player" {
+    let p = Project.load("""
+    {"width":100,"height":100,"start":"a","scenes":[{"id":"a","layers":[
+      {"id":"view","w":100,"h":100,"view":{"world":{},"first_person":{"sensitivity":0.01,"reach":2,
+        "solids":[{"min":{"x":-1,"z":-1.5},"max":{"x":1,"y":3,"z":-1}}]}}},
+      {"id":"hidden","focus":{"min":{"x":-1,"z":-2},"max":{"x":1,"y":3,"z":-1.8}}},
+      {"id":"near","focus":{"min":{"x":-1,"z":3},"max":{"x":1,"y":3,"z":3.5}}},
+      {"id":"far","focus":{"min":{"x":-1,"z":3.5},"max":{"x":1,"y":3,"z":4}}}
+    ],"states":[{"id":"free","events":[{"on":"Use","target":"near","key":"e","state":"busy"}]},{"id":"busy","holds":true}]}]}
+    """) catch { BadProject { .. } => { assert false; return } }
+    let r = p.begin()
+    r.send(p, Signal { phase: .KeyDown, key: "e" })
+    assert !r.layout.positions[1].visible && !r.layout.positions[2].visible && r.state == 0
+    r.send(p, Signal { phase: .KeyUp, key: "e" })
+    r.send(p, Signal { phase: .Look, x: 314.16 })
+    assert !r.layout.positions[2].visible
+    r.send(p, Signal { phase: .KeyDown, key: "w" })
+    r.send(p, Signal { phase: .Tick, seconds: 0.9 })
+    assert r.layout.positions[2].visible && !r.layout.positions[3].visible
+    let at = r.eye.eye()
+    r.send(p, Signal { phase: .KeyDown, key: "e" })
+    r.send(p, Signal { phase: .Tick, seconds: 0.5 })
+    assert r.state == 1 && !r.layout.positions[2].visible && r.eye.eye() == at
+}

@@ -68,6 +68,8 @@ pub struct Layer {
     pub around: Vec<str> = []
     /// How far in its text starts, and the room it leaves on each side of what it is `around`.
     pub pad: Point = Point {}
+    /// A first-person prompt, visible only when looking at this box within reach.
+    pub focus: Option<Aabb> = .None
     pub view: Option<View> = .None
     pub tiles: Option<TileMap> = .None, pub sprites: Vec<Sprite> = []
     pub hit: Vec<Area> = [], pub drag: Option<Drag> = .None
@@ -82,6 +84,7 @@ pub struct Layer {
 /// One transparent, live world per scene. `span` is an orthographic view's height in metres; zero uses perspective.
 @derive(std.Json)
 pub struct View {
+    pub first_person: Option<FirstPerson> = .None
     pub world: World, pub actor: str = ""
     pub target: V3 = V3 {}, pub yaw: f32 = 0.0, pub pitch: f32 = 0.0
     pub distance: f32 = 5.0, pub span: f32 = 0.0, pub smooth: bool = true
@@ -108,7 +111,7 @@ pub struct Playback {
 }
 
 @derive(Copy, Eq, std.Json)
-pub enum Trigger { Press, Click, Hover, Leave, Drag, Drop, Cross, Loop, KeyDown, KeyUp, After, Finish }
+pub enum Trigger { Press, Click, Hover, Leave, Drag, Drop, Cross, Loop, KeyDown, KeyUp, Use, After, Finish }
 
 @derive(std.Json)
 pub struct Event {
@@ -208,8 +211,12 @@ fn Project.check_events(p: Project, s: Scene, events: [Event]) fails { BadProjec
         if e.resume && (!e.scene.is_empty() || !e.state.is_empty() || !e.talk.is_empty()) { fail problem("${s.id}: resuming needs no destination") }
         if !e.state.is_empty() && s.state(e.state).is_none() { fail problem("${s.id}: unknown state ${e.state}") }
         if !e.target.is_empty() && s.layer(e.target).is_none() { fail problem("${s.id}: unknown target ${e.target}") }
+        if e.on == .Use {
+            let i = s.layer(e.target) ?? fail problem("${s.id}: use needs a target")
+            if s.layers[i].focus.is_none() { fail problem("${s.id}: use needs a focus box") }
+        }
         let keyboard = e.on == .KeyDown || e.on == .KeyUp
-        if keyboard == e.key.is_empty() || (keyboard || e.on == .After) && !e.target.is_empty() { fail problem("${s.id}: invalid key or target") }
+        if (keyboard || e.on == .Use) == e.key.is_empty() || (keyboard || e.on == .After) && !e.target.is_empty() { fail problem("${s.id}: invalid key or target") }
         if e.seconds < 0.0 || e.seconds != 0.0 && e.on != .After && e.on != .Hover { fail problem("${s.id}: invalid delay") }
         if e.on == .Click && e.target.is_empty() { fail problem("${s.id}: click needs a target") }
         if e.on == .Finish || e.on == .Hover || e.on == .Leave || e.on == .Cross || e.on == .Loop || e.on == .Drop || e.on == .Drag {
@@ -266,7 +273,9 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
                 if a.id.is_empty() || s.layer(a.id).is_some() || s.sprite(a.id) != .Some((i, j)) { fail problem("${l.id}: empty or duplicate sprite ${a.id}") }
                 a.check(l.id)?
             }
+            if l.focus is .Some(box) && (!box.has_volume() || s.first_person().is_none()) { fail problem("${l.id}: expected a first-person view and a focus box with volume") }
             if l.view is .Some(v) {
+                if v.first_person is .Some(f) { f.check(v, l.id)? }
                 v.check_stands(l.id)?
                 for a in v.stands { if s.sprite(a.sprite.id).is_some() { fail problem("${s.id}: duplicate drawing ${a.sprite.id}") } }
                 s.check_uses(v, p)?

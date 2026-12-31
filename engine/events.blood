@@ -2,7 +2,7 @@
 namespace engine
 
 @derive(Copy, Eq, std.Json)
-pub enum Phase { Move, Down, Up, Exit, Cancel, KeyDown, KeyUp, Tick }
+pub enum Phase { Look, Move, Down, Up, Exit, Cancel, KeyDown, KeyUp, Tick }
 @derive(std.Json)
 pub struct Signal {
     pub phase: Phase, pub x: f32 = 0.0, pub y: f32 = 0.0, pub seconds: f32 = 0.0, pub key: str = ""
@@ -32,6 +32,7 @@ pub struct Player {
     elapsed: f32 = 0.0, age: f32 = 0.0, pub dirty: bool = true, settling: bool = false
     /// Keys down now, oldest first. They stay held through a scene change.
     held: Vec<str> = []
+    first: Option<u64> = .None, pub eye: Camera = Camera {}, distance: f32 = 0.0, focused: Option<u64> = .None
     world: Entities = Entities {}
     /// The entities of this scene's view, in its order.
     here: Vec<u64> = []
@@ -59,11 +60,13 @@ fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
     let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, box: l.box.clone(), image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
     r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds), keeps: r.keeps, copies: std.mem.take(mut r.copies), tuned: std.mem.take(mut r.tuned) }
-    for l in s.layers {
+    for i in 0..s.layers.len() {
+        let l = s.layers[i]
         let own: Vec<u64> = []
         for a in l.sprites { if r.world.ids.lookup(s.name_of(a.id)) is .Some(who) { own.push(who) } }
         r.flat.push(move own)
         if l.view is .Some(v) {
+            if v.first_person is .Some(f) { r.first = .Some(i); r.eye = f.start(v) }
             for a in v.stands { if r.world.ids.lookup(s.name_of(a.sprite.id)) is .Some(who) { r.here.push(who) } }
         }
     }
@@ -83,6 +86,13 @@ fn Player.place(mut r: Player, p: Project) {
         let l = s.layers[i]
         let under = if s.layer(l.parent) is .Some(j) { r.layout.positions[j].visible } else { true }
         if !under || !r.meets(l.needs) || l.saved && r.saved.is_none() { r.layout.positions[i].visible = false }
+    }
+    if r.first.is_some() {
+        r.focused = r.in_sight(s)
+        for i in 0..s.layers.len() {
+            let l = s.layers[i]
+            if l.focus.is_some() && r.focused != .Some(i) || s.layer(l.parent) is .Some(j) && !r.layout.positions[j].visible { r.layout.positions[i].visible = false }
+        }
     }
     // What one reaches around comes later in the file.
     let i = s.layers.len()
@@ -242,6 +252,7 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
     let s = p.scenes[r.scene]
     let at = Point { x: input.x, y: input.y }
     match input.phase {
+        .Look => { r.turn(p, input.x, input.y); return }
         .Tick => { r.advance(p, input.seconds); return }
         .KeyDown | .KeyUp => {
             let fresh = input.phase == .KeyDown && !r.held.contains(input.key)
@@ -249,6 +260,7 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
             if r.talking.is_some() { if fresh { r.talk_key(p, input.key) }; return }
             // A key that repeats while it is held down counts once.
             if input.phase == .KeyDown && !fresh { return }
+            if fresh && r.focused is .Some(i) && r.layout.positions[i].visible && r.fire(p, .Use, s.layers[i].id, input.key) { return }
             if !r.fire(p, if input.phase == .KeyDown { .KeyDown } else { .KeyUp }, "", input.key) && input.phase == .KeyDown { r.use_near(p, input.key) }
             return
         }

@@ -1,0 +1,88 @@
+/// Walk on a level floor. The eye starts at `at` plus `height`, facing the view's yaw and pitch.
+namespace engine
+
+@derive(std.Json)
+pub struct FirstPerson {
+    pub at: V3 = V3 {}, pub height: f32 = 1.6, pub radius: f32 = 0.2
+    pub speed: f32 = 2.0, pub sensitivity: f32 = 0.003, pub lens: f32 = 0.6
+    pub forward: str = "w", pub back: str = "s", pub left: str = "a", pub right: str = "d"
+    pub reach: f32 = 1.5, pub solids: Vec<Aabb> = []
+    pub stride: f32 = 0.75, pub sound: str = "", pub loud: f32 = 1.0
+}
+
+fn Aabb.has_volume(b: Aabb) -> bool { b.min.x < b.max.x && b.min.y < b.max.y && b.min.z < b.max.z }
+fn FirstPerson.check(f: FirstPerson, v: View, id: str) fails { BadProject } {
+    if !v.follow.is_empty() || v.span != 0.0 || std.f32.abs(v.pitch) > STEEPEST { fail problem("$id: first person needs a perspective view without follow") }
+    if f.height <= 0.0 || f.radius <= 0.0 || f.speed <= 0.0 || f.sensitivity <= 0.0 || f.lens <= 0.0 || f.reach <= 0.0 || f.stride <= 0.0 || f.loud < 0.0 || f.loud > 1.0 { fail problem("$id: invalid first-person settings") }
+    for b in f.solids { if !b.has_volume() { fail problem("$id: invalid solid box") } }
+}
+fn Scene.first_person(s: Scene) -> Option<view FirstPerson> {
+    for l in s.layers { if l.view is .Some(v) && v.first_person is .Some(f) { return .Some(f) } }
+    .None
+}
+
+/// In first person the camera orbits at distance zero, so turning never moves the eye.
+fn FirstPerson.start(f: FirstPerson, v: View) -> Camera {
+    Camera { target: f.at.add(v3(0.0, f.height, 0.0)), yaw: v.yaw, pitch: v.pitch, lens: f.lens, distance: 0.0 }
+}
+fn FirstPerson.way(f: FirstPerson, held: Vec<str>) -> Option<(f32, f32, u64)> {
+    direction([held.contains(f.forward), held.contains(f.back), held.contains(f.left), held.contains(f.right)], 0)
+}
+
+/// The host keeps the pointer through short holds, but returns it for dialogue and menus.
+pub fn Player.mouse_look(r: Player) -> bool {
+    r.first is .Some(i) && r.talking.is_none() && r.layout.positions[i].visible && r.places[i].enabled
+}
+fn Player.turn(mut r: Player, p: Project, dx: f32, dy: f32) {
+    let s = p.scenes[r.scene]
+    if !r.mouse_look() || r.is_paused(s) || dx == 0.0 && dy == 0.0 { return }
+    let .Some(f) = s.first_person() else { return }
+    r.eye.yaw = nearest_angle(r.eye.yaw - dx * f.sensitivity)
+    r.eye.pitch = std.f32.clamp(r.eye.pitch + dy * f.sensitivity, 0.0 - STEEPEST, STEEPEST)
+    r.dirty = true
+    r.refocus(p)
+}
+fn Player.walk_first(mut r: Player, p: Project, dt: f32) {
+    let s = p.scenes[r.scene]
+    if !r.mouse_look() || r.is_paused(s) { return }
+    let .Some(f) = s.first_person() else { return }
+    let .Some((x, y, _)) = f.way(r.held) else { return }
+    let by = r.eye.right().times(x).sub(r.eye.ahead().times(y)).times(f.speed * dt)
+    let side = v3(f.radius, 0.0, f.radius)
+    let body = Aabb { min: r.eye.target.sub(side).sub(v3(0.0, f.height, 0.0)), max: r.eye.target.add(side) }
+    let went = slide(body, by, f.solids).moved
+    if went == (V3 {}) { return }
+    r.eye.target = r.eye.target.add(went)
+    r.dirty = true
+    r.distance += went.length()
+    if r.distance >= f.stride {
+        r.distance -= f.stride
+        if !f.sound.is_empty() { r.cue(f.sound, f.loud) }
+    }
+    r.refocus(p)
+}
+
+/// A prompt may sit on a solid's front face, but never behind it.
+fn Player.in_sight(r: Player, s: Scene) -> Option<u64> {
+    let .Some(i) = r.first else { return .None }
+    if r.is_still(s) || !r.places[i].enabled || !r.layout.positions[i].visible { return .None }
+    let f = s.first_person()?
+    let ray = Ray { from: r.eye.target, dir: r.eye.back().times(-1.0) }
+    let far = f.reach
+    for box in f.solids { if box.reach(ray) is .Some(d) { far = std.f32.min(far, d) } }
+    let focus: Option<u64> = .None
+    for n in 0..s.layers.len() {
+        let l = s.layers[n]
+        let .Some(box) = l.focus else { continue }
+        if !r.places[n].visible || !r.places[n].enabled || !r.meets(l.needs) || l.saved && r.saved.is_none() { continue }
+        if s.layer(l.parent) is .Some(j) && !r.layout.positions[j].visible { continue }
+        if box.reach(ray) is .Some(d) && d <= far {
+            focus = .Some(n)
+            far = d
+        }
+    }
+    focus
+}
+fn Player.refocus(mut r: Player, p: Project) {
+    if r.in_sight(p.scenes[r.scene]) != r.focused { r.place(p) }
+}
