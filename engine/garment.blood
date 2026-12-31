@@ -6,6 +6,8 @@ namespace engine
 struct ClothEntry {
     root: u64, gravity: V3, drag: f32, iterations: u64
     points: u64, joints: u64, weights: u64, links: u64, compliance: u64
+    lengths: Option<u64> = .None, faces: Option<u64> = .None
+    substeps: u64 = 1, thickness: f32 = 0.0, friction: f32 = 0.0
     ends: u64, indices: u64, influence: u64
     bumpers: Vec<Bumper> = [], panels: Vec<PanelEntry>
 }
@@ -34,7 +36,10 @@ priv fn checked_index(n: Numbers, bin: [u8], i: u64, k: u64, limit: u64) -> u64 
 }
 fn read_cloth(g: Gltf, bin: [u8], e: ClothEntry, bones: u64, parts: [Part]) -> Garment fails { BadModel } {
     if e.root >= bones || e.drag < 0.0 || e.iterations == 0 || e.iterations > 32 || e.panels.is_empty() { fail bad("Invalid cloth settings") }
-    let c = Cloth { root: e.root, drag: e.drag, gravity: e.gravity, iterations: e.iterations }
+    if e.substeps == 0 || e.substeps > 8 { fail bad("Invalid cloth substeps") }
+    if e.friction < 0.0 || e.thickness < 0.0 || e.faces.is_some() != (e.thickness > 0.0) { fail bad("Invalid cloth contact settings") }
+    let c = Cloth { root: e.root, drag: e.drag, gravity: e.gravity, iterations: e.iterations,
+        substeps: e.substeps, thickness: e.thickness, friction: e.friction }
     for b in e.bumpers {
         if b.joint >= bones || b.radius <= 0.0 { fail bad("Invalid cloth collider") }
         c.bumpers.push(b)
@@ -57,14 +62,26 @@ fn read_cloth(g: Gltf, bin: [u8], e: ClothEntry, bones: u64, parts: [Part]) -> G
     }
     let links = cloth_array(g, bin, e.links, 2, false)?
     let soft = cloth_array(g, bin, e.compliance, 1, true, links.count)?
+    let lengths: Option<Numbers> = if e.lengths is .Some(id) { .Some(cloth_array(g, bin, id, 1, true, links.count)?) } else { .None }
     for i in 0..links.count {
         let a = checked_index(links, bin, i, 0, p.count)?
         let b = checked_index(links, bin, i, 1, p.count)?
         let give = checked_float(soft, bin, i)?
         if give < 0.0 || a == b { fail bad("Invalid cloth link") }
+        let length = if lengths is .Some(rest) { checked_float(rest, bin, i)? } else { c.guides[a].at.sub(c.guides[b].at).length() }
+        if length < 0.0 { fail bad("Negative cloth length") }
         if c.guides[a].pull < 0.0 && c.guides[b].pull < 0.0 { continue }
-        let length = c.guides[a].at.sub(c.guides[b].at).length()
         c.threads.push(Thread { a, b, give, length })
+    }
+    if e.faces is .Some(id) {
+        let triangles = cloth_array(g, bin, id, 3, false)?
+        for i in 0..triangles.count {
+            let a = checked_index(triangles, bin, i, 0, p.count)?
+            let b = checked_index(triangles, bin, i, 1, p.count)?
+            let third = checked_index(triangles, bin, i, 2, p.count)?
+            if a == b || b == third || third == a { fail bad("Invalid cloth face") }
+            c.faces.push([a, b, third])
+        }
     }
     // Each row is a weighted sum of displacements, not absolute positions.
     let ends = cloth_array(g, bin, e.ends, 1, false)?

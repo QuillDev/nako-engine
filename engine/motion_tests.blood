@@ -208,3 +208,35 @@ test "a moving capsule pushes loose cloth out, even from its centre line" {
     assert c.step(mut d, gfx.Pose { joints: [IDENTITY, moving] }, 1.0 / 120.0)
     assert d.points[0].dot(away) >= 0.499
 }
+
+test "a falling fold lands on the inside of a cloth face without crossing it" {
+    let pin = Guide { at: V3 {}, bones: [0; 4], weights: [1.0, 0.0, 0.0, 0.0], pull: -1.0 }
+    let c = Cloth {
+        root: 0, drag: 0.0, gravity: v3(0.0, -9.81, 0.0), iterations: 2
+        guides: [pin, Guide { at: v3(0.3, 0.0, 0.0), ..pin }, Guide { at: v3(0.0, 0.0, 0.3), ..pin },
+            Guide { at: v3(0.1, 0.2, 0.1), pull: 0.0, ..pin }]
+        faces: [[0, 1, 2]], thickness: 0.003
+    }
+    let d = Drape {}
+    for _ in 0..30u64 {
+        assert c.step(mut d, gfx.Pose { joints: [IDENTITY] }, 1.0 / 60.0)
+        assert d.points[3].y > 0.0
+    }
+    assert alike(d.points[3], v3(0.1, 0.003, 0.1))
+    for i in 0..3u64 { assert alike(d.points[i], c.guides[i].at) }
+}
+
+test "friction carries loose cloth along with a sliding support" {
+    let c = Cloth {
+        root: 0, drag: 0.0, gravity: v3(0.0, -9.81, 0.0), iterations: 2, friction: 0.5, substeps: 2
+        guides: [Guide { at: v3(0.0, 0.1, 0.0), bones: [0; 4], weights: [1.0, 0.0, 0.0, 0.0], pull: 0.0 }]
+        bumpers: [Bumper { joint: 1, a: v3(-0.3, 0.0, 0.0), b: v3(0.3, 0.0, 0.0), radius: 0.1 }]
+    }
+    let d = Drape {}
+    for i in 0..61u64 {
+        let support = IDENTITY
+        support[12] = 0.0002 * i.to_f32()
+        assert c.step(mut d, gfx.Pose { joints: [IDENTITY, support] }, 1.0 / 60.0)
+    }
+    assert alike(d.points[0], v3(0.012, 0.1, 0.0))
+}
