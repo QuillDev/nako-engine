@@ -78,6 +78,25 @@ fn is_under(lamp: V3, b: gfx.Ball) -> bool {
     down > LANTERN && std.f32.hypot(b.at[0] - lamp.x, b.at[2] - lamp.z) - b.r < down * SPREAD * 1.4143
 }
 
+/// How high the feet and the top of a drawing are in a lamp's view, as shares of how high the lamp is. The renderer looks for shadows up to a twentieth of that above the ground, so feet any lower would lose theirs.
+const FEET: f32 = 0.06
+const TOP: f32 = 0.25
+/// Where a drawing stands in a lamp's view. An upright one as tall as the lamp would have a shadow without end, so it leans until its shadow starts at its feet and is as long as under a lamp at least twice its height, at most `long` times its own.
+fn leaning(lamp: V3, at: V3, wide: f32, tall: f32, long: f32) -> Option<[f32; 16]> {
+    let high = lamp.y - at.y
+    let way = v3(at.x - lamp.x, 0.0, at.z - lamp.z)
+    let far = way.length()
+    if high <= LANTERN || far < 0.001 { return .None }
+    let length = std.f32.min(far * tall / std.f32.max(high - tall, tall), tall) * long
+    let out = way.times(1.0 / far)
+    // Both ends lie on the way from the lamp to where their shadow falls.
+    let feet = at.sub(out.times(far * FEET)).add(v3(0.0, high * FEET, 0.0))
+    let up = at.add(out.times(length - (far + length) * TOP)).add(v3(0.0, high * TOP, 0.0)).sub(feet)
+    let side = v3(0.0 - out.z, 0.0, out.x)
+    let front = side.cross(up).unit()
+    .Some([side.x * wide, 0.0, side.z * wide, 0.0, up.x, up.y, up.z, 0.0, front.x, front.y, front.z, 0.0, feet.x, feet.y, feet.z, 1.0])
+}
+
 /// `people` are the ones who are bent by a pose, and which.
 fn World.casters(w: World, index: Index, models: [Loaded], scene: gfx.Scene, people: [(u64, u64)]) -> Vec<gfx.Caster> {
     let out: Vec<gfx.Caster> = []
