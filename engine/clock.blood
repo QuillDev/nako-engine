@@ -15,10 +15,12 @@ pub struct Hour {
     pub at: f32, pub sky: Option<u32> = .None, pub sun: V3 = V3 { x: 0.41, y: 0.73, z: 0.547 }
     pub light: f32 = 1.0, pub light_color: u32 = 0xffffff, pub dark: f32 = 0.6, pub dark_color: u32 = 0xffffff
     pub lamps: f32 = 0.0, pub drawings: u32 = 0xffffff, pub bloom: f32 = 0.0
+    /// How much of the sun's shadows is left, from 0 to 1.
+    pub shadows: f32 = 1.0
 }
 /// The light at one moment, in linear colours.
 @derive(Copy, Eq)
-pub struct Air { sky: Option<V3>, sun: V3, light: V3, dark: V3, lamps: f32, drawings: V3, bloom: f32 }
+pub struct Air { sky: Option<V3>, sun: V3, light: V3, dark: V3, lamps: f32, drawings: V3, bloom: f32, shadows: f32 }
 
 fn is_hour(h: f32) -> bool { h >= 0.0 && h < 24.0 }
 fn Clock.check(c: Clock) fails { BadProject } {
@@ -93,7 +95,7 @@ fn partway(a: V3, b: V3, k: f32) -> V3 { a.add(b.sub(a).times(k)) }
 fn Hour.air(h: Hour, w: World) -> Air {
     let own = if h.sky.is_some() { h.sky } else { w.sky }
     let sky: Option<V3> = if own is .Some(c) { .Some(color(c)) } else { .None }
-    Air { sky, sun: h.sun.unit(), light: color(h.light_color).times(h.light), dark: color(h.dark_color).times(h.dark), lamps: h.lamps, drawings: color(h.drawings), bloom: h.bloom }
+    Air { sky, sun: h.sun.unit(), light: color(h.light_color).times(h.light), dark: color(h.dark_color).times(h.dark), lamps: h.lamps, drawings: color(h.drawings), bloom: h.bloom, shadows: h.shadows }
 }
 /// The light at an hour, or the world's own when it has no `hours`.
 pub fn World.air(w: World, hour: Option<f32>) -> Air {
@@ -111,7 +113,7 @@ pub fn World.air(w: World, hour: Option<f32>) -> Air {
     if a.sky is .Some(x) && b.sky is .Some(y) { sky = .Some(partway(x, y, k)) }
     Air {
         sky, sun: partway(a.sun, b.sun, k).unit(), light: partway(a.light, b.light, k), dark: partway(a.dark, b.dark, k)
-        lamps: a.lamps + (b.lamps - a.lamps) * k, drawings: partway(a.drawings, b.drawings, k), bloom: a.bloom + (b.bloom - a.bloom) * k
+        lamps: a.lamps + (b.lamps - a.lamps) * k, drawings: partway(a.drawings, b.drawings, k), bloom: a.bloom + (b.bloom - a.bloom) * k, shadows: a.shadows + (b.shadows - a.shadows) * k
     }
 }
 fn World.own_air(w: World) -> Air {
@@ -121,6 +123,6 @@ fn World.check_hours(w: World, layer: str, clock: bool) fails { BadProject } {
     if !w.hours.is_empty() && !clock { fail problem("$layer: hours need a clock") }
     for i in 0..w.hours.len() {
         let h = w.hours[i]
-        if !is_hour(h.at) || i > 0 && h.at <= w.hours[i - 1].at || h.sun.length() < 0.001 || h.light < 0.0 || h.dark < 0.0 || h.lamps < 0.0 || h.bloom < 0.0 { fail problem("$layer: invalid hour ${h.at}") }
+        if !is_hour(h.at) || i > 0 && h.at <= w.hours[i - 1].at || h.sun.length() < 0.001 || h.light < 0.0 || h.dark < 0.0 || h.lamps < 0.0 || h.bloom < 0.0 || h.shadows < 0.0 || h.shadows > 1.0 { fail problem("$layer: invalid hour ${h.at}") }
     }
 }

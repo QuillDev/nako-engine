@@ -1,0 +1,28 @@
+namespace engine
+
+/// A sunny place with three lamps near someone, who stands in the middle.
+priv fn lamplit(settings: str, now: Option<f32>) -> gfx.Scene {
+    let w = World.load("{\"shadows\":true,\"surface_lamps\":true,$settings,\"lamps\":[{\"at\":{\"x\":2,\"y\":2,\"z\":0},\"color\":{\"x\":4,\"y\":4,\"z\":4}},{\"at\":{\"x\":-3,\"y\":2,\"z\":0},\"color\":{\"x\":4,\"y\":4,\"z\":4}},{\"at\":{\"x\":0,\"y\":2,\"z\":9},\"color\":{\"x\":4,\"y\":4,\"z\":4}}]}") catch { std.json.Bad { .. } => World {} }
+    w.scene(Index {}, [], Camera { target: V3 {}, yaw: 0.0, pitch: 0.7, distance: 14.0, span: 8.0 }, 900, 500, 0, .None, .None, .Some(w.air(now)))
+}
+
+test "the two strongest lamps cast shadows down from where they are, and only when asked" {
+    let s = lamplit("\"lamp_shadows\":0.8", .None)
+    assert s.lamps[0].at[0] == 2.0 && s.lamps[1].at[0] == -3.0
+    assert std.f32.abs(s.lamps[0].dark - 0.8) < 0.001 && std.f32.abs(s.lamps[1].dark - 0.8) < 0.001 && s.lamps[2].sun.is_none()
+    // Halfway down and a metre to the side of a lamp is in line with the ground two metres to that side.
+    for (i, x) in [(0u64, 2.0f32), (1, -3.0)] {
+        let .Some(view) = s.lamps[i].sun else { assert false; return }
+        let (near, far) = (apply(s.suns[view], v3(x + 1.0, 1.0, 0.0)), apply(s.suns[view], v3(x + 2.0, 0.0, 0.0)))
+        // Dividing by how far down each is gives the same place in the view, a quarter of the way to its side.
+        assert std.f32.abs(near.x - 0.25) < 0.001 && std.f32.abs(far.x / 2.0 - 0.25) < 0.001
+    }
+    let plain = lamplit("\"lamp_shadows\":0", .None)
+    assert plain.lamps.len() == 3 && plain.suns.len() == 4 && plain.lamps[0].sun.is_none()
+}
+
+test "the sun's shadows fade towards an hour that has none" {
+    let hours = "\"shadow\":{\"dark\":1},\"hours\":[{\"at\":6,\"shadows\":1},{\"at\":18,\"shadows\":0}]"
+    let dark = [lamplit(hours, .Some(h)).shadow.dark for h in [6.0f32, 12.0, 18.0]]
+    assert dark[0] == 1.0 && std.f32.abs(dark[1] - 0.5) < 0.001 && dark[2] == 0.0
+}

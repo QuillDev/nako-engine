@@ -267,7 +267,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
                 for a in v.stands { if s.sprite(a.sprite.id).is_some() { fail problem("${s.id}: duplicate drawing ${a.sprite.id}") } }
                 s.check_uses(v, p)?
                 v.world.check_hours(l.id, p.clock.is_some())?
-                if !v.world.shadow.is_valid() { fail problem("${l.id}: invalid shadow") }
+                if !v.world.shadow.is_valid() || v.world.lamp_shadows < 0.0 || v.world.lamp_shadows > 1.0 { fail problem("${l.id}: invalid shadow") }
                 if live || v.span < 0.0 || v.distance <= 0.05 || l.w < 1.0 || l.h < 1.0 || l.w > 16384.0 || l.h > 16384.0 || v.ease <= 0.0 || v.damping <= 0.0 || v.limit.x < 0.0 || v.limit.y < 0.0 || v.limit.z < 0.0 { fail problem("${l.id}: expected one valid world view") }
                 live = true
             }
