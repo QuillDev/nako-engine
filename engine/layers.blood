@@ -34,7 +34,7 @@ fn Library.world(b: Library, p: Project, v: View, r: Player, w: u32, h: u32) -> 
     let acting: Option<(u64, gfx.Pose)> = if c.actor is .Some((i, m)) && r.playing is .Some(a) {
         .Some((i, b.motion[m].live(v, a, r.reaction)?))
     } else { .None }
-    let camera = v.camera(r.gaze)
+    let camera = if v.first_person.is_some() { r.eye } else { v.camera(r.gaze) }
     let air = v.world.air(if p.clock is .Some(k) { .Some(k.seen(r.world.now.hour)) } else { .None })
     let world = v.world.scene(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air), .Some(r.shadow(v.world)))
     if air.sky.is_none() { world.background = [0.0; 4] }

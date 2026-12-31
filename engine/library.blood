@@ -130,6 +130,7 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
             b.content(l.id, l.image, l.text)?
             p.check_box(l.id, l.box)?
             if l.view is .Some(v) {
+                if v.first_person is .Some(f) && !f.sound.is_empty() && !b.sounds.contains(f.sound) { fail problem("${l.id}: unknown sound ${f.sound}") }
                 let one = b.cast(v)?
                 one.cards = b.cards(mut data, v)?
                 cast = .Some(move one)

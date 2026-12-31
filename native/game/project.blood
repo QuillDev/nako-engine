@@ -89,6 +89,7 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
     let keeper = move keeper
     if !saved.is_empty() && !r.offer_text(p, saved) { keeper.set_aside() }
     let port = p.viewport(p.width, p.height)
+    let released = false
     let paused = false
     let wait = false
     let last = std.perf.now_ns()
@@ -97,10 +98,17 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
             if wait { last = std.perf.now_ns() }
             wait = false
             match e {
-                .Close => { keeper.keep(r.save_text(p)); return 0 }
-                .Focus { active } => { paused = !active; if paused { r.send(p, engine.Signal { phase: .Cancel }) }; r.dirty = true }
+                .Close => { let _ = win.hold_pointer(false); keeper.keep(r.save_text(p)); return 0 }
+                .Focus { active } => { paused = !active; if paused { let _ = win.hold_pointer(false); r.send(p, engine.Signal { phase: .Cancel }) }; r.dirty = true }
                 .Redraw | .Resize { .. } => r.dirty = true
-                _ => if signal(win, e, port) is .Some(input) { r.send(p, input) }
+                _ => if signal(win, e, port) is .Some(input) {
+                    if r.mouse_look() {
+                        if input.phase == .KeyDown && input.key == "Escape" { released = true; r.send(p, engine.Signal { phase: .Cancel }); continue }
+                        if input.phase == .Down { released = false; continue }
+                        if input.phase == .Move || input.phase == .Up { continue }
+                    }
+                    r.send(p, input)
+                }
             }
         }
         let .Some((w, h)) = win.size() else { wait = true; continue }
@@ -111,6 +119,11 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
             let seconds = std.f32.min(0.05, (now - last).to_f32() * 0.000000001)
             r.send(p, engine.Signal { phase: .Tick, seconds })
             if r.wants_save() || keeper.is_due(seconds) { keeper.keep(r.save_text(p)) }
+        }
+        if !r.mouse_look() { released = false }
+        if win.hold_pointer(!paused && !released && r.mouse_look()) {
+            let (dx, dy) = win.pointer_drift()
+            if dx != 0.0 || dy != 0.0 { r.send(p, engine.Signal { phase: .Look, x: dx, y: dy }) }
         }
         last = now
         if r.wants_copy() is .Some(text) { let _ = win.put_text(text) }

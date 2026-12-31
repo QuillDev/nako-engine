@@ -47,6 +47,18 @@ For dialogue, layer a panel, portrait and `text` over a running world, or put th
 
 A layer with `view:{world,actor,...}` places a live 3D world at `x,y,w,h`. Use model objects, not editor cubes. There is one such view per scene, with one animated object named by `actor`. The sky is transparent unless specified. `span` selects orthographic height; zero uses perspective. `play:{clip,from,to}` selects a named GLB animation range. `looping` repeats it. `still` and `hold` select a reduced motion sample and duration. For pointer tracking, `look` names a layer whose center is the origin, `source` a draggable layer. `aim` and `sway` name nodes in the view, `basis` a joint for reorienting the axes, `gain` radians per pixel, `limit` maximum rotations. `blend` is a second sample time in the clip; `weight` controls how much to mix in on focus, hover or drag.
 
+## First person
+
+On a perspective `view`, add `first_person` instead of `follow`. `at` is the starting point on a level floor. `height` raises the eye above it. The view's `yaw` and `pitch` are radians, initially facing negative Z at zero. `lens` is the tangent of half the vertical field of view. The camera stays put across state changes, even when a state `holds`. Disable the view layer to return the pointer for a menu. In the browser click to capture the mouse, Escape to release it. A `Look` signal carries relative pixel motion in `x,y`.
+
+```json
+{"first_person":{"at":{"z":3},"speed":2,"reach":1.5,"solids":[{"min":{"x":-1,"z":-1},"max":{"x":1,"y":2}}]}}
+```
+
+Set `forward`, `left`, `back`, `right` (default `w`, `a`, `s`, `d`), `sensitivity` in radians per pixel, `speed` in metres per second and `radius` for clearance. `solids` are explicit world boxes for both walking and sight, independent of model geometry. An optional `sound` plays every `stride` metres at `loud` volume.
+
+Give each prompt layer a `focus` box in the same coordinates. Only the nearest enabled prompt under the centre of the view within `reach` shows, including its children. Bind `{"on":"Use","target":"lever","key":"e","state":"pulled"}` to use the focused `lever` layer. Use ordinary layer edits to change a prompt or hide it when the action is no longer available.
+
 ## Components
 
 Define reusable groups in `components` alongside `scenes`. An instance is a layer. It draws its own content first, then its parts, then the next layer. Definitions can nest earlier definitions. A part without a parent follows its instance; `parent` and `beside` inside a definition refer to earlier local parts.

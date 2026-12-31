@@ -98,6 +98,7 @@ fn Player.tick(mut r: Player, p: Project, dt: f32) {
         if r.world.pass(p, dt, stopped) { r.show_sprites(); r.dirty = true }
         if r.sees_time(p, before) { r.dirty = true }
     }
+    r.walk_first(p, dt)
     r.tread(p, dt)
     r.speak(p, dt)
     let (local, global) = (r.elapsed, r.age)
@@ -115,7 +116,9 @@ pub fn Player.active(r: Player, p: Project) -> bool {
     if r.dirty || r.settling || r.playing.is_some() && (r.reaction.focus > 0.0 || r.reaction.swing != 0.0) { return true }
     if r.playing is .Some(a) && !a.finished && !(r.reduced && a.track.looping) { return true }
     if r.pointer.is_some() && r.capture.is_none() && r.pick(s, true) != r.hovered { return true }
-    if !r.is_still(s) && (p.clock.is_some() || r.world.grows(p)) { return true }
+    let stopped = r.state < s.states.len() && s.states[r.state].stops_clock
+    if !r.is_still(s) && (p.clock.is_some() && !stopped || r.world.grows(p)) { return true }
+    if r.mouse_look() && !r.is_paused(s) && s.first_person() is .Some(f) && f.way(r.held).is_some() { return true }
     if !r.is_still(s) { for e in s.events { if e.on == .After && (r.age == 0.0 || e.seconds > r.age) { return true } } }
     for e in s.bindings(r.state) { if e.on == .After && (r.elapsed == 0.0 || e.seconds > r.elapsed) { return true } }
     if !r.is_paused(s) && r.strolling(s) || r.treading(s) || r.speaking(s) { return true }

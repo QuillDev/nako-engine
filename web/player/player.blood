@@ -113,6 +113,14 @@ pub fn nako_offer(at: u64, bytes: [u8]) -> u32 {
     if ok { 1 } else { 0 }
 }
 
+@export("nako_mouse_look")
+pub fn nako_mouse_look(at: u64) -> u32 {
+    let s = std.hot.box_take<Session>(at)
+    let wants = s.player.mouse_look()
+    std.hot.box_put(at, move s)
+    if wants { 1 } else { 0 }
+}
+
 @export("nako_input")
 pub fn nako_input(at: u64, bytes: [u8]) -> u32 {
     let input = std.json.decode_bytes<engine.Signal>(bytes) ?? return 0
