@@ -60,7 +60,7 @@ fn Library.world(b: Library, p: Project, v: View, r: Player, camera: Camera, w: 
     } else { .None }
     let air = v.world.air(if p.clock is .Some(k) { .Some(k.seen(r.world.now.hour)) } else { .None })
     if v.world.rain is .Some(rain) { air = air.in_rain(rain, r.rain(v.world), r.rained) }
-    let (world, actor) = v.world.compose(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air), .Some(r.shadow(v.world)), v.standing(r.cast()))
+    let (world, actor) = v.world.compose(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air), .Some(r.shadow(v.world)), v.standing(r.cast(), r.near))
     if seconds >= 0.0 && !r.reduced && actor is .Some(j) && c.actor is .Some((_, m)) && r.playing is .Some(a) {
         let motion = b.motion[m]
         if motion.garment.is_some() || !motion.jiggle.is_empty() {

@@ -99,7 +99,7 @@ fn Player.tick(mut r: Player, p: Project, dt: f32) {
         if r.sees_time(p, before) { r.dirty = true }
     }
     r.walk_first(p, dt)
-    r.tread(p, dt)
+    if r.tread(p, dt) { return }
     r.speak(p, dt)
     let (local, global) = (r.elapsed, r.age)
     r.elapsed += dt

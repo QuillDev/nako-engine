@@ -139,11 +139,15 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
                 one.cards = b.cards(mut data, v)?
                 one.rain = Library.rain(mut data, v)?
                 cast = .Some(move one)
-                for a in v.stands { for c in a.sprite.clips {
-                    if c.model.is_empty() { continue }
-                    let m = find(b.models, c.model) ?? fail problem("${a.sprite.id}: unknown model ${c.model}")
-                    if b.models[m].rig.is_some() { fail problem("${a.sprite.id}: ${c.model} has joints, and a clip can't bend them") }
-                } }
+                for a in v.stands {
+                    let shown = [c.model.clone() for c in a.sprite.clips]
+                    shown.push(a.mark.clone())
+                    for model in shown {
+                        if model.is_empty() { continue }
+                        let m = find(b.models, model) ?? fail problem("${a.sprite.id}: unknown model $model")
+                        if b.models[m].rig.is_some() { fail problem("${a.sprite.id}: $model has joints, and a clip can't bend them") }
+                    }
+                }
                 for a in v.stands { for u in a.uses {
                     b.content(a.sprite.id, u.hint, "")?
                     b.content(a.sprite.id, u.button, "")?

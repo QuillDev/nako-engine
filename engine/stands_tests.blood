@@ -87,13 +87,13 @@ test "a menu that holds the scene stops walking until it closes, and a held key 
 }
 
 /// A plant that shows a model until it is picked, and then a drawing. The model is a metre wide and high.
-priv fn growing(model: str = "m") -> Option<(Project, Library)> {
+priv fn growing(model: str = "m", move rig: Option<Rig> = .None) -> Option<(Project, Library)> {
     let text = PATCH_OF_GROUND.replace("\"world\":{}", "\"world\":{\"shadows\":true}").replace("\"id\":\"ripe\",", "\"id\":\"ripe\",\"model\":\"$model\",")
     let p = Project.load(text) ?? return .None
     let bounds = Aabb { min: v3(-0.5, 0.0, -0.5), max: v3(0.5, 1.0, 0.5) }
     let b = Library {}
     b.pictures.insert("m", Picture { slot: 0, w: 1, h: 1 })
-    b.models.push(Loaded { name: "m", mesh: 90, picture: 0, pictures: 0, materials: [Material { look: .Surface }], bounds, balls: [gfx.Ball { at: [0.0, 0.5, 0.0], r: 1.0 }] })
+    b.models.push(Loaded { name: "m", mesh: 90, picture: 0, pictures: 0, materials: [Material { look: .Surface }], bounds, balls: [gfx.Ball { at: [0.0, 0.5, 0.0], r: 1.0 }], rig: move rig })
     b.motion.push(Animations {})
     b.bind(p, mut Uploads { pictures: [(paint.Bitmap { w: 1, h: 1, px: Vec.filled(4, 0u8) }, false)] }) ?? return .None
     .Some((move p, move b))
@@ -118,3 +118,5 @@ test "a clip shows its model with a shadow in place of a drawing, and gives way 
 }
 
 test "a clip with a model nobody loaded is refused" { assert growing("n").is_none() }
+
+test "a clip with a model that has joints is refused" { assert growing("m", move .Some(Rig { nodes: [], joints: [], bones: Map.new<str, u64>() })).is_none() && growing().is_some() }

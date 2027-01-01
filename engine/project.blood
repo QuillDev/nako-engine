@@ -123,9 +123,14 @@ pub enum Trigger { Press, Click, Hover, Leave, Drag, Drop, Cross, Loop, KeyDown,
 pub struct Event {
     pub on: Trigger, pub target: str = "", pub key: str = "", pub seconds: f32 = 0.0
     pub set: Vec<Edit> = [], pub state: str = "", pub scene: str = "", pub talk: str = ""
+    /// Where the followed drawing of `scene` stands on arrival. Without it, it stands where it was last.
+    pub arrive: Option<Arrival> = .None
     /// Go on from the saved game. Without one nothing happens.
     pub resume: bool = false
 }
+/// `face` is the way it looks when it uses something, and `clip` and `flip` how it is shown until it moves.
+@derive(std.Json)
+pub struct Arrival { pub at: V3, pub face: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 }, pub clip: str = "", pub flip: bool = false }
 
 @derive(Copy, std.Json)
 pub struct SlideIn { pub dy: f32, pub seconds: f32, pub reveal: Option<f32> = .None, pub expand: f32 = 0.0 }
@@ -211,9 +216,19 @@ fn Scene.check_edits(s: Scene, edits: [Edit], p: Project) fails { BadProject } {
         }
     }
 }
+/// Whether `scene` can be entered from `s`, with someone to arrive there.
+fn Project.check_door(p: Project, s: Scene, scene: str, arrive: Option<Arrival>) fails { BadProject } {
+    if !scene.is_empty() && p.scene(scene).is_none() { fail problem("${s.id}: invalid destination $scene") }
+    let .Some(a) = arrive else { return }
+    if p.scene(scene) is .Some(n) { for l in p.scenes[n].layers {
+        if l.view is .Some(v) && v.stand(v.follow) is .Some(i) && (a.clip.is_empty() || v.stands[i].sprite.clip(a.clip).is_some()) && a.face.length() > 0.001 { return }
+    } }
+    fail problem("${s.id}: nobody can arrive in $scene like that")
+}
 fn Project.check_events(p: Project, s: Scene, events: [Event]) fails { BadProject } {
     for e in events {
-        if !e.scene.is_empty() && (p.scene(e.scene).is_none() || !e.state.is_empty()) { fail problem("${s.id}: invalid destination ${e.scene}") }
+        p.check_door(s, e.scene, e.arrive)?
+        if !e.scene.is_empty() && !e.state.is_empty() { fail problem("${s.id}: invalid destination ${e.scene}") }
         if e.resume && (!e.scene.is_empty() || !e.state.is_empty() || !e.talk.is_empty()) { fail problem("${s.id}: resuming needs no destination") }
         if !e.state.is_empty() && s.state(e.state).is_none() { fail problem("${s.id}: unknown state ${e.state}") }
         if !e.target.is_empty() && s.layer(e.target).is_none() { fail problem("${s.id}: unknown target ${e.target}") }

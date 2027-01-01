@@ -38,6 +38,8 @@ pub struct Player {
     world: Entities = Entities {}
     /// The entities of this scene's view, in its order.
     here: Vec<u64> = []
+    /// The one of them the followed drawing can use now, and where it is among what happens by itself.
+    near: Option<u64> = .None, inside: Option<(u64, u64)> = .None
     /// The entities of each layer's sprites. `places` shows a copy of how they look.
     flat: Vec<Vec<u64>> = [], gaze: V3 = V3 {}
     /// The solid ground of each scene. `Library.begin` fills it.
@@ -68,8 +70,15 @@ pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
 }
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
+    // A thumb that steers through a door keeps steering, if there is the same stick beyond it.
+    let lean: Option<Lean> = .None
+    if r.lean is .Some(a) && s.layer(p.scenes[r.scene].layers[a.layer].id) is .Some(i) && s.layers[i].stick.is_some() {
+        let same = a
+        same.layer = i
+        lean = .Some(same)
+    }
     let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, box: l.box.clone(), image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
-    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds), keeps: r.keeps, copies: std.mem.take(mut r.copies), tuned: std.mem.take(mut r.tuned), rained: r.rained, room: r.room, touch: r.touch }
+    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds), keeps: r.keeps, copies: std.mem.take(mut r.copies), tuned: std.mem.take(mut r.tuned), rained: r.rained, room: r.room, touch: r.touch, finger: r.finger, lean }
     for i in 0..s.layers.len() {
         let l = s.layers[i]
         let own: Vec<u64> = []
@@ -82,6 +91,7 @@ fn Player.enter(mut r: Player, p: Project, scene: u64) {
     }
     r.show_sprites()
     r.look_at_followed(p)
+    r.arrive(p, .None)
     if !s.states.is_empty() { r.edit(p, s.states[0].set) }
     r.place(p)
 }
@@ -157,7 +167,7 @@ fn Player.apply(mut r: Player, p: Project, e: Event) {
     if e.resume { r.resume(p); return }
     if !e.talk.is_empty() && r.talking.is_none() { r.before = r.save(p) }
     r.edit(p, e.set)
-    if p.scene(e.scene) is .Some(n) { r.enter(p, n); return }
+    if p.scene(e.scene) is .Some(n) { r.enter(p, n); r.arrive(p, e.arrive); r.place(p); return }
     r.enter_state(p, e.state)
     if !e.talk.is_empty() { r.start_talk(p, e.talk) }
     r.place(p)
