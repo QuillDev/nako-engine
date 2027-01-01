@@ -1,0 +1,66 @@
+/// Secondary motion on weighted helper joints, after sampling the authored pose.
+namespace engine
+
+@derive(std.Json)
+struct JiggleEntry { springs: Vec<Jiggle> }
+@derive(Copy, std.Json)
+struct Jiggle {
+    joint: u64, point: V3, hz: f32, damping: f32, limit: f32
+    gain: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
+}
+@derive(Copy)
+struct Follower { target: V3, offset: V3 = V3 {}, velocity: V3 = V3 {} }
+
+fn Animations.attach_jiggle(mut a: Animations, settings: [Jiggle]) fails { BadModel } {
+    let used = Vec.filled(a.joints.len(), false)
+    for s in settings {
+        if s.joint >= used.len() || used[s.joint] { fail bad("Invalid or duplicate jiggle joint") }
+        if !(s.hz >= 0.1 && s.hz <= 60.0 && s.damping >= 0.01 && s.damping <= 1.0 && s.limit > 0.0 && std.f32.is_finite(s.limit)) { fail bad("Invalid jiggle spring") }
+        for i in 0..3u64 {
+            if !std.f32.is_finite(s.point.axis(i)) || !(s.gain.axis(i) >= 0.0 && s.gain.axis(i) <= 1.0) { fail bad("Invalid jiggle point or gain") }
+        }
+        used[s.joint] = true
+        a.jiggle.push(s)
+    }
+}
+
+/// Solve the damped spring in the target's moving frame. Linear motion between
+/// samples needs no substep loop, including the critically damped case.
+fn Follower.follow(mut f: Follower, s: Jiggle, target: V3, dt: f32) {
+    if dt <= 0.0 { return }
+    if dt > 0.1 || dt < 0.000001 { f = Follower { target }; return }
+    let speed = target.sub(f.target).times(1.0 / dt)
+    f.target = target
+    let w = std.f32.TAU * s.hz
+    let drag = w * s.damping
+    let rate = w * std.f32.sqrt(1.0 - s.damping * s.damping)
+    let (sn, cs) = std.f32.sin_cos(rate * dt)
+    let k = if rate == 0.0 { dt } else { sn / rate }
+    let decay = std.f32.exp(0.0 - drag * dt)
+    let (x, v) = (f.offset, f.velocity.sub(speed))
+    f.offset = x.times(cs + drag * k).add(v.times(k)).times(decay)
+    let next = v.times(cs - drag * k).sub(x.times(w * w * k)).times(decay)
+    let far = f.offset.length()
+    if far > s.limit {
+        let n = f.offset.unit()
+        f.offset = n.times(s.limit)
+        next = next.sub(n.times(std.f32.max(0.0, next.dot(n))))
+    }
+    f.velocity = speed.add(next)
+}
+
+fn Animations.jiggle_pose(a: Animations, mut d: Draping, mut pose: gfx.Pose, dt: f32) {
+    for i in 0..a.jiggle.len() {
+        let s = a.jiggle[i]
+        let m = pose.joints[s.joint]
+        let target = apply(m, s.point)
+        if i == d.followers.len() { d.followers.push(Follower { target }) }
+        let f = d.followers[i]
+        f.follow(s, target, dt)
+        if f.offset.length() < 0.00001 && f.velocity.length() < 0.0001 { f = Follower { target } }
+        else { d.settling = true }
+        d.followers[i] = f
+        for axis in 0..3u64 { m[12 + axis] += s.gain.axis(axis) * f.offset.axis(axis) }
+        pose.joints[s.joint] = m
+    }
+}

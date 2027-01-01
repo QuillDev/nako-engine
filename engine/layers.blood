@@ -37,11 +37,19 @@ fn Library.world(b: Library, p: Project, v: View, r: Player, w: u32, h: u32, mut
     let camera = if v.first_person.is_some() { r.eye } else { v.camera(r.gaze) }
     let air = v.world.air(if p.clock is .Some(k) { .Some(k.seen(r.world.now.hour)) } else { .None })
     let (world, actor) = v.world.compose(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air), .Some(r.shadow(v.world)))
-    if seconds >= 0.0 && !r.reduced && actor is .Some(j) && c.actor is .Some((_, m)) && r.playing is .Some(a) && b.motion[m].garment is .Some(g) {
-        if d.scene != r.scene || d.model != m || d.clip != a.track.clip {
-            d = Draping { scene: r.scene, model: m, clip: a.track.clip.clone() }
+    if seconds >= 0.0 && !r.reduced && actor is .Some(j) && c.actor is .Some((_, m)) && r.playing is .Some(a) {
+        let motion = b.motion[m]
+        if motion.garment.is_some() || !motion.jiggle.is_empty() {
+            if d.scene != r.scene || d.model != m || d.clip != a.track.clip {
+                d = Draping { scene: r.scene, model: m, clip: a.track.clip.clone() }
+            }
+            d.visible = true
+            motion.jiggle_pose(mut d, mut world.poses[j], seconds)
+            if motion.garment is .Some(g) {
+                if g.cloth.step(mut d.state, world.poses[j], seconds) { g.wrap(mut d, mut world, j, b.models[m]) }
+                else { d.state = Drape {} }
+            }
         }
-        if g.cloth.step(mut d.state, world.poses[j], seconds) { g.wrap(mut d, mut world, j, b.models[m]) }
     }
     if air.sky.is_none() { world.background = [0.0; 4] }
     v.stand_in(mut world, c.cards, r.cast(), camera, air, r.shadow(v.world).long)
@@ -104,6 +112,8 @@ pub fn Library.frame(b: Library, p: Project, r: Player, port: Viewport) -> Optio
 /// Upload `d.uploads` before presenting the frame. Hidden actors have no simulation history.
 pub fn Library.draped(b: Library, p: Project, r: Player, port: Viewport, mut d: Draping, seconds: f32) -> Option<gfx.Frame> {
     d.uploads.clear()
+    d.visible = false
+    d.settling = false
     let s = p.scenes[r.scene]
     let f = gfx.Frame.new(port.w, port.h, 1.0)
     f.clear(0)
@@ -143,6 +153,6 @@ pub fn Library.draped(b: Library, p: Project, r: Player, port: Viewport, mut d: 
         }
         if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.filled(p, live.text), Point { x: pos.at.x + l.pad.x, y: pos.at.y + l.pad.y }, clip, color) { return .None }
     }
-    if d.uploads.is_empty() && !d.state.points.is_empty() { d = Draping {} }
+    if !d.visible && !d.clip.is_empty() { d = Draping {} }
     .Some(move f)
 }

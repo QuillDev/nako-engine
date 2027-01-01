@@ -49,6 +49,18 @@ For dialogue, layer a panel, portrait and `text` over a running world, or put th
 
 A layer with `view:{world,actor,...}` places a live 3D world at `x,y,w,h`. Use model objects, not editor cubes. There is one such view per scene, with one animated object named by `actor`. The sky is transparent unless specified. `span` selects orthographic height; zero uses perspective. `play:{clip,from,to}` selects a named GLB animation range. `looping` repeats it. `still` and `hold` select a reduced motion sample and duration. For pointer tracking, `look` names a layer whose center is the origin, `source` a draggable layer. `aim` and `sway` name nodes in the view, `basis` a joint for reorienting the axes, `gain` radians per pixel, `limit` maximum rotations. `blend` is a second sample time in the clip; `weight` controls how much to mix in on focus, hover or drag.
 
+### Optional jiggle physics
+
+An animated actor can give soft parts their own follow-through. Weight a region to a helper joint that follows its support at rest. Add `NAKO_jiggle` to the GLB's `extensionsUsed` and put this entry in its top-level `extensions`:
+
+```json
+"NAKO_jiggle": {"springs": [
+  {"joint": 7, "point": {"x": 0, "y": 1.2, "z": 0.1}, "hz": 3, "damping": 0.4, "limit": 0.02, "gain": {"x": 0.6, "y": 1, "z": 0.6}}
+]}
+```
+
+`joint` is a skin joint index, once per helper. `point` is the point to follow in mesh bind space, in metres. The engine tracks its animated position after blending and before cloth simulation. It offsets only that joint's skinning matrix, not its children. Use a leaf joint and blend its weights back into the support at the edges. `hz` is the natural frequency (0.1 to 60), `damping` the damping ratio (0.01 to 1, where 1 removes oscillation), `limit` the maximum travel in metres (positive). Optional `gain` scales each model axis from 0 to 1 after limiting; omit the whole vector for full motion, or give only the axes that should move. Stills and reduced motion use the authored pose. Hidden actors and clip changes start fresh; loops keep their momentum.
+
 ### Optional cloth
 
 For an animated actor, put `NAKO_cloth` in the GLB's top-level `extensions` and list it in `extensionsUsed`. Keep the usual skin as the fallback for still instances and reduced motion. The simulation uses metres in bind space, relative to the uniformly scaled `root` joint. Use the model's joint order and triangle part order. Set `gravity:{x,y,z}`, `drag` per second and `iterations` (1 to 32 constraint passes per step). `substeps` (1 to 8, default 1) multiplies the 120 Hz simulation rate for stiffer fabric at higher cost. Optional `bumpers` are joint-driven capsules: `{joint,a:{x,y,z},b:{x,y,z},radius}`. Optional `friction` is a nonnegative coefficient of sliding resistance at body and cloth contacts, zero by default.

@@ -15,6 +15,7 @@ struct Track { node: u64, path: Path, step: bool, keys: Vec<Key> }
 pub struct Animation { pub name: str, pub seconds: f32 = 0.0, tracks: Vec<Track> = [] }
 /// Node and joint order match the model read alongside these clips.
 pub struct Animations {
+    jiggle: Vec<Jiggle> = []
     garment: Option<Garment> = .None
     pub clips: Vec<Animation> = []
     names: Vec<str> = []
