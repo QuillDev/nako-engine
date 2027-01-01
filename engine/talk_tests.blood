@@ -77,6 +77,17 @@ test "a project sets how long letters, auto and skip wait" {
     assert !shows_now(r, "panel")
 }
 
+test "a player who sets text to twice as fast reads twice as many letters" {
+    let p = chat_with("\"pauses\":[]")
+    for (speed, seen) in [(100.0f32, 1u64), (200.0, 2)] {
+        let r = p.begin()
+        r.tuned.push((.TextSpeed, speed))
+        tap(mut r, p, "t")
+        r.send(p, Signal { phase: .Tick, seconds: 0.09 })
+        assert reads_now(r, "text").len() == seen
+    }
+}
+
 test "a project sets where the name goes, how the mark moves and how much the log keeps" {
     let p = chat_with("\"name_side\":\"Right\",\"bob\":{\"by\":0},\"remembers\":1")
     if p.scenes[0].layer("name") is .Some(i) { p.scenes[0].layers[i].w = 50.0 }

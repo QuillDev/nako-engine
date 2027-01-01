@@ -45,17 +45,18 @@ pub struct Player {
     /// The solid ground of each scene. `Library.begin` fills it.
     floors: Vec<Solid> = []
     talking: Option<Talking> = .None, pub said: Vec<Said> = [], pub auto: bool = false
-    /// The saved game an event can resume, and how things were before the conversation that is running.
-    pub saved: Option<Save> = .None, before: Option<Save> = .None
+    /// The saved game of each slot, the slot of the game being played, and how things were before the conversation that is running.
+    pub saved: Vec<Option<Save>> = [], pub slot: u32 = 1, before: Option<Save> = .None
     /// Sounds to play once. The host takes them after every signal.
     pub sounds: Vec<Sound> = []
     /// How many seconds it has rained.
     rained: f32 = 0.0
     /// Steps in puddles whose waves still run. `wading` is where each drawing of the view last stepped.
     waves: Vec<gfx.Wave> = [], wading: Vec<Wading> = []
-    keeps: bool = false, copies: Option<str> = .None
+    /// Whether an edit asked to save, and whether the scene it was asked in is left, with the save already among `saved`.
+    keeps: bool = false, left: bool = false, copies: Option<str> = .None
     /// What sliders changed. It lasts for the run and isn't saved.
-    tuned: Vec<(Setting, f32)> = []
+    tuned: Vec<(Setting, f32)> = [], retuned: bool = false
     /// The size of the window, in the project's pixels.
     room: Point = Point {}
     /// Which hand is in use and the fingers pressing, walking and turning.
@@ -63,12 +64,13 @@ pub struct Player {
 }
 
 pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
-    let r = Player { scene: p.scene(p.start) ?? 0, layout: Layout { camera: Point {} }, reduced, room: Point { x: p.width.to_f32(), y: p.height.to_f32() } }
+    let r = Player { scene: p.scene(p.start) ?? 0, layout: Layout { camera: Point {} }, reduced, room: Point { x: p.width.to_f32(), y: p.height.to_f32() }, saved: [.None for _ in 0..p.slots] }
     r.world = p.entities()
     r.enter(p, r.scene)
     r
 }
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
+    if r.keeps && r.save(p) is .Some(now) { r.remember(move now); r.left = true }
     let s = p.scenes[scene]
     // A thumb that steers through a door keeps steering, if there is the same stick beyond it.
     let lean: Option<Lean> = .None
@@ -78,7 +80,7 @@ fn Player.enter(mut r: Player, p: Project, scene: u64) {
         lean = .Some(same)
     }
     let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, box: l.box.clone(), image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
-    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds), keeps: r.keeps, copies: std.mem.take(mut r.copies), tuned: std.mem.take(mut r.tuned), rained: r.rained, room: r.room, touch: r.touch, finger: r.finger, lean }
+    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds), slot: r.slot, keeps: r.keeps, left: r.left, copies: std.mem.take(mut r.copies), tuned: std.mem.take(mut r.tuned), retuned: r.retuned, rained: r.rained, room: r.room, touch: r.touch, finger: r.finger, lean }
     for i in 0..s.layers.len() {
         let l = s.layers[i]
         let own: Vec<u64> = []
@@ -106,7 +108,7 @@ fn Player.place(mut r: Player, p: Project) {
     for i in 0..s.layers.len() {
         let l = s.layers[i]
         let under = if s.layer(l.parent) is .Some(j) { r.layout.positions[j].visible } else { true }
-        if !under || !r.meets(l.needs) || l.saved && r.saved.is_none() { r.layout.positions[i].visible = false }
+        if !under || !r.meets(l.needs) || l.saved && r.newest().is_none() || l.slot > 0 && r.in_slot(l.slot).is_none() { r.layout.positions[i].visible = false }
     }
     if r.first is .Some(view_at) && s.layers[view_at].view is .Some(v) {
         if !r.looking() || r.is_paused(s) { r.swipe = .None; r.lean = .None }
@@ -136,7 +138,7 @@ fn Player.edit(mut r: Player, p: Project, edits: [Edit]) {
         if !e.sound.is_empty() { r.cue(e.sound, e.loud) }
         if e.until is .Some(hour) { r.skip_to(p, hour) }
         if e.save { r.keeps = true }
-        if e.reset { r.tuned.clear(); r.dirty = true }
+        if e.reset { r.tuned.clear(); r.retuned = true; r.dirty = true }
         if !e.copy.is_empty() { r.copies = .Some(r.filled(p, e.copy)) }
         if e.until.is_some() || e.save || e.reset || !e.copy.is_empty() { continue }
         if !e.count.is_empty() { r.add(e.count, e.by); continue }
@@ -164,7 +166,12 @@ fn Player.edit(mut r: Player, p: Project, edits: [Edit]) {
     }
 }
 fn Player.apply(mut r: Player, p: Project, e: Event) {
-    if e.resume { r.resume(p); return }
+    if e.resume {
+        let slot = if e.slot > 0 { e.slot } else { r.newest() ?? 0 }
+        if r.in_slot(slot).is_some() { r.edit(p, e.set); r.resume(p, slot) }
+        return
+    }
+    if e.fresh { r.begin_again(p, e.slot) }
     if !e.talk.is_empty() && r.talking.is_none() { r.before = r.save(p) }
     r.edit(p, e.set)
     if p.scene(e.scene) is .Some(n) { r.enter(p, n); r.arrive(p, e.arrive); r.place(p); return }

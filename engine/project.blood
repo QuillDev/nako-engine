@@ -13,6 +13,10 @@ pub struct Project {
     pub save: str = ""
     /// Seconds of play between saves. Closing the game saves too, and at 0 only that does.
     pub save_every: f32 = 180.0
+    /// How many games someone can keep side by side. Events and layers name one by its `slot`, from 1.
+    pub slots: u32 = 1
+    /// What sliders set that stays the same in every game and the next time it is played, such as `Volume`.
+    pub keeps: Vec<Setting> = []
     /// Fill a window of any shape. What doesn't fit `width` and `height` is more room, which `grow` and `side` of each layer share out. Without it there are bars.
     pub fills: bool = false
 }
@@ -85,6 +89,8 @@ pub struct Layer {
     pub only: Option<Hand> = .None
     /// It only shows while there is a saved game to resume.
     pub saved: bool = false
+    /// It only shows while this slot has a saved game, and its text names the numbers and time of that one.
+    pub slot: u32 = 0
 }
 
 /// One transparent, live world per scene. `span` is an orthographic view's height in metres; zero uses perspective.
@@ -125,8 +131,10 @@ pub struct Event {
     pub set: Vec<Edit> = [], pub state: str = "", pub scene: str = "", pub talk: str = ""
     /// Where the followed drawing of `scene` stands on arrival. Without it, it stands where it was last.
     pub arrive: Option<Arrival> = .None
-    /// Go on from the saved game. Without one nothing happens.
-    pub resume: bool = false
+    /// Go on from the saved game in `slot`. Without one nothing happens. Without a `slot` it is the one played last, or else the first there is.
+    pub resume: bool = false, pub slot: u32 = 0
+    /// Begin again, with everything as at the start, in `slot` or the one played last. What is saved there stays until this game is saved.
+    pub fresh: bool = false
 }
 /// `face` is the way it looks when it uses something, and `clip` and `flip` how it is shown until it moves.
 @derive(std.Json)
@@ -229,7 +237,8 @@ fn Project.check_events(p: Project, s: Scene, events: [Event]) fails { BadProjec
     for e in events {
         p.check_door(s, e.scene, e.arrive)?
         if !e.scene.is_empty() && !e.state.is_empty() { fail problem("${s.id}: invalid destination ${e.scene}") }
-        if e.resume && (!e.scene.is_empty() || !e.state.is_empty() || !e.talk.is_empty()) { fail problem("${s.id}: resuming needs no destination") }
+        if e.resume && (e.fresh || !e.scene.is_empty() || !e.state.is_empty() || !e.talk.is_empty()) { fail problem("${s.id}: resuming needs no destination") }
+        if e.slot > p.slots || e.slot > 0 && !e.resume && !e.fresh { fail problem("${s.id}: invalid slot ${e.slot}") }
         if !e.state.is_empty() && s.state(e.state).is_none() { fail problem("${s.id}: unknown state ${e.state}") }
         if !e.target.is_empty() && s.layer(e.target).is_none() { fail problem("${s.id}: unknown target ${e.target}") }
         if e.on == .Use {
@@ -263,6 +272,8 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
         if x.id.is_empty() || p.box(x.id) != .Some(i) || x.border < 0.0 || x.round < 0.0 { fail problem("invalid or duplicate box ${x.id}") }
     }
     if p.save_every < 0.0 { fail problem("negative save_every") }
+    if p.slots == 0 || p.slots > MOST_SLOTS { fail problem("expected 1 to $MOST_SLOTS slots") }
+    if p.keeps.contains(.Hour) { fail problem("the hour belongs to a saved game") }
     if !p.save.is_empty() && !is_save_folder(p.save) { fail problem("invalid save folder ${p.save}") }
     for n in 0..p.scenes.len() {
         let s = p.scenes[n]
@@ -282,6 +293,7 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
             for id in l.around { if (s.layer(id) ?? 0) <= i { fail problem("${l.id}: expected later layer $id") } }
             if !l.box.is_empty() && !l.has_size() { fail problem("${l.id}: a box needs a size") }
             check_needs(p.counts, l.needs, l.id)?
+            if l.slot > p.slots { fail problem("${l.id}: invalid slot ${l.slot}") }
             if l.slider is .Some(k) { k.check(l, p.clock.is_some())? }
             if l.stick is .Some(k) { k.check(s, l)? }
             if l.button is .Some(b) && (b.key.is_empty() || !l.has_size()) { fail problem("${l.id}: a button needs a key and a size") }

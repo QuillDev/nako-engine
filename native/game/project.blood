@@ -85,9 +85,17 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
     slot = 0
     for (pic, fine) in move pictures { if !win.upload(slot, move pic, fine) { return 3 }; slot += 1 }
     let r = b.begin(p, reduced)
-    let (keeper, saved) = Keeper.open(SavePlan { folder: p.save.clone(), every: p.save_every })
-    let keeper = move keeper
-    if !saved.is_empty() && !r.offer_text(p, saved) { keeper.set_aside() }
+    let plan = SavePlan { folder: p.save.clone(), every: p.save_every }
+    let keepers: Vec<Keeper> = []
+    for slot in 1..p.slots + 1 {
+        let (keeper, saved) = Keeper.open(plan, if slot == 1 { "save" } else { "save-$slot" })
+        let keeper = move keeper
+        if !saved.is_empty() && !r.offer_text(p, saved, slot) { keeper.set_aside() }
+        keepers.push(move keeper)
+    }
+    let (kept, settings) = Keeper.open(plan, "settings")
+    let kept = move kept
+    if !settings.is_empty() && !r.offer_settings(p, settings) { kept.set_aside() }
     let port = p.viewport(p.width, p.height)
     let released = false
     let draping = engine.Draping {}
@@ -99,7 +107,7 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
             if wait { last = std.perf.now_ns() }
             wait = false
             match e {
-                .Close => { let _ = win.hold_pointer(false); keeper.keep(r.save_text(p)); return 0 }
+                .Close => { let _ = win.hold_pointer(false); let text = r.save_text(p); keepers[r.slot - 1].keep(text); return 0 }
                 .Focus { active } => { paused = !active; if paused { let _ = win.hold_pointer(false); r.send(p, engine.Signal { phase: .Cancel }) }; r.dirty = true }
                 .Redraw | .Resize { .. } => r.dirty = true
                 _ => if signal(win, e, port) is .Some(input) {
@@ -119,7 +127,8 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
         let seconds = if paused { 0.0f32 } else { std.f32.min(0.05, (now - last).to_f32() * 0.000000001) }
         if !paused {
             r.send(p, engine.Signal { phase: .Tick, seconds })
-            if r.wants_save() || keeper.is_due(seconds) { keeper.keep(r.save_text(p)) }
+            if r.wants_save() || keepers[r.slot - 1].is_due(seconds) { let text = r.save_text(p); keepers[r.slot - 1].keep(text) }
+            if r.wants_settings(p) is .Some(text) { kept.keep(text) }
         }
         if !r.mouse_look() { released = false }
         if win.hold_pointer(!paused && !released && r.mouse_look()) {

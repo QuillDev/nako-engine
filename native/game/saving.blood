@@ -6,13 +6,13 @@ pub struct SavePlan { pub folder: str = "", pub every: f32 = 180.0 }
 
 struct Keeper { file: str = "", every: f32 = 0.0, last: str = "", age: f32 = 0.0 }
 
-/// The keeper and what was saved before, or empty text.
-fn Keeper.open(plan: SavePlan) -> (Keeper, str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+/// The keeper of the file called `name` and what was saved in it before, or empty text.
+fn Keeper.open(plan: SavePlan, name: str = "save") -> (Keeper, str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     if plan.folder.is_empty() { return (Keeper {}, "") }
     if !engine.is_save_folder(plan.folder) { std.sys.Stdio.eprintln("invalid save folder ${plan.folder}"); return (Keeper {}, "") }
     let folder = std.path.join(std.path.join(nako.platform.config_root(), "nako-games"), plan.folder)
     if (try std.sys.Fs.make_dir_all(folder)).is_err() { std.sys.Stdio.eprintln("cannot make $folder"); return (Keeper {}, "") }
-    let k = Keeper { file: std.path.join(folder, "save.json"), every: plan.every }
+    let k = Keeper { file: std.path.join(folder, "$name.json"), every: plan.every }
     if !(std.sys.Fs.exists(k.file) ?? true) { return (move k, "") }
     let text = std.sys.Fs.read_text(k.file) ?? ""
     if text.is_empty() { k.set_aside() }

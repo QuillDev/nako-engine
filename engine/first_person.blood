@@ -77,7 +77,7 @@ fn Player.in_sight(r: Player, s: Scene) -> Option<u64> {
     for n in 0..s.layers.len() {
         let l = s.layers[n]
         let .Some(box) = l.focus else { continue }
-        if !r.places[n].visible || !r.places[n].enabled || !r.meets(l.needs) || l.saved && r.saved.is_none() { continue }
+        if !r.places[n].visible || !r.places[n].enabled || !r.meets(l.needs) || l.saved && r.newest().is_none() || l.slot > 0 && r.in_slot(l.slot).is_none() { continue }
         if s.layer(l.parent) is .Some(j) && !r.layout.positions[j].visible { continue }
         if box.reach(ray) is .Some(d) && d <= far {
             focus = .Some(n)

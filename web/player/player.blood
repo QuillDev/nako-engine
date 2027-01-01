@@ -105,12 +105,47 @@ pub fn nako_copy(at: u64, mut out: [u8]) -> u32 {
     std.hot.box_put(at, move s)
     n
 }
-/// 0 when the saved text can't be used.
-@export("nako_offer")
-pub fn nako_offer(at: u64, bytes: [u8]) -> u32 {
+/// How many games can be kept side by side.
+@export("nako_slots")
+pub fn nako_slots(at: u64) -> u32 {
+    let s = std.hot.box_take<Session>(at)
+    let count = s.project.slots
+    std.hot.box_put(at, move s)
+    count
+}
+/// Which of them is played now. `nako_save` is for this one.
+@export("nako_slot")
+pub fn nako_slot(at: u64) -> u32 {
+    let s = std.hot.box_take<Session>(at)
+    let slot = s.player.slot
+    std.hot.box_put(at, move s)
+    slot
+}
+/// The settings to keep between runs, once they have changed. Handing them over forgets that.
+@export("nako_settings")
+pub fn nako_settings(at: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Session>(at)
+    let text = s.player.wants_settings(s.project) ?? ""
+    let n = hand_over(text, mut out)
+    if n != 0 && out.is_empty() { s.player.retuned = true }
+    std.hot.box_put(at, move s)
+    n
+}
+/// 0 when the settings can't be read.
+@export("nako_offer_settings")
+pub fn nako_offer_settings(at: u64, bytes: [u8]) -> u32 {
     let text = std.text.from_utf8_slice(bytes) ?? return 0
     let s = std.hot.box_take<Session>(at)
-    let ok = s.player.offer_text(s.project, text)
+    let ok = s.player.offer_settings(s.project, text)
+    std.hot.box_put(at, move s)
+    if ok { 1 } else { 0 }
+}
+/// 0 when the saved text can't be used.
+@export("nako_offer")
+pub fn nako_offer(at: u64, slot: u32, bytes: [u8]) -> u32 {
+    let text = std.text.from_utf8_slice(bytes) ?? return 0
+    let s = std.hot.box_take<Session>(at)
+    let ok = s.player.offer_text(s.project, text, slot)
     std.hot.box_put(at, move s)
     if ok { 1 } else { 0 }
 }

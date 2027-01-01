@@ -2,6 +2,7 @@
 namespace engine
 
 const SAVE_VERSION: u32 = 1
+const MOST_SLOTS: u32 = 99
 @derive(std.Json)
 pub struct Save {
     pub version: u32, pub scene: str, pub kept: Vec<Kept> = []
@@ -52,26 +53,79 @@ pub fn Player.save(r: Player, p: Project) -> Option<Save> {
     .Some(move out)
 }
 
-/// Hand over a saved game for an event to `resume`. False when this project can't go on from it.
-pub fn Player.offer(mut r: Player, p: Project, move s: Save) -> bool {
+/// The saved game of a slot.
+fn Player.in_slot(r: Player, slot: u32) -> Option<view Save> {
+    if slot == 0 || slot.to_u64() > r.saved.len() { return .None }
+    if r.saved[slot - 1] is .Some(s) { .Some(s) } else { .None }
+}
+/// The slot played last if it has a saved game, or else the first that does.
+fn Player.newest(r: Player) -> Option<u32> {
+    if r.in_slot(r.slot).is_some() { return .Some(r.slot) }
+    for n in 1..r.saved.len() + 1 { if r.in_slot(n.to_u32()).is_some() { return .Some(n.to_u32()) } }
+    .None
+}
+fn Player.remember(mut r: Player, move s: Save) { r.saved[r.slot - 1] = .Some(move s) }
+
+/// Hand over the saved game of a slot for an event to `resume`. False when this project can't go on from it.
+pub fn Player.offer(mut r: Player, p: Project, move s: Save, slot: u32 = 1) -> bool {
     let .Some(n) = p.scene(s.scene) else { return false }
-    if s.version != SAVE_VERSION || !p.scenes[n].saves { return false }
-    r.saved = .Some(move s)
+    if s.version != SAVE_VERSION || !p.scenes[n].saves || slot == 0 || slot > p.slots { return false }
+    r.saved[slot - 1] = .Some(move s)
     r.place(p)
     true
 }
 /// Whether an edit asked to have the game saved since the last call. A conversation ends first, since it isn't kept halfway.
 pub fn Player.wants_save(mut r: Player) -> bool { if r.talking.is_some() { false } else { std.mem.replace(mut r.keeps, false) } }
-/// The save as text for a host to keep, or empty when there is nothing to save now.
-pub fn Player.save_text(r: Player, p: Project) -> str { if r.save(p) is .Some(s) { std.json.encode(s) } else { "" } }
-pub fn Player.offer_text(mut r: Player, p: Project, text: str) -> bool {
+/// The save as text for a host to keep for `slot`, or empty when there is nothing to save now.
+pub fn Player.save_text(mut r: Player, p: Project) -> str {
+    if r.left { r.left = false }
+    else {
+        let .Some(s) = r.save(p) else { return "" }
+        let is_first = r.in_slot(r.slot).is_none()
+        r.remember(move s)
+        if is_first { r.place(p) }
+    }
+    if r.in_slot(r.slot) is .Some(s) { std.json.encode(s) } else { "" }
+}
+pub fn Player.offer_text(mut r: Player, p: Project, text: str, slot: u32 = 1) -> bool {
     let s = std.json.decode<Save>(text) ?? return false
-    r.offer(p, move s)
+    r.offer(p, move s, slot)
+}
+/// Put the numbers and the time of a saved game into text that names them.
+fn Save.filled(s: Save, p: Project, text: str) -> str {
+    let out = text.clone()
+    for c in p.counts {
+        let value = c.start
+        for one in s.kept { if one.id == c.id && one.count is .Some(n) { value = n } }
+        out = out.replace("{${c.id}}", "$value")
+    }
+    if p.clock is .Some(c) {
+        let now = s.now ?? Now { hour: c.start }
+        out = out.replace("{day}", "${now.day}").replace("{time}", c.face(now.hour))
+    }
+    out
+}
+/// What a layer's text says now.
+fn Player.written(r: Player, p: Project, l: Layer, text: str) -> str {
+    if l.slot > 0 && r.in_slot(l.slot) is .Some(s) { return s.filled(p, text) }
+    r.filled(p, text)
+}
+/// Everything as at the start, in this slot or the one played last.
+fn Player.begin_again(mut r: Player, p: Project, slot: u32) {
+    if slot > 0 { r.slot = slot }
+    r.world = p.entities()
+    r.said = []
+    r.rained = 0.0
+    r.show_sprites()
+    r.look_at_followed(p)
 }
 /// Names, clips and stages that are gone keep what the project starts with.
-fn Player.resume(mut r: Player, p: Project) {
-    let .Some(s) = move r.saved.take() else { return }
+fn Player.resume(mut r: Player, p: Project, slot: u32 = 1) {
+    if r.in_slot(slot).is_none() { return }
+    let .Some(s) = r.saved[slot - 1].clone() else { return }
     let .Some(n) = p.scene(s.scene) else { return }
+    r.slot = slot
+    r.keeps = false
     r.world = p.entities()
     if s.now is .Some(t) && p.clock.is_some() && t.day > 0 && is_hour(t.hour) { r.world.now = t }
     r.enter(p, n)
