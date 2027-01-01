@@ -118,7 +118,7 @@ pub fn Player.active(r: Player, p: Project) -> bool {
     if r.pointer.is_some() && r.capture.is_none() && r.pick(s, true) != r.hovered { return true }
     let stopped = r.state < s.states.len() && s.states[r.state].stops_clock
     if !r.is_still(s) && (p.clock.is_some() && !stopped || r.world.grows(p)) { return true }
-    if r.mouse_look() && !r.is_paused(s) && s.first_person() is .Some(f) && f.way(r.held).is_some() { return true }
+    if r.looking() && !r.is_paused(s) && s.first_person() is .Some(f) && r.first_way(f).is_some() { return true }
     if !r.is_still(s) { for e in s.events { if e.on == .After && (r.age == 0.0 || e.seconds > r.age) { return true } } }
     for e in s.bindings(r.state) { if e.on == .After && (r.elapsed == 0.0 || e.seconds > r.elapsed) { return true } }
     if !r.is_paused(s) && (r.strolling(s) || !r.reduced && r.rains(s)) || r.treading(s) || r.speaking(s) { return true }

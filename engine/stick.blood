@@ -5,7 +5,7 @@ namespace engine
 @derive(Copy, Eq, std.Json)
 pub enum Hand { Touch, Mouse }
 
-/// A finger that lands on a layer with one walks whoever the `walk` keys do, any way it leans from the middle of `base`. Layers in front of it still get their own presses.
+/// A finger that lands on a layer with one walks in first person or moves whoever the `walk` keys do, any way it leans from the middle of `base`. Layers in front of it still get their own presses.
 /// `base` and `knob` are the layers that show it. The knob follows the finger, up to `reach` from the middle. Nobody walks before it is `dead` of the way there.
 /// All three hide until a finger touches the screen, and while the world stands still.
 @derive(std.Json)
@@ -16,6 +16,7 @@ fn Stick.check(k: Stick, s: Scene, l: Layer) fails { BadProject } {
 }
 
 /// Pressing a layer with one taps `key`. It hides while the world stands still.
+/// A matching first-person `Use` in sight lights it with `near`.
 /// While the followed drawing can use something with that key, the layer wears the box `near` and shows the use's `button` picture.
 @derive(std.Json)
 pub struct Button { pub key: str, pub near: str = "" }
@@ -37,36 +38,63 @@ fn Lean.to(a: Lean, k: Stick, x: f32, y: f32) -> Lean {
 }
 /// Which way someone walks now, and the stride to show.
 fn Player.way(r: Player, w: Walk) -> Option<(f32, f32, u64)> {
-    let .Some(a) = r.lean else { return w.way(r.held) }
-    if !a.walks { return w.way(r.held) }
+    if r.steering() is .Some(by) { return .Some(by) }
+    w.way(r.held)
+}
+fn Player.steering(r: Player) -> Option<(f32, f32, u64)> {
+    let .Some(a) = r.lean else { return .None }
+    if !a.walks { return .None }
     let far = std.f32.hypot(a.by.x, a.by.y)
     .Some((a.by.x / far, a.by.y / far, a.stride))
 }
 /// Whether another finger is pressing already.
 fn Player.is_taken(r: Player, input: Signal) -> bool { r.finger is .Some(f) && f != input.finger }
 
-/// Let a finger use a stick. False leaves it to everything else.
+/// A finger turning the first-person view, independent of the stick and button fingers.
+@derive(Copy)
+struct Swipe { finger: i64, last: Point }
+
+/// Claim touches that start on a stick or on empty space in first person.
 fn Player.thumb(mut r: Player, p: Project, input: Signal) -> bool {
     let s = p.scenes[r.scene]
     match input.phase { .Look | .Tick | .KeyDown | .KeyUp => { return false }, _ => {} }
     let moves = input.phase == .Down || input.phase == .Move
-    if moves && input.touch != r.touch { r.touch = input.touch; r.place(p) }
+    // Switching to the mouse or losing the window releases both thumbs.
+    if moves && input.touch != r.touch {
+        r.touch = input.touch
+        r.swipe = .None
+        r.lean = .None
+        r.place(p)
+    } else if !input.touch && input.phase == .Cancel {
+        r.swipe = .None
+        if r.lean.take().is_some() { r.place(p) }
+    }
+    if !input.touch { return false }
     let at = Point { x: input.x, y: input.y }
-    if r.lean is .Some(a) {
-        // A window that loses focus lets go of everything.
-        if input.phase == .Cancel && !input.touch { r.lean = .None; r.place(p); return false }
-        if !input.touch || a.finger != input.finger { return false }
+    if r.swipe is .Some(t) && t.finger == input.finger {
+        if input.phase == .Move {
+            r.swipe = .Some(Swipe { finger: input.finger, last: at })
+            r.turn(p, at.x - t.last.x, at.y - t.last.y)
+        } else { r.swipe = .None }
+        return true
+    }
+    if r.lean is .Some(a) && a.finger == input.finger {
         r.lean = if moves { .Some(r.leaning(s, a, at)) } else { .None }
         r.place(p)
         return true
     }
-    if input.phase != .Down || !input.touch || r.talking.is_some() { return false }
+    if input.phase != .Down || r.talking.is_some() { return false }
     let before = r.pointer
     r.pointer = .Some(at)
     let on = r.pick(s, false)
     r.pointer = before
-    let .Some(i) = on else { return false }
-    if s.layers[i].stick.is_none() { return false }
+    let .Some(i) = on else {
+        if !r.looking() || r.is_paused(s) || r.swipe.is_some() { return false }
+        if binding(s.bindings(r.state), .Press, "", "").is_some() || binding(s.events, .Press, "", "").is_some() { return false }
+        r.swipe = .Some(Swipe { finger: input.finger, last: at })
+        return true
+    }
+    if s.layers[i].stick.is_none() || r.lean.is_some() { return false }
     r.lean = .Some(r.leaning(s, Lean { layer: i, finger: input.finger }, at))
     r.place(p)
     true
@@ -104,7 +132,10 @@ fn Player.light_buttons(mut r: Player, s: Scene, v: View, found: Option<(u64, u6
         let .Some(b) = l.button else { continue }
         if b.near.is_empty() { continue }
         let (box, image) = (l.box.clone(), l.image.clone())
-        if found is .Some((i, k)) && v.stands[i].uses[k].keys.contains(b.key) {
+        if r.focused is .Some(i) && r.layout.positions[i].visible {
+            let id = s.layers[i].id
+            if binding(s.bindings(r.state), .Use, id, b.key).is_some() || binding(s.events, .Use, id, b.key).is_some() { box = b.near.clone() }
+        } else if found is .Some((i, k)) && v.stands[i].uses[k].keys.contains(b.key) {
             box = b.near.clone()
             if !v.stands[i].uses[k].button.is_empty() { image = v.stands[i].uses[k].button.clone() }
         }
