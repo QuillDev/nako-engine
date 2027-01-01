@@ -98,10 +98,11 @@ fn is_seen(sight: gfx.Sight, b: gfx.Ball, foot: Option<f32>) -> bool {
 /// `acting` is the one object that moves by itself, and how it stands. Every other person stands still.
 /// The cubes are the crowd at `CUBES`, which `Index.changes` keeps up to date.
 pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, preview: Option<Object> = .None, now: Option<Air> = .None, shadow: Option<ShadowStyle> = .None) -> gfx.Scene {
-    let (scene, _) = w.compose(index, models, camera, width, height, background, acting, preview, now, shadow)
+    let (scene, _) = w.compose(index, models, camera, width, height, background, acting, preview, now, shadow, [])
     move scene
 }
-fn World.compose(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, preview: Option<Object>, now: Option<Air>, shadow: Option<ShadowStyle>) -> (gfx.Scene, Option<u64>) {
+/// `standing` are objects that come and go, so they aren't in the index.
+fn World.compose(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, preview: Option<Object>, now: Option<Air>, shadow: Option<ShadowStyle>, standing: [Object]) -> (gfx.Scene, Option<u64>) {
     let actor: Option<u64> = .None
     let air = now ?? w.air(.None)
     let sun = if w.shadows { air.sun } else { v3(0.45, 0.8, 0.6).unit() }
@@ -121,14 +122,15 @@ fn World.compose(w: World, index: Index, models: [Loaded], camera: Camera, width
         color[3] = 0.72
         glass.push((o.at.sub(camera.eye()).length(), gfx.MeshDraw { mesh: CUBE, look: .Glass, inst: gfx.MeshInst { model: transform(o.at, NO_TURN, o.size), color, shade: color } }))
     }
-    let count = index.models.len() + if preview is .Some(o) && !o.model.is_empty() { 1 } else { 0 }
+    let (own, kept) = (index.models.len(), index.models.len() + standing.len())
+    let count = kept + if preview is .Some(o) && !o.model.is_empty() { 1 } else { 0 }
     for j in 0..count {
-        let extra = j == index.models.len()
-        let at = if extra { w.objects.len() } else { index.models[j] }
-        let o = if extra && preview is .Some(p) { p } else { w.objects[at] }
+        let extra = j == kept
+        let at = if j < own { index.models[j] } else { w.objects.len() + j - own }
+        let o = if extra && preview is .Some(p) { p } else if j < own { w.objects[at] } else { standing[j - own] }
         let .Some(i) = find(models, o.model) else { continue }
         if acting is .Some(a) && a.0 == at && camera.ghost > 0.98 { continue }
-        let b = if extra { o.around(models[i].bounds) } else { index.boxes[at] }
+        let b = if j < own { index.boxes[at] } else { o.around(models[i].bounds) }
         let mid = b.min.add(b.max).times(0.5)
         // What is out of view can still show in the water around its foot.
         let foot: Option<f32> = if air.rain > 0.0 { .Some(b.min.y) } else { .None }
@@ -242,7 +244,7 @@ fn World.compose(w: World, index: Index, models: [Loaded], camera: Camera, width
         out.shadow.dark *= air.shadows
         out.suns = camera.suns(width.to_f32() / height.to_f32(), style.from(air.sun), w.anchor_distant_shadows)
         if w.surface_lamps && w.lamp_shadows > 0.0 { look_from_lamps(mut out, if camera.span > 0.0 { camera.target } else { camera.eye() }, w.lamp_shadows) }
-        out.casters = w.casters(index, models, out, people)
+        out.casters = w.casters(index, models, out, people, standing)
     }
     // The farthest first, so nearer glass goes over it.
     let order = [(glass[i].0.to_bits(), i) for i in 0..glass.len()]

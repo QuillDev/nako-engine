@@ -122,7 +122,7 @@ In a `view`, `stands` puts flat drawings upright in the 3D world. They walk on i
 
 ## World time and saves
 
-Every sprite, standing drawing and count is an entity that lasts for the whole run, so a scene is as it was left when someone comes back. Give a drawing `stages:[{id,clip,seconds,next}]` for anything that changes over time, such as a plant or a lamp. It starts in the first, and an edit with `stage` moves it to another. Stages run on world time, also in scenes nobody is in. World time stops during a conversation and in a state with `holds:true`.
+Every sprite, standing drawing and count is an entity that lasts for the whole run, so a scene is as it was left when someone comes back. Give a drawing `stages:[{id,clip,seconds,next}]` for anything that changes over time, such as a plant or a lamp. It starts in the first, and an edit with `stage` moves it to another. A clip with a `model` shows that 3D model instead of its cells, with its own light and shadow, so a plant can grow as drawings and ripen into a model. The drawing's `turn` is how many degrees such models turn. The model needs no joints, and nobody stands on it or bumps into it beyond the drawing's `radius`. Stages run on world time, also in scenes nobody is in. World time stops during a conversation and in a state with `holds:true`.
 
 To save, give the project a `save` folder name and put `saves:true` on the scenes to save in. An event with `resume:true` goes on from the saved game, and a layer with `saved:true` only shows while there is one. A save holds only positions, clips, stages and counts that changed, by id, so art and text can change under it. Layers, 3D model animation and the conversation log aren't saved. Renaming a scene, drawing or count loses what was saved for it.
 
