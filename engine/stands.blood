@@ -13,6 +13,8 @@ pub struct Standee { pub sprite: Sprite, pub at: V3 = V3 {}, pub tall: f32 = 1.7
     pub ahead: f32 = 0.45, pub rise: f32 = 0.6
     /// A sheet laid out like its own, of only what gives off light. Without `hours` it always shines.
     pub glow: str = ""
+    /// How far the models of its clips turn, in degrees around Y.
+    pub turn: f32 = 0.0
 }
 
 /// What one of `keys` does while this drawing shows `clip`, or any clip when that is empty. `hint` is the prompt's picture, and `button` the one on a touch button.
@@ -170,6 +172,19 @@ fn Library.cards(b: Library, mut data: Uploads, v: View) -> Vec<Card> fails { Ba
     out
 }
 
+/// The model a stand shows now, or nothing when it shows a drawing.
+fn Standee.model(s: Standee, now: StandNow) -> Option<Object> {
+    let c = s.sprite.clips[s.sprite.clip(now.now.clip) ?? 0]
+    if c.model.is_empty() { return .None }
+    .Some(Object { name: s.sprite.id.clone(), model: c.model.clone(), at: now.on.at, turn: s.turn, casts_shadow: s.casts_shadow })
+}
+/// The models that stands show now.
+fn View.standing(v: View, now: [StandNow]) -> Vec<Object> {
+    let out: Vec<Object> = []
+    for i in 0..now.len() { if v.stands[i].model(now[i]) is .Some(o) { out.push(move o) } }
+    out
+}
+
 /// Add the stands to a finished scene. An upright card looks shorter from above, so it is made taller by as much.
 fn View.stand_in(v: View, mut scene: gfx.Scene, cards: [Card], now: [StandNow], camera: Camera, air: Air, long: f32 = 1.0) {
     let turn = turn_y(camera.yaw * 57.29578)
@@ -183,6 +198,7 @@ fn View.stand_in(v: View, mut scene: gfx.Scene, cards: [Card], now: [StandNow], 
     order.sort()
     for (_, i) in order {
         let s = v.stands[i]
+        if s.model(now[i]).is_some() { continue }
         let cell = s.sprite.cell(now[i].now)
         let n = cell.v / s.sprite.h * s.sprite.columns + cell.u / s.sprite.w
         let .Some((plain, turned_round)) = cards[i].meshes.lookup(n) else { continue }

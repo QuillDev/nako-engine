@@ -98,10 +98,12 @@ fn leaning(lamp: V3, at: V3, wide: f32, tall: f32, long: f32) -> Option<[f32; 16
 }
 
 /// `people` are the ones who are bent by a pose, and which.
-fn World.casters(w: World, index: Index, models: [Loaded], scene: gfx.Scene, people: [(u64, u64)]) -> Vec<gfx.Caster> {
+fn World.casters(w: World, index: Index, models: [Loaded], scene: gfx.Scene, people: [(u64, u64)], standing: [Object]) -> Vec<gfx.Caster> {
     let out: Vec<gfx.Caster> = []
-    for at in index.models {
-        let o = w.objects[at]
+    let own = index.models.len()
+    for j in 0..own + standing.len() {
+        let at = if j < own { index.models[j] } else { w.objects.len() + j - own }
+        let o = if j < own { w.objects[at] } else { standing[j - own] }
         if !o.casts_shadow || o.sky { continue }
         let .Some(i) = find(models, o.model) else { continue }
         let one = models[i]
@@ -110,7 +112,7 @@ fn World.casters(w: World, index: Index, models: [Loaded], scene: gfx.Scene, peo
         for p in people { if p.0 == at { pose = .Some(p.1) } }
         if one.rig.is_some() && pose.is_none() { continue }
         let spot = gfx.Spot { at: [o.at.x, o.at.y, o.at.z], turn: o.rotation(), size: [o.size.x, o.size.y, o.size.z] }
-        let b = index.boxes[at]
+        let b = if j < own { index.boxes[at] } else { o.around(one.bounds) }
         let mid = b.min.add(b.max).times(0.5)
         let body = gfx.Ball { at: [mid.x, mid.y, mid.z], r: b.max.sub(b.min).length() }
         for k in 0..one.materials.len() {
