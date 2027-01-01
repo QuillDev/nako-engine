@@ -138,3 +138,46 @@ test "a mouse still presses after focus was lost under a finger" {
     r.send(p, Signal { phase: .Down, x: 85.0, y: 15.0 })
     assert r.places[4].text == "hit"
 }
+
+test "walk and look together, then press the lit button to use what's in sight" {
+    let p = Project.load("""
+    {"width":100,"height":100,"start":"a","boxes":[{"id":"dim"},{"id":"lit"}],"scenes":[{"id":"a","layers":[
+      {"id":"view","w":100,"h":100,"view":{"world":{},"first_person":{"sensitivity":0.05,"reach":1}}},
+      {"id":"lever","focus":{"min":{"x":2.5,"z":-0.3},"max":{"x":3,"y":2,"z":0.3}}},
+      {"id":"steer","y":70,"w":30,"h":30,"stick":{"base":"base","knob":"knob","reach":10}},
+      {"id":"base","x":5,"y":75,"w":20,"h":20},{"id":"knob","x":10,"y":80,"w":10,"h":10},
+      {"id":"use","x":80,"y":80,"w":10,"h":10,"box":"dim","button":{"key":"f","near":"lit"}},
+      {"id":"other","x":80,"y":10,"w":10,"h":10,"box":"dim","button":{"key":"g","near":"lit"}},
+      {"id":"close","w":100,"h":100}],
+      "states":[{"id":"play","events":[{"on":"Use","target":"lever","key":"f","state":"opened"}]},
+      {"id":"opened","holds":true,"events":[{"on":"Click","target":"close","state":"play"}]}]}]}
+    """) catch { BadProject { .. } => { assert false; return } }
+    let r = p.begin()
+    assert r.mouse_look()
+    finger(mut r, p, .Down, 1, 15.0, 85.0)
+    finger(mut r, p, .Down, 2, 40.0, 50.0)
+    finger(mut r, p, .Move, 2, 71.416, 52.0)
+    assert !r.mouse_look() && std.f32.abs(r.eye.pitch - 0.1) < 0.001
+    finger(mut r, p, .Move, 1, 15.0, 60.0)
+    r.dirty = false
+    assert r.active(p) && r.places[5].box == "dim"
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    let at = r.eye.eye()
+    assert std.f32.abs(at.x - 2.0) < 0.001 && std.f32.abs(at.z) < 0.001
+    assert r.places[5].box == "lit" && r.places[6].box == "dim"
+    finger(mut r, p, .Cancel, 2, 0.0, 0.0)
+    finger(mut r, p, .Down, 3, 85.0, 85.0)
+    finger(mut r, p, .Up, 3, 85.0, 85.0)
+    assert !r.layout.positions[5].visible && !r.layout.positions[3].visible
+    finger(mut r, p, .Down, 4, 50.0, 50.0)
+    finger(mut r, p, .Up, 4, 50.0, 50.0)
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert r.layout.positions[5].visible && r.eye.eye() == at
+    finger(mut r, p, .Up, 1, 15.0, 60.0)
+    finger(mut r, p, .Down, 5, 40.0, 50.0)
+    finger(mut r, p, .Move, 5, 8.584, 50.0)
+    assert r.places[5].box == "dim"
+    r.send(p, Signal { phase: .Cancel })
+    r.send(p, Signal { phase: .Move })
+    assert r.mouse_look() && !r.layout.positions[3].visible
+}

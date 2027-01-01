@@ -56,8 +56,8 @@ pub struct Player {
     tuned: Vec<(Setting, f32)> = []
     /// The size of the window, in the project's pixels.
     room: Point = Point {}
-    /// Whether the last press or move was a finger's, which of them is pressing, and the one on a thumbstick.
-    touch: bool = false, finger: Option<i64> = .None, lean: Option<Lean> = .None
+    /// Which hand is in use and the fingers pressing, walking and turning.
+    touch: bool = false, finger: Option<i64> = .None, lean: Option<Lean> = .None, swipe: Option<Swipe> = .None
 }
 
 pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
@@ -98,12 +98,14 @@ fn Player.place(mut r: Player, p: Project) {
         let under = if s.layer(l.parent) is .Some(j) { r.layout.positions[j].visible } else { true }
         if !under || !r.meets(l.needs) || l.saved && r.saved.is_none() { r.layout.positions[i].visible = false }
     }
-    if r.first.is_some() {
+    if r.first is .Some(view_at) && s.layers[view_at].view is .Some(v) {
+        if !r.looking() || r.is_paused(s) { r.swipe = .None; r.lean = .None }
         r.focused = r.in_sight(s)
         for i in 0..s.layers.len() {
             let l = s.layers[i]
             if l.focus.is_some() && r.focused != .Some(i) || s.layer(l.parent) is .Some(j) && !r.layout.positions[j].visible { r.layout.positions[i].visible = false }
         }
+        r.light_buttons(s, v, .None)
     }
     // What one reaches around comes later in the file.
     let i = s.layers.len()

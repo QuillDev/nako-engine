@@ -25,17 +25,19 @@ fn Scene.first_person(s: Scene) -> Option<view FirstPerson> {
 fn FirstPerson.start(f: FirstPerson, v: View) -> Camera {
     Camera { target: f.at.add(v3(0.0, f.height, 0.0)), yaw: v.yaw, pitch: v.pitch, lens: f.lens, distance: 0.0 }
 }
-fn FirstPerson.way(f: FirstPerson, held: Vec<str>) -> Option<(f32, f32, u64)> {
-    direction([held.contains(f.forward), held.contains(f.back), held.contains(f.left), held.contains(f.right)], 0)
+fn Player.first_way(r: Player, f: FirstPerson) -> Option<(f32, f32, u64)> {
+    if r.steering() is .Some(by) { return .Some(by) }
+    direction([r.held.contains(f.forward), r.held.contains(f.back), r.held.contains(f.left), r.held.contains(f.right)], 0)
 }
 
 /// The host keeps the pointer through short holds, but returns it for dialogue and menus.
-pub fn Player.mouse_look(r: Player) -> bool {
+pub fn Player.mouse_look(r: Player) -> bool { !r.touch && r.looking() }
+fn Player.looking(r: Player) -> bool {
     r.first is .Some(i) && r.talking.is_none() && r.layout.positions[i].visible && r.places[i].enabled
 }
 fn Player.turn(mut r: Player, p: Project, dx: f32, dy: f32) {
     let s = p.scenes[r.scene]
-    if !r.mouse_look() || r.is_paused(s) || dx == 0.0 && dy == 0.0 { return }
+    if !r.looking() || r.is_paused(s) || dx == 0.0 && dy == 0.0 { return }
     let .Some(f) = s.first_person() else { return }
     let sensitivity = f.sensitivity * (r.percent(.MouseSensitivity) / 100.0)
     r.eye.yaw = nearest_angle(r.eye.yaw - dx * sensitivity)
@@ -45,9 +47,9 @@ fn Player.turn(mut r: Player, p: Project, dx: f32, dy: f32) {
 }
 fn Player.walk_first(mut r: Player, p: Project, dt: f32) {
     let s = p.scenes[r.scene]
-    if !r.mouse_look() || r.is_paused(s) { return }
+    if !r.looking() || r.is_paused(s) { return }
     let .Some(f) = s.first_person() else { return }
-    let .Some((x, y, _)) = f.way(r.held) else { return }
+    let .Some((x, y, _)) = r.first_way(f) else { return }
     let by = r.eye.right().times(x).sub(r.eye.ahead().times(y)).times(f.speed * dt)
     let side = v3(f.radius, 0.0, f.radius)
     let body = Aabb { min: r.eye.target.sub(side).sub(v3(0.0, f.height, 0.0)), max: r.eye.target.add(side) }

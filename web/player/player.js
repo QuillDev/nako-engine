@@ -151,7 +151,7 @@ async function play() {
         return {x:(event.clientX - r.left) * canvas.width / r.width / scale, y:(event.clientY - r.top) * canvas.height / r.height / scale}
       }
       // Every finger counts, so one can steer while another presses.
-      if (touch && (!looking || fingers.has(finger))) {
+      if (touch) {
         if (phase === 'Down') { fingers.add(finger); canvas.setPointerCapture(finger) }
         else if (!fingers.has(finger)) return
         if (phase === 'Up' || phase === 'Cancel') fingers.delete(finger)
