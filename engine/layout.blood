@@ -79,11 +79,13 @@ pub fn Scene.layout(s: Scene, places: [Placement], room: Point, more: Point) -> 
             a.at.x -= out.camera.x
             a.at.y -= out.camera.y
         }
-        let by = Point { x: extra.x * (1.0 - l.grow.x) * l.side.x, y: extra.y * (1.0 - l.grow.y) * l.side.y }
+        let less = l.shrink ?? l.grow
+        let share = Point { x: if extra.x < 0.0 { less.x } else { l.grow.x }, y: if extra.y < 0.0 { less.y } else { l.grow.y } }
+        let by = Point { x: extra.x * (1.0 - share.x) * l.side.x, y: extra.y * (1.0 - share.y) * l.side.y }
         a.at = Point { x: a.at.x + by.x, y: a.at.y + by.y }
         a.moved = Point { x: a.moved.x + by.x, y: a.moved.y + by.y }
-        a.w += extra.x * l.grow.x
-        a.h += extra.y * l.grow.y
+        a.w += extra.x * share.x
+        a.h += extra.y * share.y
         if s.layer(l.beside) is .Some(j) {
             let x = out.positions[j].at.x
             let before = x - l.gap - a.w
