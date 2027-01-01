@@ -8,7 +8,7 @@ Build 3D scenes on desktop or in the browser. Place GLB or VRM models, then swit
 
 ## File-driven games
 
-Build the native binary as below. `build/editor --play DIR` runs a [layered project](PROJECTS.md) directly, without the editor or a walking player. `--check-project DIR` and `--trace DIR inputs.json` validate and replay it without a window. These projects are separate from the editor's saved worlds.
+Build the native binary as below. `build/editor --play DIR` runs a [layered project](PROJECTS.md) directly, without the editor or a walking player. `--check-project DIR` and `--trace DIR inputs.json` validate and replay it without a window. `--shot DIR inputs.json out.png WIDTH HEIGHT` draws one frame offscreen after those inputs. These projects are separate from the editor's saved worlds.
 
 ## Standalone games in a browser
 
