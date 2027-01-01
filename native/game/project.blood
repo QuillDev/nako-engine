@@ -136,7 +136,7 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
             let updates = std.mem.take(mut draping.uploads)
             for (at, mesh) in move updates { if !win.mesh(at, move mesh) { return 3 } }
             let shown = win.present(f)
-            r.dirty = shown.is_none()
+            r.dirty = shown.is_none() || draping.settling
             paced = shown.is_some() && shown != .Some(.Cpu)
         }
         wait = paused || !r.active(p)

@@ -109,6 +109,7 @@ struct Springs { colliders: Vec<ColliderEntry> = [], @std.Json(rename: "collider
 struct Spots { grids: Vec<Grid> = [], lamps: Vec<Lamp> = [] }
 @derive(std.Json)
 struct Extras {
+    @std.Json(rename: "NAKO_jiggle") jiggle: Option<JiggleEntry> = .None
     @std.Json(rename: "NAKO_cloth") cloth: Option<ClothEntry> = .None
     @std.Json(rename: "NAKO_light_spots") spots: Option<Spots> = .None
     @std.Json(rename: "VRMC_vrm") vrm: Option<Vrm> = .None
@@ -399,6 +400,7 @@ fn assemble(g: Gltf, text: [u8], bin: [u8], move pictures: Vec<paint.Bitmap>, an
         out.rig = .Some(move own)
     } else { out.bounds = bounds(out.parts, gfx.Pose {}) }
     out.pictures = move pictures
+    if animated && g.extensions.jiggle is .Some(entry) { motion.attach_jiggle(entry.springs)? }
     if animated && g.extensions.cloth is .Some(entry) { motion.garment = .Some(read_cloth(g, bin, entry, motion.joints.len(), out.parts)?) }
     if g.extensions.spots is .Some(s) {
         for one in s.grids { if !one.is_valid() { fail bad("The model's light can't be read") } }

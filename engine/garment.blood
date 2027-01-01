@@ -121,6 +121,8 @@ fn read_cloth(g: Gltf, bin: [u8], e: ClothEntry, bones: u64, parts: [Part]) -> G
 /// instances of this model in the same view) never needs a new upload.
 pub struct Draping {
     scene: u64 = 0, model: u64 = 0, clip: str = "", state: Drape = Drape {}
+    followers: Vec<Follower> = [], visible: bool = false
+    pub settling: bool = false
     pub uploads: Vec<(u64, gfx.Mesh)> = []
 }
 fn Garment.wrap(g: Garment, mut d: Draping, mut scene: gfx.Scene, pose: u64, model: Loaded) {

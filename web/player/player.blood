@@ -151,7 +151,7 @@ fn Session.draw(mut s: Session, seconds: f32) -> bool needs { gfx.Driver } {
     let updates = std.mem.take(mut s.draping.uploads)
     for (slot, mesh) in move updates { if !s.resources.mesh(slot, move mesh) { return false } }
     let shown = gfx.show(mut s.renderer, .Canvas, f, mut s.resources, p.width, p.height) ?? return false
-    s.player.dirty = !shown
+    s.player.dirty = !shown || s.draping.settling
     true
 }
 /// 0 retries a failed submission, 1 sleeps until input, 2 requests another tick.
