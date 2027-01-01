@@ -22,9 +22,9 @@ fn Player.react(mut r: Player, s: Scene, dt: f32) {
     let aim = V3 {}
     let attentive = next.focus > 0.0 || r.capture is .Some(c) && s.layers[c.layer].id == a.track.source
     if r.pointer is .Some(point) && s.layer(a.track.look) is .Some(i) {
-        let at = r.layout.positions[i].at
-        let x = point.x - at.x - s.layers[i].w * 0.5
-        let y = point.y - at.y - s.layers[i].h * 0.5
+        let pos = r.layout.positions[i]
+        let x = point.x - pos.at.x - pos.w * 0.5
+        let y = point.y - pos.at.y - pos.h * 0.5
         aim.x = std.f32.clamp(y * v.gain.x, 0.0 - v.limit.x, v.limit.x)
         aim.y = std.f32.clamp(x * v.gain.y, 0.0 - v.limit.y, v.limit.y)
         if r.over(s, i) { attentive = true }

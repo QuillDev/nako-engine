@@ -15,9 +15,9 @@ pub struct Standee { pub sprite: Sprite, pub at: V3 = V3 {}, pub tall: f32 = 1.7
     pub glow: str = ""
 }
 
-/// What one of `keys` does while this drawing shows `clip`, or any clip when that is empty. `hint` is the prompt's picture.
+/// What one of `keys` does while this drawing shows `clip`, or any clip when that is empty. `hint` is the prompt's picture, and `button` the one on a touch button.
 @derive(std.Json)
-pub struct Use { pub keys: Vec<str>, pub clip: str = "", pub hint: str = "", pub needs: Vec<Need> = [], pub set: Vec<Edit> = [], pub state: str = "", pub talk: str = "" }
+pub struct Use { pub keys: Vec<str>, pub clip: str = "", pub hint: str = "", pub button: str = "", pub needs: Vec<Need> = [], pub set: Vec<Edit> = [], pub state: str = "", pub talk: str = "" }
 
 @derive(std.Json)
 pub struct StandNow { pub on: Footing, pub now: SpriteNow }
@@ -101,19 +101,21 @@ fn Player.use_near(mut r: Player, p: Project, key: str) {
     }
 }
 /// Keep the prompt above the followed drawing, where it hides nothing it could use. Without anything to use it goes away.
-fn Player.point_out(mut r: Player, p: Project, l: Layer, v: View) {
+fn Player.point_out(mut r: Player, p: Project, at: u64, v: View) {
     let s = p.scenes[r.scene]
+    let found: Option<(u64, u64)> = if r.is_still(s) { .None } else { r.usable(v) }
+    r.light_buttons(s, v, found)
     let .Some(n) = s.layer(v.prompt) else { return }
     let shown = false
     let (x, y) = (r.places[n].x, r.places[n].y)
     let image = r.places[n].image.clone()
-    if !r.is_still(s) && v.stand(v.follow) is .Some(who) && r.usable(v) is .Some((i, k)) {
+    if v.stand(v.follow) is .Some(who) && found is .Some((i, k)) {
         let top = r.cast()[who].on.at
         top.y += v.stands[who].tall / std.f32.max(std.f32.cos(v.pitch), 0.2)
-        if v.camera(r.gaze).project(top, l.w, l.h) is .Some((a, b)) {
+        if r.camera(s, at, v).project(top, r.layout.positions[at].w, r.layout.positions[at].h) is .Some((a, b)) {
             shown = true
-            x = std.f32.round(a - s.layers[n].w * 0.5)
-            y = std.f32.round(b - s.layers[n].h)
+            x = std.f32.round(a - s.layers[n].w * 0.5 - r.layout.positions[n].moved.x)
+            y = std.f32.round(b - s.layers[n].h - r.layout.positions[n].moved.y)
             if !v.stands[i].uses[k].hint.is_empty() { image = v.stands[i].uses[k].hint.clone() }
         }
     }
@@ -256,8 +258,8 @@ fn View.tread(v: View, now: [StandNow], who: u64, way: V3, dt: f32, floor: Solid
 fn Player.tread(mut r: Player, p: Project, dt: f32) {
     if r.here.is_empty() || r.scene >= r.floors.len() { return }
     let scene = p.scenes[r.scene]
-    for l in scene.layers {
-        let .Some(v) = l.view else { continue }
+    for at in 0..scene.layers.len() {
+        let .Some(v) = scene.layers[at].view else { continue }
         if !r.is_paused(scene) { for i in 0..v.stands.len() { r.tread_one(p, v, i, dt) } }
         if v.stand(v.follow) is .Some(i) {
             let left = r.cast()[i].on.at.sub(r.gaze)
@@ -266,7 +268,7 @@ fn Player.tread(mut r: Player, p: Project, dt: f32) {
                 r.dirty = true
             }
         }
-        r.point_out(p, l, v)
+        r.point_out(p, at, v)
     }
 }
 fn Player.tread_one(mut r: Player, p: Project, v: View, i: u64, dt: f32) {
@@ -275,7 +277,7 @@ fn Player.tread_one(mut r: Player, p: Project, v: View, i: u64, dt: f32) {
     let (cell, at) = (s.cell(r.world.looks.items[k]), r.world.footings.items[f].at)
     if s.walk is .Some(w) {
         let camera = Camera { yaw: v.yaw }
-        let go: Option<(f32, f32, u64)> = if r.is_still(p.scenes[r.scene]) || s.is_busy(r.world.looks.items[k]) { .None } else { w.way(r.held) }
+        let go: Option<(f32, f32, u64)> = if r.is_still(p.scenes[r.scene]) || s.is_busy(r.world.looks.items[k]) { .None } else { r.way(w) }
         let way = if go is .Some((x, y, _)) { camera.right().times(x * w.speed).sub(camera.ahead().times(y * w.speed)) } else { V3 {} }
         let next = v.tread(r.cast(), i, way, dt, r.floors[r.scene])
         next.now.pace(w, go)
@@ -296,7 +298,7 @@ fn Player.treading(r: Player, s: Scene) -> bool {
         if !r.is_paused(s) { for i in 0..v.stands.len() {
             let a = v.stands[i].sprite
             if a.moves(now[i].now, r.reduced) { return true }
-            if a.walk is .Some(w) && (w.way(r.held).is_some() && !r.is_still(s) || w.walks(now[i].now)) { return true }
+            if a.walk is .Some(w) && (r.way(w).is_some() && !r.is_still(s) || w.walks(now[i].now)) { return true }
         } }
         if v.stand(v.follow) is .Some(i) && now[i].on.at.sub(r.gaze).length() > 0.002 { return true }
     }

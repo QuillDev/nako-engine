@@ -13,6 +13,8 @@ pub struct Project {
     pub save: str = ""
     /// Seconds of play between saves. Closing the game saves too, and at 0 only that does.
     pub save_every: f32 = 180.0
+    /// Fill a window of any shape. What doesn't fit `width` and `height` is more room, which `grow` and `side` of each layer share out. Without it there are bars.
+    pub fills: bool = false
 }
 
 /// Equal cells, left to right then down. `chars` is in Unicode scalar order on the sheet. `widths` gives each one its own advance.
@@ -63,6 +65,8 @@ pub struct Layer {
     pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0
     pub component: str = "", pub parts: Vec<PartStyle> = []
     pub right: Option<f32> = .None, pub bottom: Option<f32> = .None
+    /// How much of the extra room around a `screen` layer, or in a parent that grew, it takes up, and how much of the rest lies left of and above it. From 0 to 1.
+    pub grow: Point = Point {}, pub side: Point = Point { x: 0.5, y: 0.5 }
     pub box: str = "", pub image: str = "", pub text: str = "", pub color: u32 = 0xffffff
     /// Later layers this one grows and shrinks around, counting only those that show. Without any it hides.
     pub around: Vec<str> = []
@@ -76,7 +80,9 @@ pub struct Layer {
     /// Screen-space crop. `beside` docks a panel to either side of another layer at the given gap.
     pub crop: Option<Area> = .None, pub beside: str = "", pub gap: f32 = 0.0
     /// It only shows while these hold. `meter` names a count, and shows as much of the box and picture from the left as that is full.
-    pub needs: Vec<Need> = [], pub meter: str = "", pub slider: Option<Slider> = .None
+    pub needs: Vec<Need> = [], pub meter: str = "", pub slider: Option<Slider> = .None, pub stick: Option<Stick> = .None, pub button: Option<Button> = .None
+    /// It only shows to a player who uses this.
+    pub only: Option<Hand> = .None
     /// It only shows while there is a saved game to resume.
     pub saved: bool = false
 }
@@ -262,6 +268,9 @@ pub fn Project.load(text: str) -> Project fails { BadProject } {
             if !l.box.is_empty() && !l.has_size() { fail problem("${l.id}: a box needs a size") }
             check_needs(p.counts, l.needs, l.id)?
             if l.slider is .Some(k) { k.check(l, p.clock.is_some())? }
+            if l.stick is .Some(k) { k.check(s, l)? }
+            if l.button is .Some(b) && (b.key.is_empty() || !l.has_size()) { fail problem("${l.id}: a button needs a key and a size") }
+            for v in [l.grow.x, l.grow.y, l.side.x, l.side.y] { if !(v >= 0.0 && v <= 1.0) { fail problem("${l.id}: grow and side go from 0 to 1") } }
             if !l.meter.is_empty() && !has_count(p.counts, l.meter) { fail problem("${l.id}: unknown count ${l.meter}") }
             if l.w < 0.0 || l.h < 0.0 { fail problem("${l.id}: negative size") }
             if l.crop is .Some(c) && (c.ellipse || c.w <= 0.0 || c.h <= 0.0) { fail problem("${l.id}: invalid crop rectangle") }

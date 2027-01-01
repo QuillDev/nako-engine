@@ -114,7 +114,7 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
         }
         let .Some((w, h)) = win.size() else { wait = true; continue }
         if w == 0 || h == 0 { wait = true; continue }
-        port = p.viewport(w, h)
+        port = r.fit(p, w, h)
         let now = std.perf.now_ns()
         let seconds = if paused { 0.0f32 } else { std.f32.min(0.05, (now - last).to_f32() * 0.000000001) }
         if !paused {
