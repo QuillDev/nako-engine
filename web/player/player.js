@@ -49,20 +49,27 @@ async function play() {
   }
   // Storage can be blocked or full. The game still plays without it.
   const name = read((start, n) => e.nako_save_name(at, start, n))
-  const slot = name && `nako-games/${name}`
+  const place = name && `nako-games/${name}`, settings = `${place}/settings`
+  const slot = n => n > 1 ? `${place}/${n}` : place
   let played = 0
   function keep() {
     played = 0
-    if (!slot || stopped || lost) return
+    if (!place || stopped || lost) return
     const text = read((start, n) => e.nako_save(at, start, n))
-    if (text) try { localStorage.setItem(slot, text) } catch (error) { console.warn('Could not save', error) }
+    if (text) store(slot(e.nako_slot(at)), text)
   }
-  if (slot) try {
-    const text = localStorage.getItem(slot)
-    if (text && !pass(encoder.encode(text), (start, n) => e.nako_offer(at, start, n))) {
-      localStorage.setItem(`${slot}.unusable`, text)
-      localStorage.removeItem(slot)
-    }
+  function store(key, text) {
+    try { localStorage.setItem(key, text) } catch (error) { console.warn('Could not save', error) }
+  }
+  function offer(key, take) {
+    const text = localStorage.getItem(key)
+    if (!text || pass(encoder.encode(text), take)) return
+    localStorage.setItem(`${key}.unusable`, text)
+    localStorage.removeItem(key)
+  }
+  if (place) try {
+    for (let i = 1; i <= e.nako_slots(at); i++) offer(slot(i), (start, n) => e.nako_offer(at, i, start, n))
+    offer(settings, (start, n) => e.nako_offer_settings(at, start, n))
   } catch (error) {
     if (stopped) throw error
     console.warn('Could not read the save', error)
@@ -93,6 +100,7 @@ async function play() {
     }
     played += seconds
     if (e.nako_wants_save(at) || every > 0 && played >= every) keep()
+    if (place) { const text = read((start, n) => e.nako_settings(at, start, n)); if (text) store(settings, text) }
     mixer?.pump()
     if (result === 1) last = null
     else wake()

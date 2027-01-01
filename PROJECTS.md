@@ -128,7 +128,9 @@ Every sprite, standing drawing and count is an entity that lasts for the whole r
 
 To save, give the project a `save` folder name and put `saves:true` on the scenes to save in. An event with `resume:true` goes on from the saved game, and a layer with `saved:true` only shows while there is one. A save holds only positions, clips, stages and counts that changed, by id, so art and text can change under it. Layers, 3D model animation and the conversation log aren't saved. Renaming a scene, drawing or count loses what was saved for it.
 
-Both players save every `save_every` seconds of play (180 unless set) and on closing. The native one writes under `nako-games` in the local application data folder, the browser one to local storage. A save that can't be used is moved aside.
+An event with `fresh:true` and a `scene` begins a new game, with everything as at the start. With `slots` on the project, someone can keep that many games side by side. Put a `slot` from 1 on the events that begin or resume one. Saving goes to the one being played. A new game only takes the place of an old one in its slot once it is saved, so ask before that. A layer with a `slot` only shows while that slot has a saved game, and its text shows the counts, `{day}` and `{time}` of it. Without a `slot`, `resume` goes on with the one played last. To save and leave, put `{"save":true}` in the `set` of the event that leads to the title.
+
+Both players save every `save_every` seconds of play (180 unless set) and on closing. The native one writes under `nako-games` in the local application data folder, one file for each slot, the browser one to local storage. A save that can't be used is moved aside.
 
 A game written in code gets the same file handling. Implement `save` and `resume` on its `engine.native.Program` and call `play(state, "My game", "scene.json", false, SavePlan { folder: "my-game" })`. What the text holds is up to the game.
 
@@ -164,9 +166,9 @@ A layer with a size and a `button:{key,near}` taps that key when it is pressed. 
 
 A world's `shadow:{dark,soft,long,turn,hue,tint}` says how the sun's shadows look at every hour. Without it they look as they always did.
 
-A layer with a size and a `slider:{sets,least,most,step}` changes a setting while the game runs. Its box and picture show from the left up to where it is, so put a second layer behind it for the empty part. Settings last across scenes for this run, not in a save.
+A layer with a size and a `slider:{sets,least,most,step}` changes a setting while the game runs. Its box and picture show from the left up to where it is, so put a second layer behind it for the empty part. Settings last across scenes for this run, not in a save. Name the ones to remember for the next run in the project's `keeps`, such as `["Volume"]`. They are kept beside the saves, for every slot.
 
-`sets: "Volume"` scales the loudness of new sound cues from 0 (mute) to 100. `sets: "MouseSensitivity"` scales each first-person view's `sensitivity` by a positive percentage. Both start at 100. For example, `{"sets":"MouseSensitivity","least":25,"most":200,"step":5}` lets players turn at a quarter to twice the usual speed. Use `{MouseSensitivity}%` to show the value.
+`sets: "Volume"` scales the loudness of new sound cues from 0 (mute) to 100. `sets: "MouseSensitivity"` scales each first-person view's `sensitivity` by a positive percentage, and `sets: "TextSpeed"` how fast conversations type. All start at 100. For example, `{"sets":"MouseSensitivity","least":25,"most":200,"step":5}` lets players turn at a quarter to twice the usual speed. Use `{MouseSensitivity}%` to show the value.
 
 For lighting, use `ShadowDark`, `ShadowSoft`, `ShadowLong`, `ShadowTurn`, `ShadowHue`, `ShadowTint` or `Hour`. `Hour` needs a `clock` and only moves the light: nothing grows on the way and the day stays the same.
 

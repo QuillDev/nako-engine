@@ -1,4 +1,4 @@
-/// Settings that change while the game runs: sound volume, mouse sensitivity, shadows and the time of day. Sliders move them.
+/// Settings that change while the game runs: sound volume, mouse sensitivity, how fast conversations type, shadows and the time of day. Sliders move them.
 namespace engine
 
 /// How the sun's shadows look. At `dark` 1 they get no sun, at 0 they don't show, and towards 2 they lose the light of the sky too.
@@ -8,7 +8,7 @@ namespace engine
 pub struct ShadowStyle { pub dark: f32 = 1.0, pub soft: f32 = 1.0, pub long: f32 = 1.0, pub turn: f32 = 0.0, pub hue: f32 = 230.0, pub tint: f32 = 0.0 }
 
 @derive(Copy, Eq, std.Json)
-pub enum Setting { ShadowDark, ShadowSoft, ShadowLong, ShadowTurn, ShadowHue, ShadowTint, Hour, Volume, MouseSensitivity, Rain }
+pub enum Setting { ShadowDark, ShadowSoft, ShadowLong, ShadowTurn, ShadowHue, ShadowTint, Hour, Volume, MouseSensitivity, Rain, TextSpeed }
 const SHADOWS: [(Setting, str); 6] = [(.ShadowDark, "{ShadowDark}"), (.ShadowSoft, "{ShadowSoft}"), (.ShadowLong, "{ShadowLong}"), (.ShadowTurn, "{ShadowTurn}"), (.ShadowHue, "{ShadowHue}"), (.ShadowTint, "{ShadowTint}")]
 
 /// Pressing or dragging across a layer with one sets something between `least` at its left and `most` at its right, in steps of `step`.
@@ -18,10 +18,10 @@ pub struct Slider { pub sets: Setting, pub least: f32, pub most: f32, pub step: 
 
 fn ShadowStyle.is_valid(s: ShadowStyle) -> bool { s.dark >= 0.0 && s.dark <= 2.0 && s.soft >= 0.0 && s.soft <= 8.0 && s.long > 0.0 && s.tint >= 0.0 && s.tint <= 1.0 }
 fn ShadowStyle.get(s: ShadowStyle, which: Setting) -> f32 {
-    match which { .ShadowDark => s.dark, .ShadowSoft => s.soft, .ShadowLong => s.long, .ShadowTurn => s.turn, .ShadowHue => s.hue, .ShadowTint => s.tint, .Hour | .Volume | .MouseSensitivity | .Rain => 0.0 }
+    match which { .ShadowDark => s.dark, .ShadowSoft => s.soft, .ShadowLong => s.long, .ShadowTurn => s.turn, .ShadowHue => s.hue, .ShadowTint => s.tint, .Hour | .Volume | .MouseSensitivity | .Rain | .TextSpeed => 0.0 }
 }
 fn ShadowStyle.set(mut s: ShadowStyle, which: Setting, v: f32) {
-    match which { .ShadowDark => s.dark = v, .ShadowSoft => s.soft = v, .ShadowLong => s.long = v, .ShadowTurn => s.turn = v, .ShadowHue => s.hue = v, .ShadowTint => s.tint = v, .Hour | .Volume | .MouseSensitivity | .Rain => {} }
+    match which { .ShadowDark => s.dark = v, .ShadowSoft => s.soft = v, .ShadowLong => s.long = v, .ShadowTurn => s.turn = v, .ShadowHue => s.hue = v, .ShadowTint => s.tint = v, .Hour | .Volume | .MouseSensitivity | .Rain | .TextSpeed => {} }
 }
 /// Which way shadows fall from, when the sun is there.
 fn ShadowStyle.from(s: ShadowStyle, sun: V3) -> V3 {
@@ -38,16 +38,24 @@ fn ShadowStyle.look(s: ShadowStyle) -> gfx.ShadowLook {
     gfx.ShadowLook { dark: s.dark, soft: s.soft, tint }
 }
 
+/// Whether a setting can be this.
+fn Setting.takes(which: Setting, v: f32) -> bool {
+    match which {
+        .Volume => v >= 0.0 && v <= 100.0
+        .MouseSensitivity | .TextSpeed => v > 0.0
+        .Rain => v >= 0.0 && v <= 1.0
+        .Hour => is_hour(v)
+        _ => { let s = ShadowStyle {}; s.set(which, v); s.is_valid() }
+    }
+}
 fn Slider.check(s: Slider, l: Layer, clock: bool) fails { BadProject } {
-    let low = ShadowStyle {}
-    let high = ShadowStyle {}
-    low.set(s.sets, s.least)
-    high.set(s.sets, s.most)
-    if !l.has_size() || s.least >= s.most || s.step < 0.0 || !low.is_valid() || !high.is_valid() { fail problem("${l.id}: invalid slider") }
-    if s.sets == .Volume && (s.least < 0.0 || s.most > 100.0) { fail problem("${l.id}: volume must be between 0 and 100 percent") }
-    if s.sets == .MouseSensitivity && s.least <= 0.0 { fail problem("${l.id}: mouse sensitivity must be positive") }
-    if s.sets == .Rain && (s.least < 0.0 || s.most > 1.0) { fail problem("${l.id}: rain must be between 0 and 1") }
-    if s.sets == .Hour && (!clock || !is_hour(s.least) || !is_hour(s.most)) { fail problem("${l.id}: an hour slider needs a clock, and hours below 24") }
+    if s.sets == .Hour && !clock { fail problem("${l.id}: an hour slider needs a clock") }
+    if !l.has_size() || s.least >= s.most || s.step < 0.0 { fail problem("${l.id}: invalid slider") }
+    if s.sets.takes(s.least) && s.sets.takes(s.most) { return }
+    fail problem("${l.id}: ${match s.sets {
+        .Volume => "volume must be between 0 and 100 percent", .MouseSensitivity => "mouse sensitivity must be positive", .TextSpeed => "text speed must be positive"
+        .Rain => "rain must be between 0 and 1", .Hour => "hours must be below 24", _ => "invalid slider"
+    }}")
 }
 /// The shadows of this scene's world as they are now.
 pub fn Player.shadow(r: Player, w: World) -> ShadowStyle {
@@ -55,13 +63,13 @@ pub fn Player.shadow(r: Player, w: World) -> ShadowStyle {
     for (which, v) in r.tuned { out.set(which, v) }
     out
 }
-/// Volume and mouse sensitivity are percentages of each cue or view's own value.
+/// Volume, mouse sensitivity and text speed are percentages of each cue, view or conversation's own value.
 fn Player.percent(r: Player, which: Setting) -> f32 {
     for (setting, v) in r.tuned { if setting == which { return v } }
     100.0
 }
 fn Player.setting(r: Player, s: Scene, which: Setting) -> f32 {
-    if which == .Volume || which == .MouseSensitivity { return r.percent(which) }
+    if which == .Volume || which == .MouseSensitivity || which == .TextSpeed { return r.percent(which) }
     if which == .Hour { return r.world.now.hour }
     for l in s.layers { if l.view is .Some(v) { return if which == .Rain { r.rain(v.world) } else { r.shadow(v.world).get(which) } } }
     r.shadow(World {}).get(which)
@@ -77,6 +85,27 @@ fn Player.tune(mut r: Player, s: Scene, i: u64, x: f32) {
     if k.sets == .Hour { r.world.now.hour = v; return }
     r.tuned.retain { one => one.0 != k.sets }
     r.tuned.push((k.sets, v))
+    r.retuned = true
+}
+@derive(std.Json)
+struct Tuned { sets: Setting, to: f32 }
+/// The settings the project `keeps`, as text for the host, once a slider has changed any and is let go.
+pub fn Player.wants_settings(mut r: Player, p: Project) -> Option<str> {
+    if !r.retuned || r.capture.is_some() { return .None }
+    r.retuned = false
+    if p.keeps.is_empty() { return .None }
+    .Some(std.json.encode([Tuned { sets, to } for (sets, to) in r.tuned if p.keeps.contains(sets)]))
+}
+/// Put back settings from an earlier run. What this project doesn't keep or can't use is left out. False when nothing can be read.
+pub fn Player.offer_settings(mut r: Player, p: Project, text: str) -> bool {
+    let all = std.json.decode<Vec<Tuned>>(text) ?? return false
+    for one in all {
+        if !p.keeps.contains(one.sets) || !one.sets.takes(one.to) { continue }
+        r.tuned.retain { old => old.0 != one.sets }
+        r.tuned.push((one.sets, one.to))
+    }
+    r.dirty = true
+    true
 }
 /// How far along a slider is, from 0 to 1.
 fn Player.along(r: Player, s: Scene, k: Slider) -> f32 { std.f32.clamp((r.setting(s, k.sets) - k.least) / (k.most - k.least), 0.0, 1.0) }
@@ -95,6 +124,7 @@ fn Player.with_settings(r: Player, p: Project, move text: str) -> str {
     let out = text
     if out.contains("{Volume}") { out = out.replace("{Volume}", tidy(r.percent(.Volume))) }
     if out.contains("{MouseSensitivity}") { out = out.replace("{MouseSensitivity}", tidy(r.percent(.MouseSensitivity))) }
+    if out.contains("{TextSpeed}") { out = out.replace("{TextSpeed}", tidy(r.percent(.TextSpeed))) }
     if out.contains("{Rain}") { out = out.replace("{Rain}", tidy(r.setting(p.scenes[r.scene], .Rain))) }
     if out.contains("{Shadow") {
         for (which, name) in SHADOWS { out = out.replace(name, tidy(r.setting(p.scenes[r.scene], which))) }

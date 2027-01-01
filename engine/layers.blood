@@ -184,7 +184,7 @@ pub fn Library.draped(b: Library, p: Project, r: Player, port: Viewport, mut d: 
             let scene = b.world(p, v, r, r.camera(s, i, v), std.f32.round(pos.w * k).to_u32(), std.f32.round(pos.h * k).to_u32(), mut d, seconds)?
             if !f.scene(move scene) || !port.quad(mut f, gfx.SCENE, rect, clip, full, l.color) { return .None }
         }
-        if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.filled(p, live.text), Point { x: pos.at.x + l.pad.x, y: pos.at.y + l.pad.y }, clip, color) { return .None }
+        if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.written(p, l, live.text), Point { x: pos.at.x + l.pad.x, y: pos.at.y + l.pad.y }, clip, color) { return .None }
     }
     if !d.visible && !d.clip.is_empty() { d = Draping {} }
     .Some(move f)

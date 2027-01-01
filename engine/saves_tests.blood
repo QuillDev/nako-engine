@@ -147,3 +147,69 @@ test "flat sprites keep their place and stage through a menu, another scene and 
     wait_for(mut q, p, 0.4)
     assert q.places[0].actors[1].clip == "off"
 }
+
+/// Two games side by side. On the title a and b begin one in either slot, x and y go on with one, and the labels show what each has. In the game q saves and leaves.
+priv const SHELF: str = """
+{"width":100,"height":100,"start":"title","save":"shelf","slots":2,"keeps":["Volume"],"clock":{"seconds":24,"start":6},"counts":[{"id":"apple","start":1,"most":9}],"scenes":[
+ {"id":"title","layers":[{"id":"one","slot":1,"text":"day {day}: {apple}"},{"id":"two","slot":2,"text":"day {day}: {apple}"},{"id":"any","saved":true},{"id":"loud","w":100,"h":10,"y":90,"slider":{"sets":"Volume","least":0,"most":100}},{"id":"fast","w":100,"h":10,"y":80,"slider":{"sets":"TextSpeed","least":50,"most":200}}],
+  "events":[{"on":"KeyDown","key":"a","fresh":true,"slot":1,"scene":"farm"},{"on":"KeyDown","key":"b","fresh":true,"slot":2,"scene":"farm"},{"on":"KeyDown","key":"x","resume":true,"slot":1},{"on":"KeyDown","key":"y","resume":true,"slot":2},{"on":"KeyDown","key":"z","resume":true}]},
+ {"id":"farm","saves":true,"layers":[],"events":[{"on":"KeyDown","key":"p","set":[{"count":"apple","by":1}]},{"on":"KeyDown","key":"q","set":[{"save":true}],"scene":"title"},{"on":"KeyDown","key":"l","scene":"title"}]}]}
+"""
+/// What the title's labels say, and nothing for one that is hidden.
+priv fn labels(r: Player, p: Project) -> Vec<str> {
+    [if r.layout.positions[i].visible { r.written(p, p.scenes[0].layers[i], r.places[i].text) } else { "" } for i in 0..2u64]
+}
+
+test "games in two slots are kept apart, and a new one starts over without touching the other" {
+    let p = plot_project(SHELF)
+    let r = p.begin()
+    assert labels(r, p) == ["", ""] && !r.layout.positions[2].visible
+    tap_for(mut r, p, "a")
+    for _ in 0..3u64 { tap_for(mut r, p, "p") }
+    wait_for(mut r, p, 30.0)
+    tap_for(mut r, p, "q")
+    assert labels(r, p) == ["day 2: 4", ""]
+    // The host keeps it for the slot it was played in, though the game has been left.
+    assert r.wants_save() && r.slot == 1
+    let first = r.save_text(p)
+    assert !first.is_empty() && r.save_text(p).is_empty()
+
+    tap_for(mut r, p, "b")
+    assert r.count("apple") == 1 && r.now() == (Now { day: 1, hour: 6.0 })
+    tap_for(mut r, p, "p")
+    tap_for(mut r, p, "q")
+    assert labels(r, p) == ["day 2: 4", "day 1: 2"] && r.slot == 2
+
+    // Leaving without saving keeps what was there.
+    tap_for(mut r, p, "x")
+    assert r.count("apple") == 4 && r.now().day == 2
+    tap_for(mut r, p, "p")
+    tap_for(mut r, p, "l")
+    assert labels(r, p) == ["day 2: 4", "day 1: 2"]
+
+    let q = p.begin()
+    assert q.offer_text(p, first, 2) && !q.offer_text(p, first, 3)
+    assert labels(q, p) == ["", "day 2: 4"]
+    tap_for(mut q, p, "x")
+    assert q.scene == 0
+    tap_for(mut q, p, "z")
+    assert q.scene == 1 && q.slot == 2 && q.count("apple") == 4
+}
+
+test "a volume the project keeps comes back in the next run, and nothing else does" {
+    let p = plot_project(SHELF)
+    let r = p.begin()
+    for (y, x) in [(95.0f32, 30.0f32), (85.0, 50.0)] {
+        r.send(p, Signal { phase: .Down, x, y })
+        assert r.wants_settings(p).is_none()
+        r.send(p, Signal { phase: .Up, x, y })
+    }
+    let .Some(text) = r.wants_settings(p) else { assert false; return }
+    assert r.wants_settings(p).is_none()
+    let q = p.begin()
+    assert q.offer_settings(p, text) && std.f32.abs(q.percent(.Volume) - 30.0) < 0.01 && q.percent(.TextSpeed) == 100.0
+    // A new game keeps it too. A file someone broke changes nothing.
+    tap_for(mut q, p, "a")
+    assert q.offer_settings(p, "[{\"sets\":\"Volume\",\"to\":900}]") && !q.offer_settings(p, "loud")
+    assert std.f32.abs(q.percent(.Volume) - 30.0) < 0.01
+}

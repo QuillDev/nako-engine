@@ -361,7 +361,8 @@ fn Player.speak(mut r: Player, p: Project, dt: f32) {
         else {
             let text = letters(r.words(p, t))
             t.rest -= dt
-            while t.rest <= 0.0 && t.shown < t.total { t.rest += b.pause(text[t.shown]) / b.pace; t.shown += 1 }
+            let pace = b.pace * r.percent(.TextSpeed) / 100.0
+            while t.rest <= 0.0 && t.shown < t.total { t.rest += b.pause(text[t.shown]) / pace; t.shown += 1 }
             r.voice(b, s.talks[t.talk].lines[t.line].who, text[before..t.shown], before)
         }
         if t.shown == t.total { t.age = 0.0; t.wait = 0.0 }
