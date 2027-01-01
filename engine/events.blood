@@ -45,6 +45,10 @@ pub struct Player {
     pub saved: Option<Save> = .None, before: Option<Save> = .None
     /// Sounds to play once. The host takes them after every signal.
     pub sounds: Vec<Sound> = []
+    /// How many seconds it has rained.
+    rained: f32 = 0.0
+    /// Steps in puddles whose waves still run. `wading` is where each drawing of the view last stepped.
+    waves: Vec<gfx.Wave> = [], wading: Vec<Wading> = []
     keeps: bool = false, copies: Option<str> = .None
     /// What sliders changed. It lasts for the run and isn't saved.
     tuned: Vec<(Setting, f32)> = []
@@ -59,7 +63,7 @@ pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
 fn Player.enter(mut r: Player, p: Project, scene: u64) {
     let s = p.scenes[scene]
     let places = [Placement { id: l.id.clone(), x: l.x, y: l.y, enabled: l.enabled, visible: l.visible, box: l.box.clone(), image: l.image.clone(), text: l.text.clone(), actors: [a.actor() for a in l.sprites] } for l in s.layers]
-    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds), keeps: r.keeps, copies: std.mem.take(mut r.copies), tuned: std.mem.take(mut r.tuned) }
+    r = Player { scene, places: move places, layout: Layout { camera: Point {} }, reduced: r.reduced, held: r.held.clone(), floors: std.mem.take(mut r.floors), said: std.mem.take(mut r.said), auto: r.auto, world: std.mem.replace(mut r.world, Entities {}), saved: std.mem.take(mut r.saved), sounds: std.mem.take(mut r.sounds), keeps: r.keeps, copies: std.mem.take(mut r.copies), tuned: std.mem.take(mut r.tuned), rained: r.rained }
     for i in 0..s.layers.len() {
         let l = s.layers[i]
         let own: Vec<u64> = []

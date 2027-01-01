@@ -36,6 +36,7 @@ fn Library.world(b: Library, p: Project, v: View, r: Player, w: u32, h: u32, mut
     } else { .None }
     let camera = if v.first_person.is_some() { r.eye } else { v.camera(r.gaze) }
     let air = v.world.air(if p.clock is .Some(k) { .Some(k.seen(r.world.now.hour)) } else { .None })
+    if v.world.rain is .Some(rain) { air = air.in_rain(rain, r.rain(v.world), r.rained) }
     let (world, actor) = v.world.compose(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air), .Some(r.shadow(v.world)))
     if seconds >= 0.0 && !r.reduced && actor is .Some(j) && c.actor is .Some((_, m)) && r.playing is .Some(a) {
         let motion = b.motion[m]
@@ -53,6 +54,13 @@ fn Library.world(b: Library, p: Project, v: View, r: Player, w: u32, h: u32, mut
     }
     if air.sky.is_none() { world.background = [0.0; 4] }
     v.stand_in(mut world, c.cards, r.cast(), camera, air, r.shadow(v.world).long)
+    if v.world.rain is .Some(rain) && c.rain is .Some(first) {
+        world.steps = r.waves.clone()
+        world.level = if v.stand(v.follow) is .Some(i) { r.cast()[i].on.at.y } else if c.actor is .Some((i, _)) { v.world.objects[i].at.y } else { 0.0 }
+        rain.fall(mut world, first, v.world, camera, air)
+        rain.splash(mut world, first + SHEETS.len(), r.waves, v.world, camera, air)
+        if r.scene < r.floors.len() { rain.land(mut world, first + SHEETS.len() + 1, r.floors[r.scene], v.world, camera, air) }
+    }
     world.smooth = v.smooth
     .Some(move world)
 }

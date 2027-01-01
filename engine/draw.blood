@@ -45,7 +45,7 @@ pub fn Model.place(move m: Model, name: str, mesh: u64, picture: u64, collision:
         one.materials.push(material)
         one.balls.push(shape.ball())
         if collision && one.rig.is_none() {
-            for i in 0..shape.indices.len() / 3 { tris.push(Tri { a: corner(shape, i * 3), b: corner(shape, i * 3 + 1), c: corner(shape, i * 3 + 2) }) }
+            for i in 0..shape.indices.len() / 3 { tris.push(Tri { a: corner(shape, i * 3), b: corner(shape, i * 3 + 1), c: corner(shape, i * 3 + 2), wet: material.wet }) }
         }
         meshes.push(move shape)
     }
@@ -91,6 +91,10 @@ fn World.ground(w: World, index: Index, models: [Loaded], at: V3) -> Option<f32>
     level(tris, v3(at.x, at.y + STEP, at.z), -1.0, 3.0).map { move far => at.y + STEP - far }
 }
 
+fn is_seen(sight: gfx.Sight, b: gfx.Ball, foot: Option<f32>) -> bool {
+    sight.has(b) || (if foot is .Some(y) { sight.has(gfx.Ball { at: [b.at[0], y * 2.0 - b.at[1], b.at[2]], r: b.r }) } else { false })
+}
+
 /// `acting` is the one object that moves by itself, and how it stands. Every other person stands still.
 /// The cubes are the crowd at `CUBES`, which `Index.changes` keeps up to date.
 pub fn World.scene(w: World, index: Index, models: [Loaded], camera: Camera, width: u32, height: u32, background: u32, acting: Option<(u64, gfx.Pose)>, preview: Option<Object> = .None, now: Option<Air> = .None, shadow: Option<ShadowStyle> = .None) -> gfx.Scene {
@@ -109,6 +113,7 @@ fn World.compose(w: World, index: Index, models: [Loaded], camera: Camera, width
     let sight = out.sight()
     // Where each see-through part is, and how far away.
     let glass: Vec<(f32, gfx.MeshDraw)> = []
+    let floods: Vec<gfx.MeshDraw> = []
     let still: Vec<Option<u64>> = Vec.filled(models.len(), .None)
     // The extra object is visible without joining the world's index, collisions or shadow casters.
     if preview is .Some(o) && o.model.is_empty() {
@@ -125,8 +130,10 @@ fn World.compose(w: World, index: Index, models: [Loaded], camera: Camera, width
         if acting is .Some(a) && a.0 == at && camera.ghost > 0.98 { continue }
         let b = if extra { o.around(models[i].bounds) } else { index.boxes[at] }
         let mid = b.min.add(b.max).times(0.5)
+        // What is out of view can still show in the water around its foot.
+        let foot: Option<f32> = if air.rain > 0.0 { .Some(b.min.y) } else { .None }
         // Hair, skirts and arms reach past the box, so it counts as twice the size.
-        if !sight.has(gfx.Ball { at: [mid.x, mid.y, mid.z], r: b.max.sub(b.min).length() }) { continue }
+        if !is_seen(sight, gfx.Ball { at: [mid.x, mid.y, mid.z], r: b.max.sub(b.min).length() }, foot) { continue }
         let one = models[i]
         let place = transform(o.at, o.rotation(), o.size)
         let pose: Option<u64> = .None
@@ -160,11 +167,11 @@ fn World.compose(w: World, index: Index, models: [Loaded], camera: Camera, width
         for k in 0..one.materials.len() {
             if one.rig.is_some() { parts.push((0, k)); continue }
             let ball = spot.ball(one.balls[k])
-            if sight.has(ball) { parts.push((std.f32.max(v3(ball.at[0], ball.at[1], ball.at[2]).sub(eye).length() - ball.r, 0.0).to_bits(), k)) }
+            if is_seen(sight, ball, foot) { parts.push((std.f32.max(v3(ball.at[0], ball.at[1], ball.at[2]).sub(eye).length() - ball.r, 0.0).to_bits(), k)) }
         }
         if one.rig.is_none() { parts.sort() }
         for (_, k) in parts {
-            if out.draws.len() + glass.len() == gfx.MOST_DRAWS { break }
+            if out.draws.len() + floods.len() + glass.len() == gfx.MOST_DRAWS { break }
             let m = one.materials[k]
             let inst = gfx.MeshInst { model: place, color: m.color, shade: m.shade, edge: m.edge, toon: [m.shift, m.sharpness, 0.0, if one.rig.is_some() { THICK } else { 0.0 }], glow: m.glow, rim: [0.0, 0.0, 0.0, if one.rig.is_some() { CLEAR } else { 0.0 }] }
             if m.look == .Toon && light is .Some((own, _)) {
@@ -183,11 +190,24 @@ fn World.compose(w: World, index: Index, models: [Loaded], camera: Camera, width
                 let haze = linear(w.haze)
                 inst.toon = [way.x, way.y, way.z, if m.light_picture.is_some() { m.light } else { 0.0 }]
                 inst.edge = [haze[0], haze[1], haze[2], w.thick]
-                for c in 0..3u64 { inst.color[c] = m.color[c] * air.light.axis(c); inst.shade[c] = m.color[c] * air.dark.axis(c); inst.glow[c] = m.glow[c] * w.glow }
+                // Rain darkens what soaks it up.
+                let left = if m.look == .Surface { 1.0 - m.soak * air.rain } else { 1.0 }
+                for c in 0..3u64 { inst.color[c] = m.color[c] * left * air.light.axis(c); inst.shade[c] = m.color[c] * left * air.dark.axis(c); inst.glow[c] = m.glow[c] * w.glow }
+                // On a surface this is how much of it stands under water.
+                if m.look == .Surface { inst.glow[3] = 0.0 }
                 if o.sky {
                     inst.edge[3] = 0.0
                 } else if w.surface_lamps && m.look == .Surface && m.light_picture.is_none() {
-                    inst.rim = [m.color[0], m.color[1], m.color[2], 1.0]
+                    inst.rim = [m.color[0] * left, m.color[1] * left, m.color[2] * left, 1.0]
+                }
+                if w.rain is .Some(rain) && air.rain > 0.0 && m.look == .Surface && m.wet > 0.0 && !o.sky {
+                    let (pool, light) = (color(rain.puddles), air.dark.add(air.light.times(0.5)))
+                    // Water shows the whole sky, so it is greyer than the light.
+                    light = partway(light, v3(1.0, 1.0, 1.0).times(light.x * 0.2126 + light.y * 0.7152 + light.z * 0.0722), 0.55)
+                    inst.glow[3] = m.wet * air.rain
+                    inst.shade[3] = air.rain + rain.layout.to_f32() * 2.0
+                    inst.air = [pool.x * light.x, pool.y * light.y, pool.z * light.z, air.time]
+                    if w.shadows { inst.toon[3] = rain.mirror }
                 }
                 if m.look == .Wet {
                     inst.glow = [1.0 / width.to_f32(), 1.0 / height.to_f32(), m.wet, 0.0]
@@ -204,12 +224,15 @@ fn World.compose(w: World, index: Index, models: [Loaded], camera: Camera, width
                 mesh: one.mesh + k, picture: offset(m.picture, one.picture), shade_picture: offset(m.shade_picture, one.picture), outlined: m.outline > 0.0, pose, look: m.look, glow_picture: offset(m.glow_picture, one.picture), light_picture: offset(m.light_picture, one.picture)
                 inst
             }
+            // Ground that rain floods is wide and costs the most, so what stands on it goes first and covers some.
+            if m.look == .Surface && m.wet > 0.0 { floods.push(draw); continue }
             if m.look != .Glass { out.draws.push(draw); continue }
             let ball = spot.ball(one.balls[k])
             let far = v3(ball.at[0], ball.at[1], ball.at[2]).sub(camera.eye()).length()
             glass.push((far, draw))
         }
     }
+    for d in move floods { out.draws.push(d) }
     if w.shadows {
         if w.surface_lamps && out.lamps.is_empty() {
             out.lamps = [gfx.Lamp { at: [l.at.x, l.at.y, l.at.z], size: l.size, color: [l.color.x, l.color.y, l.color.z] } for l in strongest(w.lit(air.lamps), if camera.span > 0.0 { camera.target } else { camera.eye() })]

@@ -192,7 +192,7 @@ fn View.stand_in(v: View, mut scene: gfx.Scene, cards: [Card], now: [StandNow], 
         if scene.draws.len() == gfx.MOST_DRAWS { return }
         // The drawing has its own light and shade, so the world's leaves it alone.
         let shade_picture: Option<u64> = if v.soft { .None } else { picture }
-        scene.draws.push(gfx.MeshDraw { mesh, picture, shade_picture, look: if v.soft { .Glass } else { .Toon }, glow_picture: if v.soft { cards[i].glow } else { .None }
+        scene.draws.push(gfx.MeshDraw { mesh, picture, shade_picture, look: if v.soft { .Glass } else { .Toon }, glow_picture: if v.soft { cards[i].glow } else { .None }, is_mirrored: true
             inst: gfx.MeshInst { model, color: tint, shade: tint, edge: [0.0; 4], glow: if v.soft && cards[i].glow.is_some() { shine } else { [0.0; 4] }, rim: if v.soft { rim } else { [0.0; 4] } } })
         if !s.casts_shadow { continue }
         let at = now[i].on.at
@@ -204,7 +204,7 @@ fn View.stand_in(v: View, mut scene: gfx.Scene, cards: [Card], now: [StandNow], 
                 if s.glow.is_empty() && is_under(lamp, ball) && leaning(lamp, at, wide, s.tall, long) is .Some(model) { scene.casters.push(gfx.Caster { mesh, sun, model, picture }) }
                 continue
             }
-            if !held && shades(scene.suns[sun], ball) { scene.casters.push(gfx.Caster { mesh, sun, model, picture }) }
+            if scene.shadow.dark > 0.0 && !held && shades(scene.suns[sun], ball) { scene.casters.push(gfx.Caster { mesh, sun, model, picture }) }
             if holds(scene.suns[sun], ball) { held = true }
         }
     }
@@ -285,6 +285,7 @@ fn Player.tread_one(mut r: Player, p: Project, v: View, i: u64, dt: f32) {
     if s.moves(r.world.looks.items[k], r.reduced) { r.world.looks.items[k].time += dt }
     let c = s.clips[s.clip(r.world.looks.items[k].clip) ?? 0]
     if !c.next.is_empty() && r.world.looks.items[k].time >= c.seconds * c.cells.len().to_f32() { r.world.looks.items[k].show(c.next, r.world.looks.items[k].flip) }
+    r.wade(v, i)
     if s.cell(r.world.looks.items[k]) != cell || r.world.footings.items[f].at != at { r.dirty = true }
 }
 fn Player.treading(r: Player, s: Scene) -> bool {
