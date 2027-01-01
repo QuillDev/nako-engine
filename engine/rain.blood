@@ -1,0 +1,262 @@
+/// Rain: what falls, how it changes the light, and what it leaves on the ground.
+namespace engine
+
+/// Gives a world rain. `amount` is how hard it rains, from 0 to 1, until a slider with `Rain` changes it.
+@derive(Copy, std.Json)
+pub struct Rain {
+    pub amount: f32 = 1.0
+    /// In full rain, how much is left of the sun's light and of its shadows, what all light is multiplied by, and the sky.
+    pub light: f32 = 0.4, pub shadows: f32 = 0.0, pub tint: u32 = 0xc4d4ec, pub sky: Option<u32> = .None
+    /// The least that lamps shine and glowing things spread in it.
+    pub lamps: f32 = 0.5, pub bloom: f32 = 0.0
+    /// The drops: their colour, how much they cover what is behind them, how long and wide they are, and how many a cubic metre holds.
+    pub color: u32 = 0xdce8ff, pub cover: f32 = 0.5, pub long: f32 = 0.4, pub wide: f32 = 0.012, pub many: f32 = 0.09
+    /// How many metres they fall in a second, and how far sideways for every metre down.
+    pub speed: f32 = 8.0, pub wind: f32 = 0.2
+    /// The colour of the puddles in white light, and a number that picks where they lie. Ground has them where its material has `NAKO_wet`.
+    pub puddles: u32 = 0x9cc0dc, pub layout: u32 = 0
+    /// How clearly puddles mirror what stands around them, from 0 to 1. This needs `bloom`, and sun shadows on the world.
+    pub mirror: f32 = 0.8
+    /// Who walks through a puddle sends waves through it every `stride` metres, and kicks up this many drops.
+    pub stride: f32 = 0.55, pub splash: u32 = 7
+}
+fn Rain.check(r: Rain, layer: str) fails { BadProject } {
+    for v in [r.amount, r.light, r.shadows, r.cover, r.mirror] { if !(v >= 0.0 && v <= 1.0) { fail problem("$layer: invalid rain") } }
+    if !(r.long > 0.0 && r.wide > 0.0 && r.speed > 0.0 && r.lamps >= 0.0 && r.bloom >= 0.0 && r.many > 0.0 && r.many <= 4.0 && r.layout < 1000 && r.stride > 0.0 && r.splash <= 32) { fail problem("$layer: invalid rain") }
+}
+
+/// The drops fill blocks this wide and high, which repeat. Several sheets of them fall at speeds of their own, and lighter rain has fewer.
+const BLOCK: f32 = 12.0
+const TALL: f32 = 8.0
+const SHEETS: [f32; 4] = [1.0, 1.13, 0.9, 1.06]
+/// The time goes round after this long, when every ring on the ground is at its start again.
+const ROUND: f32 = 64.0
+/// How many seconds the waves from a step run, as in the renderer's `mesh.wgsl`.
+const WAVE: f32 = 1.9
+
+/// Add a falling drop as two thin crossed strips, so it shows from every side.
+fn Rain.drop(r: Rain, mut m: gfx.Mesh, at: V3, long: f32) {
+    for (x, z) in [(r.wide * 0.5, 0.0f32), (0.0, r.wide * 0.5)] {
+        let first = m.points.len().to_u32()
+        for (side, up) in [(-1.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)] {
+            m.points.push(gfx.MeshPoint { pos: [at.x + x * side, at.y + long * up, at.z + z * side], normal: [0.0, 1.0, 0.0] })
+        }
+        for v in [0u32, 1, 2, 0, 2, 3] { m.indices.push(first + v) }
+    }
+}
+fn Rain.streak(r: Rain) -> gfx.Mesh { let m = gfx.Mesh {}; r.drop(mut m, V3 {}, r.long); m }
+/// One sheet of drops in a block.
+fn Rain.sheet(r: Rain, i: u64) -> gfx.Mesh {
+    let m = gfx.Mesh {}
+    let count = std.f32.max(r.many * BLOCK * BLOCK * TALL / SHEETS.len().to_f32(), 1.0).to_u64()
+    for k in 0..count {
+        // An even spread that never lines up.
+        let n = (k * SHEETS.len() + i + 1).to_f32()
+        let at = v3(std.f32.fract(n * 0.8191725) * BLOCK, std.f32.fract(n * 0.6710436) * TALL, std.f32.fract(n * 0.5497005) * BLOCK)
+        r.drop(mut m, at, r.long * (0.7 + 0.6 * std.f32.fract(n * 0.3819660)))
+    }
+    m
+}
+/// A drop kicked up by a step: a small round shape a metre wide that faces along z.
+fn bead() -> gfx.Mesh {
+    let m = gfx.Mesh {}
+    for k in 0..8u64 {
+        let (s, c) = std.f32.sin_cos(k.to_f32() * std.f32.TAU / 8.0)
+        m.points.push(gfx.MeshPoint { pos: [c * 0.5, s * 0.5, 0.0], normal: [0.0, 1.0, 0.0] })
+    }
+    for k in 1..7u32 { for v in [0u32, k, k + 1] { m.indices.push(v) } }
+    m
+}
+fn Library.rain(mut data: Uploads, v: View) -> Option<u64> fails { BadProject } {
+    let .Some(r) = v.world.rain else { return .None }
+    let first = PATCH + 1 + data.meshes.len()
+    if first + SHEETS.len() + 2 > gfx.MESHES { fail problem("no room for rain") }
+    for i in 0..SHEETS.len() { data.meshes.push(r.sheet(i)) }
+    data.meshes.push(bead())
+    data.meshes.push(r.streak())
+    .Some(first)
+}
+
+/// How hard it rains in this world now.
+pub fn Player.rain(r: Player, w: World) -> f32 {
+    let .Some(own) = w.rain else { return 0.0 }
+    for (which, v) in r.tuned { if which == .Rain { return v } }
+    own.amount
+}
+/// Whether rain falls anywhere in this scene.
+fn Player.rains(r: Player, s: Scene) -> bool {
+    for l in s.layers { if l.view is .Some(v) && r.rain(v.world) > 0.0 { return true } }
+    false
+}
+/// Rain goes on by `dt` seconds. It falls through conversations too.
+fn Player.pour(mut r: Player, s: Scene, dt: f32) {
+    if r.reduced || !r.rains(s) { r.waves.clear(); return }
+    r.rained = std.f32.rem_euclid(r.rained + dt, ROUND)
+    let now = r.rained
+    r.waves.retain { w => std.f32.rem_euclid(now - w.from[3], ROUND) < WAVE }
+    r.dirty = true
+}
+
+/// Where someone last stepped, whether that was in water, and with which foot.
+@derive(Copy)
+struct Wading { at: V3, wet: bool, left: bool = false }
+/// The level ground around a place, `wide` metres each way.
+fn Solid.ground(s: Solid, at: V3, wide: f32) -> Vec<Tri> {
+    [t for t in s.near(Aabb { min: at.sub(v3(wide, 0.3, wide)), max: at.add(v3(wide, 0.1, wide)) }) if std.f32.abs(t.normal().y) >= FLOOR]
+}
+/// How much of the ground right under a place can stand under water.
+fn wet_at(ground: [Tri], at: V3) -> f32 {
+    let (best, wet) = (0.35f32, 0.0f32)
+    for t in ground {
+        if t.hit(Ray { from: v3(at.x, at.y + 0.05, at.z), dir: v3(0.0, -1.0, 0.0) }) is .Some(far) && far < best { best = far; wet = t.wet }
+    }
+    wet
+}
+/// Send waves out where the drawing at `i` steps in a puddle.
+fn Player.wade(mut r: Player, v: View, i: u64) {
+    let .Some(rain) = v.world.rain else { return }
+    let hard = r.rain(v.world)
+    if r.reduced || hard <= 0.0 || r.scene >= r.floors.len() { r.wading.clear(); return }
+    let .Some(f) = r.world.footings.row(r.here[i]) else { return }
+    let on = r.world.footings.items[f]
+    let (is_new, n) = (r.wading.len() <= i, r.wading.len())
+    if !is_new && r.wading[i].at == on.at { return }
+    let wet = gfx.in_puddle(on.at.x, on.at.z, wet_at(r.floors[r.scene].ground(on.at, 0.01), on.at) * hard, rain.layout)
+    if is_new { for _ in n..=i { r.wading.push(Wading { at: on.at, wet }) }; return }
+    let last = r.wading[i]
+    let far = std.f32.hypot(on.at.x - last.at.x, on.at.z - last.at.z)
+    if wet == last.wet && far < rain.stride { return }
+    r.wading[i] = Wading { at: on.at, wet, left: !last.left }
+    if !wet { return }
+    let ground = r.floors[r.scene].ground(on.at, 1.5)
+    let most = r.floors[r.scene].wettest
+    // Feet land a little to either side, where there is water too.
+    let by = if last.left { 0.08f32 } else { -0.08 }
+    let at = [on.at.x + on.face.z * by, on.at.y, on.at.z - on.face.x * by]
+    if !is_flooded(ground, at[0], on.at.y, at[2], most, hard, rain.layout) { at = [on.at.x, on.at.y, on.at.z] }
+    if r.waves.len() == gfx.MOST_STEPS { let _ = try r.waves.remove(0) }
+    r.waves.push(gfx.Wave.new(at, r.rained) { p => is_flooded(ground, p[0], on.at.y, p[1], most, hard, rain.layout) })
+}
+/// Whether water stands at a place on this ground, `most` of which can at all.
+fn is_flooded(ground: [Tri], x: f32, y: f32, z: f32, most: f32, hard: f32, layout: u32) -> bool {
+    // Most places are dry whatever they are made of.
+    gfx.in_puddle(x, z, most * hard, layout) && gfx.in_puddle(x, z, wet_at(ground, v3(x, y, z)) * hard, layout)
+}
+
+fn tinted(c: V3, by: V3) -> V3 { v3(c.x * by.x, c.y * by.y, c.z * by.z) }
+/// The same light when it rains this hard.
+fn Air.in_rain(a: Air, r: Rain, amount: f32, time: f32) -> Air {
+    if amount <= 0.0 { return a }
+    let white = v3(1.0, 1.0, 1.0)
+    let tint = partway(white, color(r.tint), amount)
+    let out = a
+    out.light = tinted(a.light, tint).times(1.0 + (r.light - 1.0) * amount)
+    out.dark = tinted(a.dark, tint)
+    out.drawings = tinted(a.drawings, tint)
+    out.shadows = a.shadows * (1.0 + (r.shadows - 1.0) * amount)
+    out.lamps = std.f32.max(a.lamps, r.lamps * amount)
+    out.bloom = std.f32.max(a.bloom, r.bloom * amount)
+    if r.sky is .Some(c) { out.sky = .Some(if a.sky is .Some(own) { partway(own, color(c), amount) } else { color(c) }) }
+    out.rain = amount
+    out.time = time
+    out
+}
+
+/// Add what falls to a finished scene. `first` is the mesh of the first sheet. Lamps light the drops that pass them.
+fn Rain.fall(r: Rain, mut scene: gfx.Scene, first: u64, w: World, camera: Camera, air: Air) {
+    let mid = if camera.span > 0.0 { camera.target } else { camera.eye() }
+    let sight = scene.sight()
+    let shown = color(r.color)
+    let haze = linear(w.haze)
+    let radius = std.f32.sqrt(BLOCK * BLOCK * 0.5 + TALL * TALL * 0.25) + std.f32.abs(r.wind) * TALL * 0.5
+    for i in 0..SHEETS.len() {
+        let share = std.f32.clamp(air.rain * SHEETS.len().to_f32() - i.to_f32(), 0.0, 1.0)
+        if share <= 0.0 { return }
+        let fell = std.f32.rem_euclid(air.time * r.speed * SHEETS[i], TALL)
+        let ink = [shown.x * air.drawings.x, shown.y * air.drawings.y, shown.z * air.drawings.z, r.cover * share]
+        for ky in 0..4u64 {
+            let y = (std.f32.floor((mid.y + fell) / TALL) + ky.to_f32() - 1.0) * TALL - fell
+            for kx in 0..5u64 { for kz in 0..5u64 {
+                // Leaning blocks still meet, because each is moved sideways by how high it is.
+                let x = (std.f32.floor((mid.x - r.wind * y) / BLOCK) + kx.to_f32() - 2.0) * BLOCK + r.wind * y
+                let z = (std.f32.floor(mid.z / BLOCK) + kz.to_f32() - 2.0) * BLOCK
+                if !sight.has(gfx.Ball { at: [x + BLOCK * 0.5 + r.wind * TALL * 0.5, y + TALL * 0.5, z + BLOCK * 0.5], r: radius }) { continue }
+                if scene.draws.len() == gfx.MOST_DRAWS { return }
+                scene.draws.push(gfx.MeshDraw { mesh: first + i, look: .Glass, inst: gfx.MeshInst {
+                    model: [1.0, 0.0, 0.0, 0.0, r.wind, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, z, 1.0], color: ink, shade: ink
+                    edge: [haze[0], haze[1], haze[2], w.thick], rim: if w.surface_lamps { [1.0f32; 4] } else { [0.0f32; 4] }
+                } })
+            } }
+        }
+    }
+}
+
+/// The highest ground at a place, and how much of it can stand under water.
+fn Solid.top(s: Solid, x: f32, z: f32) -> Option<(f32, f32)> {
+    let best: Option<(f32, f32)> = .None
+    for t in s.near(Aabb { min: v3(x - 0.01, -HIGH, z - 0.01), max: v3(x + 0.01, HIGH, z + 0.01) }) {
+        if std.f32.abs(t.normal().y) < FLOOR { continue }
+        let .Some(far) = t.hit(Ray { from: v3(x, HIGH, z), dir: v3(0.0, -1.0, 0.0) }) else { continue }
+        if best is .Some((y, _)) && y >= HIGH - far { continue }
+        best = .Some((HIGH - far, t.wet))
+    }
+    best
+}
+const HIGH: f32 = 1000.0
+/// How far around the middle of the view drops fall into puddles, in metres.
+const AROUND: f32 = 12.0
+/// Add the drops that fall into puddles, each where its ring then starts. `streak` is the mesh of one.
+fn Rain.land(r: Rain, mut scene: gfx.Scene, streak: u64, floor: Solid, w: World, camera: Camera, air: Air) {
+    if air.rain <= 0.0 || floor.wettest <= 0.0 { return }
+    let mid = if camera.span > 0.0 { camera.target } else { camera.eye() }
+    let sight = scene.sight()
+    let (shown, haze) = (color(r.color), linear(w.haze))
+    // Its end is still coming down when its tip is in the water.
+    let tail = std.f32.min(r.long / r.speed, gfx.DROP_EVERY * 0.5)
+    for kind in 0..gfx.DROPS.len() {
+        let (off, square) = (gfx.DROPS[kind][0], gfx.DROPS[kind][1])
+        let many = (AROUND * 2.0 / square).to_i64() + 1
+        for i in 0..many { for j in 0..many {
+            let (x, z) = (std.f32.floor((mid.x + off - AROUND) / square).to_i64() + i, std.f32.floor((mid.z + off - AROUND) / square).to_i64() + j)
+            if !sight.has(gfx.Ball { at: [(x.to_f32() + 0.5) * square - off, mid.y, (z.to_f32() + 0.5) * square - off], r: 2.0 }) { continue }
+            let .Some((at_x, at_z, left)) = gfx.next_drop(kind, x, z, air.time - tail, air.rain) else { continue }
+            if !gfx.in_puddle(at_x, at_z, floor.wettest * air.rain, r.layout) { continue }
+            let .Some((y, wet)) = floor.top(at_x, at_z) else { continue }
+            if !gfx.in_puddle(at_x, at_z, wet * air.rain, r.layout) { continue }
+            if scene.draws.len() == gfx.MOST_DRAWS { return }
+            let up = (left - tail) * r.speed
+            let ink = [shown.x * air.drawings.x, shown.y * air.drawings.y, shown.z * air.drawings.z, r.cover * std.f32.min((gfx.DROP_EVERY - left) / 0.12, 1.0)]
+            scene.draws.push(gfx.MeshDraw { mesh: streak, look: .Glass, inst: gfx.MeshInst {
+                model: [1.0, 0.0, 0.0, 0.0, r.wind, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, at_x + r.wind * up, y + up, at_z, 1.0], color: ink, shade: ink
+                edge: [haze[0], haze[1], haze[2], w.thick], rim: if w.surface_lamps { [1.0f32; 4] } else { [0.0f32; 4] }
+            } })
+        } }
+    }
+}
+
+/// Add the drops that steps in puddles kicked up. `bead` is the mesh of one.
+fn Rain.splash(r: Rain, mut scene: gfx.Scene, bead: u64, waves: [gfx.Wave], w: World, camera: Camera, air: Air) {
+    let shown = color(r.color)
+    let ink = [shown.x * air.drawings.x, shown.y * air.drawings.y, shown.z * air.drawings.z, 0.9]
+    let haze = linear(w.haze)
+    let turn = turn_y(camera.yaw * 57.29578)
+    for one in waves {
+        let s = one.from
+        let age = std.f32.rem_euclid(air.time - s[3], ROUND)
+        for k in 0..r.splash {
+            // Each goes its own way, and the same step always looks the same.
+            let n = s[3] * 13.7 + k.to_f32() * 0.6180340
+            let (a, b) = (std.f32.fract(n * 3.1), std.f32.fract(n * 7.7))
+            let (z, x) = std.f32.sin_cos((k.to_f32() + a * 0.8) * std.f32.TAU / r.splash.to_f32())
+            let (out, up) = (0.35 + 0.45 * b, 1.3 + 0.9 * a)
+            let y = up * age - 4.9 * age * age
+            if y < 0.0 || age > 0.6 || scene.draws.len() == gfx.MOST_DRAWS { continue }
+            let size = 0.02 + 0.022 * b
+            let at = v3(s[0] + x * (0.06 + out * age), s[1] + y + 0.02, s[2] + z * (0.06 + out * age))
+            scene.draws.push(gfx.MeshDraw { mesh: bead, look: .Glass, inst: gfx.MeshInst {
+                model: transform(at, turn, v3(size, size * 1.5, size)), color: ink, shade: ink
+                edge: [haze[0], haze[1], haze[2], w.thick], rim: if w.surface_lamps { [1.0f32; 4] } else { [0.0f32; 4] }
+            } })
+        }
+    }
+}

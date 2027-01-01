@@ -140,6 +140,14 @@ A stage with `at` instead of `seconds` goes on to `next` at that hour. An edit w
 
 With `surface_lamps:true`, a world's `lamp_shadows` from 0 to 1 has the two strongest lamps near the camera cast shadows that dark. Under a lamp a standing drawing's shadow is at most as long as the drawing is tall, times the `long` of the world's `shadow`, and one with a `glow` has none. While they shine, the sun's shadows only reach as far as its two nearest views: about 24 metres from the camera in the corners of a wide picture, and about 40 straight ahead. An hour's `shadows`, also from 0 to 1, is how much of the sun's shadows is left then, so they can fade at night.
 
+## Rain
+
+A world's `rain:{amount}` makes it rain, from 0 to 1. `light`, `shadows`, `tint`, `sky`, `lamps` and `bloom` say how full rain changes the light, and less rain changes it less. `color`, `cover`, `long`, `wide`, `many`, `speed` and `wind` shape the drops. Rain goes on through conversations. It makes no sound and waters nothing by itself.
+
+Level ground gets wet where its glTF material has `"extensions":{"NAKO_wet":{"amount":0.5,"dark":0.35}}`. `amount` is how much of it stands under water in full rain, and `dark` is how much darker rain makes the rest. `puddles` is the colour of the water, and `layout` is a whole number that picks where the puddles lie. Drops leave rings in them. They mirror lit lamps, and with `shadows:true` on the world and some `bloom` also what stands around them, as clearly as `mirror` says.
+
+A standing drawing that walks through a puddle sends waves out every `stride` metres and kicks up `splash` drops. The waves stay in their own puddle and come back off its shore once. With reduced motion the rain stands still and steps make no waves. See [Rain](engine/rain.blood).
+
 ## Live settings
 
 A world's `shadow:{dark,soft,long,turn,hue,tint}` says how the sun's shadows look at every hour. Without it they look as they always did.
@@ -149,6 +157,8 @@ A layer with a size and a `slider:{sets,least,most,step}` changes a setting whil
 `sets: "Volume"` scales the loudness of new sound cues from 0 (mute) to 100. `sets: "MouseSensitivity"` scales each first-person view's `sensitivity` by a positive percentage. Both start at 100. For example, `{"sets":"MouseSensitivity","least":25,"most":200,"step":5}` lets players turn at a quarter to twice the usual speed. Use `{MouseSensitivity}%` to show the value.
 
 For lighting, use `ShadowDark`, `ShadowSoft`, `ShadowLong`, `ShadowTurn`, `ShadowHue`, `ShadowTint` or `Hour`. `Hour` needs a `clock` and only moves the light: nothing grows on the way and the day stays the same.
+
+`sets: "Rain"` sets how hard it rains, from 0 to 1, in a world that has `rain`. Give it `amount:0` to start dry.
 
 Text shows a setting where it has its name, as in `{ShadowDark}`. An edit with `copy` puts text on the clipboard, with the same names filled in, and one with `reset:true` puts back what the sliders changed, except the hour. A state with `stops_clock:true` keeps the hour still while everyone goes on walking. Linux windows can't copy yet. See [ShadowStyle and Slider](engine/settings.blood).
 

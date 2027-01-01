@@ -20,7 +20,10 @@ pub struct Hour {
 }
 /// The light at one moment, in linear colours.
 @derive(Copy, Eq)
-pub struct Air { sky: Option<V3>, sun: V3, light: V3, dark: V3, lamps: f32, drawings: V3, bloom: f32, shadows: f32 }
+pub struct Air { sky: Option<V3>, sun: V3, light: V3, dark: V3, lamps: f32, drawings: V3, bloom: f32, shadows: f32
+    /// How hard it rains, from 0 to 1, and for how many seconds it has.
+    rain: f32 = 0.0, time: f32 = 0.0
+}
 
 fn is_hour(h: f32) -> bool { h >= 0.0 && h < 24.0 }
 fn Clock.check(c: Clock) fails { BadProject } {

@@ -1,15 +1,17 @@
 /// The triangles of a loaded model that a body stands on, bumps into, and that keep the camera out.
 namespace engine
 
+/// `wet` is how much of it can stand under water, from its material.
 @derive(Copy)
-pub struct Tri { pub a: V3, pub b: V3, pub c: V3 }
+pub struct Tri { pub a: V3, pub b: V3, pub c: V3, pub wet: f32 = 0.0 }
 
 /// How high a body steps up without jumping, unless it says otherwise.
 const STEP: f32 = 0.5
 /// Steeper than this is a wall. It is the height of a normal of length one.
 const FLOOR: f32 = 0.6
 /// Neighbours lie together in `tris`. Each box in the first of `levels` holds `FAN` of them, and each one after holds `FAN` boxes of the level before.
-pub struct Solid { tris: Vec<Tri> = [], levels: Vec<Vec<Aabb>> = [] }
+/// `wettest` is the most of any of it that can stand under water.
+pub struct Solid { tris: Vec<Tri> = [], levels: Vec<Vec<Aabb>> = [], wettest: f32 = 0.0 }
 
 fn Tri.box(t: Tri) -> Aabb {
     Aabb {
@@ -28,6 +30,7 @@ pub fn Solid.new(tris: [Tri], bounds: Aabb) -> Solid {
     for i in 0..n { let b = tris[i].box(); keys.push((place_key(b.min.add(b.max).times(0.5).sub(bounds.min).times(1.0 / step)), i.to_u32())) }
     keys.sort()
     out.tris = [tris[i.to_u64()] for (_, i) in keys]
+    for t in tris { out.wettest = std.f32.max(out.wettest, t.wet) }
     let below = n
     while below > 1 || out.levels.is_empty() {
         let count = (below + FAN - 1) / FAN
@@ -89,7 +92,7 @@ pub fn Index.tris(x: Index, w: World, models: [Loaded], area: Aabb, along: Optio
             let (from, dir) = (turned(back, r.from.sub(o.at)), turned(back, r.dir))
             .Some(Ray { from: v3(from.x / o.size.x, from.y / o.size.y, from.z / o.size.z), dir: v3(dir.x / o.size.x, dir.y / o.size.y, dir.z / o.size.z) })
         } else { .None }
-        models[m].solid.each({ b => touches(b, own) && (if own_ray is .Some(r) { b.grown(0.001).reach(r).is_some() } else { true }) }) { t => out.push(Tri { a: apply(place, t.a), b: apply(place, t.b), c: apply(place, t.c) }) }
+        models[m].solid.each({ b => touches(b, own) && (if own_ray is .Some(r) { b.grown(0.001).reach(r).is_some() } else { true }) }) { t => out.push(Tri { a: apply(place, t.a), b: apply(place, t.b), c: apply(place, t.c), wet: t.wet }) }
     }
     out
 }

@@ -115,12 +115,12 @@ fn World.casters(w: World, index: Index, models: [Loaded], scene: gfx.Scene, peo
         let body = gfx.Ball { at: [mid.x, mid.y, mid.z], r: b.max.sub(b.min).length() }
         for k in 0..one.materials.len() {
             let m = one.materials[k]
-            if m.look == .Glass || m.look == .Patch { continue }
+            if m.look == .Glass || m.look == .Patch || m.is_cut && m.color[3] < 0.5 { continue }
             let ball = if pose.is_some() { body } else { spot.ball(one.balls[k]) }
             let held = false
             for sun in 0..scene.suns.len() {
                 let lamp = lamp_of(scene, sun)
-                if if lamp is .Some(l) { is_under(l, ball) } else { !held && shades(scene.suns[sun], ball) } { out.push(gfx.Caster { mesh: one.mesh + k, sun, model, picture: if m.is_cut && m.picture is .Some(p) { .Some(p + one.picture) } else { .None }, pose }) }
+                if if lamp is .Some(l) { is_under(l, ball) } else { scene.shadow.dark > 0.0 && !held && shades(scene.suns[sun], ball) } { out.push(gfx.Caster { mesh: one.mesh + k, sun, model, picture: if m.is_cut && m.picture is .Some(p) { .Some(p + one.picture) } else { .None }, pose }) }
                 if lamp.is_none() && holds(scene.suns[sun], ball) { held = true }
             }
         }

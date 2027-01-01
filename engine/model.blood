@@ -22,8 +22,10 @@ pub struct Material {
     /// Light worked out beforehand, and how bright white is in it.
     pub light_picture: Option<u64> = .None
     pub light: f32 = 0.0
-    /// How wet it is, for ground at height 0 with baked light.
+    /// How wet it is, for ground at height 0 with baked light. Other level ground stands under water by this much in full rain.
     pub wet: f32 = 0.0
+    /// How much darker rain makes it, from 0 to 1.
+    pub soak: f32 = 0.0
     /// Whether its picture has holes.
     pub is_cut: bool = false
 }
@@ -76,7 +78,7 @@ struct Toon {
 @derive(std.Json)
 struct Baked { picture: TextureRef = TextureRef {}, most: f32 = 1.0 }
 @derive(std.Json)
-struct Puddles { amount: f32 = 1.0 }
+struct Puddles { amount: f32 = 1.0, dark: f32 = 0.35 }
 @derive(std.Json)
 struct MaterialExtras { @std.Json(rename: "NAKO_wet") wet: Option<Puddles> = .None, @std.Json(rename: "NAKO_baked_light") baked: Option<Baked> = .None, @std.Json(rename: "VRMC_materials_mtoon") toon: Option<Toon> = .None }
 @derive(std.Json)
@@ -448,7 +450,7 @@ priv fn read_material(g: Gltf, index: Option<u64>) -> Material {
     let plain = Material { color, shade: [color[0] * 0.6, color[1] * 0.6, color[2] * 0.6, 1.0], picture, shade_picture: picture, is_cut: one.alpha == "MASK" }
     let .Some(t) = one.extensions.toon else {
         let baked = one.extensions.baked ?? Baked { most: 0.0 }
-        return Material { light: baked.most, light_picture: if baked.most > 0.0 { picture_of(g, .Some(baked.picture)) } else { .None }, wet: if one.extensions.wet is .Some(p) { p.amount } else { 0.0 }, look: if one.alpha == "BLEND" { .Glass } else if one.extensions.wet.is_some() && baked.most > 0.0 { .Wet } else { .Surface }, glow: color_of(one.glow, [0.0; 4]), glow_picture: picture_of(g, one.glow_picture), ..plain }
+        return Material { light: baked.most, light_picture: if baked.most > 0.0 { picture_of(g, .Some(baked.picture)) } else { .None }, wet: if one.extensions.wet is .Some(p) { p.amount } else { 0.0 }, soak: if one.extensions.wet is .Some(p) { p.dark } else { 0.0 }, look: if one.alpha == "BLEND" { .Glass } else if one.extensions.wet.is_some() && baked.most > 0.0 { .Wet } else { .Surface }, glow: color_of(one.glow, [0.0; 4]), glow_picture: picture_of(g, one.glow_picture), ..plain }
     }
     Material {
         shade: color_of(t.shade, [0.0, 0.0, 0.0, 1.0]), shade_picture: picture_of(g, t.shade_picture), edge: color_of(t.edge, [0.0, 0.0, 0.0, 1.0])

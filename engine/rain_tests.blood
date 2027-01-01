@@ -1,0 +1,94 @@
+namespace engine
+
+/// Someone on open ground in the rain, with a slider from 0 to 1 for how hard it falls.
+priv const WEATHER: str = """
+{"width":100,"height":100,"start":"a","scenes":[{"id":"a","layers":[{"id":"w","screen":true,"w":100,"h":100,"view":{"world":{"rain":{"amount":1,"stride":0.5}},"span":8,"follow":"me","stands":[
+ {"sprite":{"id":"me","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"stand","cells":[0]}],
+  "walk":{"speed":1,"up":{"keys":["w"],"clip":"stand","stand":"stand"},"down":{"keys":["s"],"clip":"stand","stand":"stand"},"left":{"keys":["a"],"clip":"stand","stand":"stand"},"right":{"keys":["d"],"clip":"stand","stand":"stand"}}}}]}},
+ {"id":"rain","screen":true,"x":20,"y":10,"w":60,"h":10,"slider":{"sets":"Rain","least":0,"most":1,"step":0.1}}]}]}
+"""
+priv fn weather() -> Project { Project.load(WEATHER) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } } }
+
+/// Level ground at height 1 that can stand under water this much to the left of x 0, and is always dry to the right.
+priv fn ground(wet: f32) -> Solid {
+    let out: Vec<Tri> = []
+    for (from, to, wet) in [(-20.0f32, 0.0f32, wet), (0.0, 20.0, 0.0)] {
+        out.push(Tri { a: v3(from, 1.0, -20.0), b: v3(from, 1.0, 20.0), c: v3(to, 1.0, 20.0), wet })
+        out.push(Tri { a: v3(from, 1.0, -20.0), b: v3(to, 1.0, 20.0), c: v3(to, 1.0, -20.0), wet })
+    }
+    Solid.new(out, Aabb { min: v3(-20.0, 1.0, -20.0), max: v3(20.0, 1.0, 20.0) })
+}
+/// Where waves started while someone walked for eight seconds from x -7 to x 1.
+priv fn waded(wet: f32, amount: f32, reduced: bool) -> Vec<[f32; 4]> {
+    let p = weather()
+    let r = p.begin(reduced)
+    r.floors = [ground(wet)]
+    r.tuned = [(.Rain, amount)]
+    let me = r.cast()[0].clone()
+    me.on.at = v3(-7.0, 1.0, 0.0)
+    r.put_stand(0, move me)
+    r.send(p, Signal { phase: .KeyDown, key: "d" })
+    let out: Vec<[f32; 4]> = []
+    for _ in 0..240 {
+        r.send(p, Signal { phase: .Tick, seconds: 1.0 / 30.0 })
+        for w in r.waves { if !out.contains(w.from) { out.push(w.from) } }
+    }
+    assert r.cast()[0].on.at.x > 0.9
+    out
+}
+
+test "steps send waves out from puddles, and none from dry ground or without rain" {
+    let all = waded(1.0, 1.0, false)
+    assert all.len() > 3
+    for at in all { assert at[0] < 0.0 && std.f32.abs(at[1] - 1.0) < 0.01 && gfx.in_puddle(at[0], at[2], 1.0, 0) }
+    // Lighter rain leaves less water to step in.
+    for at in waded(1.0, 0.6, false) { assert gfx.in_puddle(at[0], at[2], 0.6, 0) }
+    assert waded(0.0, 1.0, false).is_empty() && waded(1.0, 0.0, false).is_empty() && waded(1.0, 1.0, true).is_empty()
+}
+
+/// The foot and height of every drop on its way to a puddle, as seen from above x 0.
+priv fn landing(wet: f32, amount: f32, time: f32) -> Vec<V3> {
+    let (w, camera) = (World { rain: .Some(Rain {}) }, Camera { target: v3(0.0, 1.0, 0.0), yaw: 0.0, pitch: 0.9, distance: 20.0, span: 14.0 })
+    let (rain, scene) = (Rain {}, w.scene(Index {}, [], camera, 900, 900, 0, .None))
+    rain.land(mut scene, 0, ground(wet), w, camera, w.air(.None).in_rain(rain, amount, time))
+    // The wind leans them, so each comes down a little to the side of where it is.
+    [v3(d.inst.model[12] - rain.wind * (d.inst.model[13] - 1.0), d.inst.model[13] - 1.0, d.inst.model[14]) for d in scene.draws]
+}
+
+test "drops come down into puddles only, and the next moment finds them lower over the same spot" {
+    let (before, after) = (landing(1.0, 1.0, 20.0), landing(1.0, 1.0, 20.02))
+    assert before.len() > 10
+    for d in before { assert d.x < 0.0 && gfx.in_puddle(d.x, d.z, 1.0, 0) }
+    let lower = 0u64
+    for d in before { for e in after {
+        if std.f32.hypot(d.x - e.x, d.z - e.z) < 0.01 && std.f32.abs(d.y - e.y - 8.0 * 0.02) < 0.01 { lower += 1 }
+    } }
+    // Only those that reached the water in that moment are gone.
+    assert lower * 10 >= before.len() * 9
+    assert landing(0.0, 1.0, 20.0).is_empty() && landing(1.0, 0.0, 20.0).is_empty()
+}
+
+test "a slider sets how hard it rains, which a text can show" {
+    let p = weather()
+    let r = p.begin()
+    assert r.filled(p, "{Rain}") == "1"
+    r.send(p, Signal { phase: .Down, x: 38.0, y: 15.0 })
+    assert r.filled(p, "{Rain}") == "0.3"
+    r.send(p, Signal { phase: .Move, x: 5.0, y: 15.0 })
+    assert r.filled(p, "{Rain}") == "0"
+    for (from, to) in [("\"most\":1,", "\"most\":1.5,"), ("\"least\":0,", "\"least\":-1,"), ("\"amount\":1", "\"amount\":2")] { assert (try Project.load(WEATHER.replace(from, to))) is .Err(_) }
+}
+
+test "rain dims the sun and its shadows by how hard it falls, and lights the lamps" {
+    let rain = Rain { light: 0.4, shadows: 0.0, tint: 0xffffff, lamps: 0.5 }
+    let day = World {}.air(.None)
+    day.lamps = 0.1
+    let (none, half, full) = (day.in_rain(rain, 0.0, 0.0), day.in_rain(rain, 0.5, 0.0), day.in_rain(rain, 1.0, 0.0))
+    assert none == day
+    assert std.f32.abs(half.light.x - day.light.x * 0.7) < 0.001 && std.f32.abs(full.light.x - day.light.x * 0.4) < 0.001
+    assert std.f32.abs(half.shadows - day.shadows * 0.5) < 0.001 && full.shadows == 0.0
+    assert half.lamps == 0.25 && full.lamps == 0.5
+    // Lamps that already shine brighter stay as they are.
+    day.lamps = 0.8
+    assert day.in_rain(rain, 1.0, 0.0).lamps == 0.8
+}

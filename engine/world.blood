@@ -68,6 +68,8 @@ pub struct World {
     pub surface_lamps: bool = false
     /// With `surface_lamps`, how dark the shadows are that the two strongest lamps near the camera cast, from 0 to 1. While they shine, the sun's shadows end 24 to 40 metres from the camera.
     pub lamp_shadows: f32 = 0.0
+    /// Rain falls on it.
+    pub rain: Option<Rain> = .None
     pub sounds: Vec<Sound> = []
     pub steps: Vec<Steps> = []
     /// How many steps the game takes a second.
