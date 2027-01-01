@@ -140,7 +140,7 @@ fn Player.words(r: Player, p: Project, t: Talking) -> str {
     let text = s.talks[t.talk].lines[t.line].text
     let .Some(f) = p.font else { return text.clone() }
     let .Some(b) = s.talk_box else { return text.clone() }
-    let w = if s.layer(b.text) is .Some(i) { s.layers[i].w } else { 0.0f32 }
+    let w = if s.layer(b.text) is .Some(i) { r.layout.positions[i].w } else { 0.0f32 }
     std.text.join(f.wrap(text, w), "\n")
 }
 
@@ -240,9 +240,9 @@ fn Player.lay_out(mut r: Player, p: Project) {
         let rows: Vec<str> = []
         for one in r.said {
             let first = true
-            for row in f.wrap(one.text.replace("\n", " "), s.layers[i].w) { names.push(if first { one.who.clone() } else { "" }); rows.push(row.clone()); first = false }
+            for row in f.wrap(one.text.replace("\n", " "), r.layout.positions[i].w) { names.push(if first { one.who.clone() } else { "" }); rows.push(row.clone()); first = false }
         }
-        let room = std.num.max((s.layers[i].h / f.h.to_f32()).to_u64(), 1)
+        let room = std.num.max((r.layout.positions[i].h / f.h.to_f32()).to_u64(), 1)
         let most = if rows.len() > room { rows.len() - room } else { 0 }
         t.back = std.num.min(t.back, most)
         r.talking = .Some(t)

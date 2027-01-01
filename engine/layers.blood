@@ -17,6 +17,10 @@ pub fn Player.fit(mut r: Player, p: Project, width: u32, height: u32, ratio: f32
     let port = p.viewport(width, height)
     port.ratio = std.f32.max(ratio, 1.0)
     if !p.fills { return port }
+    if p.small is .Some(m) {
+        let most = std.f32.min(width.to_f32() / m.w, height.to_f32() / m.h)
+        port.scale = std.f32.max(port.scale, std.f32.min(most, m.least * port.ratio))
+    }
     let room = Point { x: width.to_f32() / port.scale, y: height.to_f32() / port.scale }
     if room != r.room { r.room = room; r.place(p) }
     port.x = 0.0

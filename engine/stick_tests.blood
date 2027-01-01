@@ -98,6 +98,18 @@ test "a wide window gets more room, which layers fill or keep to a side of, and 
     assert bars.x == 300.0 && s.layout.positions[0].w == 100.0 && s.layout.positions[4].at.x == 80.0
 }
 
+test "an upright phone shows a wide project larger, and layers give up the room that is missing" {
+    let p = touched(TOUCHED.replace("\"fills\":true", "\"fills\":true,\"small\":{\"w\":50,\"h\":100,\"least\":0.5}").replace("\"id\":\"knob\",\"screen\":true,", "\"id\":\"knob\",\"screen\":true,\"shrink\":{\"x\":0.25,\"y\":0},"))
+    let r = on_ground(p)
+    // Three of the screen's pixels are one of the page's. Without `small` the scale would be 1.2.
+    let port = r.fit(p, 120, 360, 3.0)
+    assert port.scale == 1.5
+    // The window is 80 by 240 of the project's pixels: 20 less than it is wide, and more than it is high.
+    assert r.layout.positions[0].w == 80.0 && r.layout.positions[0].h == 240.0 && r.layout.positions[4].at.x == 60.0 && r.layout.positions[3].w == 5.0
+    // No more than fits, and a window where it is large enough already stays as it was.
+    assert r.fit(p, 60, 400, 3.0).scale == 1.2 && r.fit(p, 200, 200, 1.0).scale == 2.0 && r.layout.positions[3].w == 10.0
+}
+
 test "a stick without layers to show it, or that never walks, is refused" {
     for (from, to) in [("\"knob\":\"knob\"", "\"knob\":\"nob\""), ("\"reach\":10", "\"reach\":0"), ("\"reach\":10", "\"reach\":10,\"dead\":1"), ("\"side\":{\"x\":1", "\"side\":{\"x\":2"), ("\"side\":{\"x\":1", "\"button\":{\"key\":\"\"},\"side\":{\"x\":1")] { assert (try Project.load(TOUCHED.replace(from, to))) is .Err(_) }
 }
