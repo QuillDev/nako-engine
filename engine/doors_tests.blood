@@ -1,0 +1,91 @@
+namespace engine
+
+/// A yard with a gate to the right that one walks through, and a shed with the gate back where one arrives. A hatch beside it takes a key.
+priv const PLACES: str = """
+{"width":100,"height":100,"start":"yard","scenes":[
+ {"id":"yard","layers":[{"id":"pad","screen":true,"x":0,"y":60,"w":40,"h":40,"stick":{"base":"ring","knob":"dot","reach":10}},{"id":"ring","screen":true,"x":10,"y":70,"w":20,"h":20},{"id":"dot","screen":true,"x":15,"y":75,"w":10,"h":10},
+  {"id":"w","screen":true,"w":100,"h":100,"view":{"world":{},"span":8,"follow":"me","stands":[@me@,
+   {"at":{"x":3},"reach":0.5,"sprite":{"id":"gate","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"open","cells":[0]}]},
+    "uses":[{"by_itself":true,"scene":"shed","arrive":{"at":{"x":-2}}}]}]}}]},
+ {"id":"shed","layers":[{"id":"ring","screen":true,"x":10,"y":70,"w":20,"h":20},{"id":"dot","screen":true,"x":15,"y":75,"w":10,"h":10},{"id":"pad","screen":true,"x":0,"y":60,"w":40,"h":40,"stick":{"base":"ring","knob":"dot","reach":10}},
+  {"id":"w","screen":true,"w":100,"h":100,"view":{"world":{},"span":8,"follow":"me","stands":[@me@,
+   {"at":{"x":-2},"reach":0.6,"sprite":{"id":"gate","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"open","cells":[0]}]},
+    "uses":[{"by_itself":true,"scene":"yard"}]},
+   {"at":{"x":2},"mark":"m","sprite":{"id":"hatch","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"open","cells":[0]}]},"uses":[{"keys":["e"],"scene":"yard","arrive":{"at":{"x":-1},"face":{"x":0,"y":0,"z":-1},"clip":"back"}}]}]}}]}]}
+"""
+priv const WALKER: str = """
+{"ahead":0,"sprite":{"id":"me","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"stand","cells":[0]},{"id":"back","cells":[0]}],
+ "walk":{"speed":1,"up":{"keys":["w"],"clip":"stand","stand":"stand"},"down":{"keys":["s"],"clip":"stand","stand":"stand"},"left":{"keys":["a"],"clip":"stand","stand":"stand"},"right":{"keys":["d"],"clip":"stand","stand":"stand"}}}}
+"""
+priv fn places_project() -> Project { Project.load(PLACES.replace("@me@", WALKER)) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } } }
+priv fn places_run(p: Project) -> Player {
+    let r = p.begin()
+    for _ in 0..2u64 {
+        let at = Aabb { min: v3(-9.0, 0.0, -9.0), max: v3(9.0, 0.0, 9.0) }
+        r.floors.push(Solid.new([Tri { a: v3(-9.0, 0.0, -9.0), b: v3(-9.0, 0.0, 9.0), c: v3(9.0, 0.0, 9.0) }, Tri { a: v3(-9.0, 0.0, -9.0), b: v3(9.0, 0.0, 9.0), c: v3(9.0, 0.0, -9.0) }], at))
+    }
+    r
+}
+priv fn hold_for(mut r: Player, p: Project, key: str, seconds: f32) {
+    r.send(p, Signal { phase: .KeyDown, key: key.clone() })
+    r.send(p, Signal { phase: .Tick, seconds })
+    r.send(p, Signal { phase: .KeyUp, key: key.clone() })
+}
+
+test "walking through a gate leads to where it says, and the way back waits until one has left it" {
+    let p = places_project()
+    let r = places_run(p)
+    hold_for(mut r, p, "d", 2.4)
+    assert r.scene == 0
+    hold_for(mut r, p, "d", 0.2)
+    assert r.scene == 1 && std.f32.abs(r.cast()[0].on.at.x + 2.0) < 0.1
+    // Standing on the way back does nothing. Leaving it and coming back does.
+    r.send(p, Signal { phase: .Tick, seconds: 3.0 })
+    hold_for(mut r, p, "d", 1.0)
+    assert r.scene == 1
+    hold_for(mut r, p, "a", 0.5)
+    // This one doesn't say where to, so it is where one was.
+    assert r.scene == 0 && std.f32.abs(r.cast()[0].on.at.x - 2.45) < 0.1
+}
+
+test "a thumb that steers through a gate goes on steering beyond it" {
+    let p = places_project()
+    let r = places_run(p)
+    r.send(p, Signal { phase: .Down, x: 20.0, y: 80.0, touch: true, finger: 4 })
+    r.send(p, Signal { phase: .Move, x: 30.0, y: 80.0, touch: true, finger: 4 })
+    r.send(p, Signal { phase: .Tick, seconds: 3.5 })
+    assert r.scene == 1 && r.cast()[0].on.at.x > -1.6
+    r.send(p, Signal { phase: .Up, x: 30.0, y: 80.0, touch: true, finger: 4 })
+    let x = r.cast()[0].on.at.x
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert r.cast()[0].on.at.x == x
+}
+
+test "a door with a key opens with it, and one arrives there as it says" {
+    let p = places_project()
+    let r = places_run(p)
+    hold_for(mut r, p, "d", 2.6)
+    hold_for(mut r, p, "d", 3.6)
+    assert r.scene == 1
+    hold_for(mut r, p, "e", 0.1)
+    let me = r.cast()[0].clone()
+    assert r.scene == 0 && me.on.at.x == -1.0 && me.on.face.z == -1.0 && me.now.clip == "back"
+}
+
+test "a door to a place where nobody can arrive is refused" {
+    let text = PLACES.replace("@me@", WALKER)
+    for (from, to) in [("\"scene\":\"shed\",\"arrive\"", "\"scene\":\"moon\",\"arrive\""), ("\"clip\":\"back\"}", "\"clip\":\"swim\"}"), ("\"by_itself\":true,\"scene\":\"shed\"", "\"scene\":\"shed\"")] {
+        assert text.contains(from) && (try Project.load(text.replace(from, to))).is_err()
+    }
+}
+
+test "what can be used is marked where it stands" {
+    let p = places_project()
+    let r = places_run(p)
+    hold_for(mut r, p, "d", 2.6)
+    let .Some(v) = p.scenes[1].layers[3].view else { assert false; return }
+    assert v.standing(r.cast(), r.near).is_empty()
+    hold_for(mut r, p, "d", 3.6)
+    let marks = v.standing(r.cast(), r.near)
+    assert marks.len() == 1 && marks[0].model == "m" && marks[0].at.x == 2.0
+}

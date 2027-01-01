@@ -15,11 +15,16 @@ pub struct Standee { pub sprite: Sprite, pub at: V3 = V3 {}, pub tall: f32 = 1.7
     pub glow: str = ""
     /// How far the models of its clips turn, in degrees around Y.
     pub turn: f32 = 0.0
+    /// A model shown at its feet while the followed drawing can use it, such as an outline on the ground.
+    pub mark: str = ""
 }
 
 /// What one of `keys` does while this drawing shows `clip`, or any clip when that is empty. `hint` is the prompt's picture, and `button` the one on a touch button.
+/// With `by_itself` it takes no key: it happens when the followed drawing comes within reach, and again only after it has left. `scene` leads to another one, like a door, and `arrive` says where to.
 @derive(std.Json)
-pub struct Use { pub keys: Vec<str>, pub clip: str = "", pub hint: str = "", pub button: str = "", pub needs: Vec<Need> = [], pub set: Vec<Edit> = [], pub state: str = "", pub talk: str = "" }
+pub struct Use { pub keys: Vec<str> = [], pub clip: str = "", pub hint: str = "", pub button: str = "", pub needs: Vec<Need> = [], pub set: Vec<Edit> = [], pub state: str = "", pub talk: str = ""
+    pub by_itself: bool = false, pub scene: str = "", pub arrive: Option<Arrival> = .None
+}
 
 @derive(std.Json)
 pub struct StandNow { pub on: Footing, pub now: SpriteNow }
@@ -45,7 +50,8 @@ fn View.check_stands(v: View, layer: str) fails { BadProject } {
 fn Scene.check_uses(s: Scene, v: View, p: Project) fails { BadProject } {
     if !v.prompt.is_empty() && (v.follow.is_empty() || s.layer(v.prompt).is_none()) { fail problem("${s.id}: invalid prompt ${v.prompt}") }
     for a in v.stands { for u in a.uses {
-        if u.keys.is_empty() || !u.clip.is_empty() && a.sprite.clip(u.clip).is_none() || !u.state.is_empty() && s.state(u.state).is_none() || !u.talk.is_empty() && s.talk(u.talk).is_none() { fail problem("${a.sprite.id}: invalid use") }
+        p.check_door(s, u.scene, u.arrive)?
+        if u.keys.is_empty() != u.by_itself || !u.scene.is_empty() && !(u.state.is_empty() && u.talk.is_empty()) || !u.clip.is_empty() && a.sprite.clip(u.clip).is_none() || !u.state.is_empty() && s.state(u.state).is_none() || !u.talk.is_empty() && s.talk(u.talk).is_none() { fail problem("${a.sprite.id}: invalid use") }
         check_needs(p.counts, u.needs, a.sprite.id)?
         s.check_edits(u.set, p)?
     } }
@@ -62,8 +68,9 @@ fn Sprite.is_busy(s: Sprite, a: SpriteNow) -> bool { !s.clips[s.clip(a.clip) ?? 
 fn Player.is_paused(r: Player, s: Scene) -> bool { r.state < s.states.len() && s.states[r.state].holds }
 /// Whether world time stands still. In a conversation drawings go on moving, so whoever talks can react.
 fn Player.is_still(r: Player, s: Scene) -> bool { r.talking.is_some() || r.is_paused(s) }
-/// The stand the followed one can use now, and which use fits. What it faces is nearer than what is behind it.
-fn Player.usable(r: Player, v: View) -> Option<(u64, u64)> {
+/// The stand the followed one can use now with a key, and which use fits. What it faces is nearer than what is behind it.
+fn Player.usable(r: Player, v: View) -> Option<(u64, u64)> { r.reachable(v, false) }
+fn Player.reachable(r: Player, v: View, by_itself: bool) -> Option<(u64, u64)> {
     let now = r.cast()
     let who = v.stand(v.follow)?
     if v.stands[who].sprite.is_busy(now[who].now) { return .None }
@@ -75,10 +82,37 @@ fn Player.usable(r: Player, v: View) -> Option<(u64, u64)> {
         let far = std.f32.hypot(now[i].on.at.x - from.x, now[i].on.at.z - from.z)
         if i == who || far > s.reach || far >= least || std.f32.abs(now[i].on.at.y - now[who].on.at.y) > v.stands[who].rise { continue }
         for k in 0..s.uses.len() {
-            if (s.uses[k].clip.is_empty() || s.uses[k].clip == now[i].now.clip) && r.meets(s.uses[k].needs) { best = .Some((i, k)); least = far; break }
+            if s.uses[k].by_itself == by_itself && (s.uses[k].clip.is_empty() || s.uses[k].clip == now[i].now.clip) && r.meets(s.uses[k].needs) { best = .Some((i, k)); least = far; break }
         }
     }
     best
+}
+fn Use.event(u: Use) -> Event { Event { on: .KeyDown, set: u.set.clone(), state: u.state.clone(), talk: u.talk.clone(), scene: u.scene.clone(), arrive: u.arrive.clone() } }
+/// Do what happens by itself where the followed drawing has just come. Whether that led to another scene.
+fn Player.walk_into(mut r: Player, p: Project, v: View) -> bool {
+    if r.is_still(p.scenes[r.scene]) { return false }
+    let found = r.reachable(v, true)
+    if found == r.inside { return false }
+    r.inside = found
+    let .Some((i, k)) = found else { return false }
+    let u = v.stands[i].uses[k]
+    r.apply(p, u.event())
+    !u.scene.is_empty()
+}
+/// Stand the followed drawing where it arrives. What is in reach there doesn't happen before it leaves and comes back.
+fn Player.arrive(mut r: Player, p: Project, to: Option<Arrival>) {
+    for l in p.scenes[r.scene].layers {
+        let .Some(v) = l.view else { continue }
+        let .Some(i) = v.stand(v.follow) else { continue }
+        if to is .Some(a) && i < r.here.len() {
+            let next = r.cast()[i].clone()
+            next.on = Footing { at: a.at, face: a.face.unit() }
+            if !a.clip.is_empty() { next.now.show(a.clip, a.flip) }
+            r.put_stand(i, move next)
+            r.gaze = a.at
+        }
+        r.inside = r.reachable(v, true)
+    }
 }
 fn Player.use_near(mut r: Player, p: Project, key: str) {
     let s = p.scenes[r.scene]
@@ -88,7 +122,8 @@ fn Player.use_near(mut r: Player, p: Project, key: str) {
         let .Some((i, k)) = r.usable(v) else { continue }
         let u = v.stands[i].uses[k]
         if !u.keys.contains(key) { continue }
-        r.apply(p, Event { on: .KeyDown, set: u.set.clone(), state: u.state.clone(), talk: u.talk.clone() })
+        r.apply(p, u.event())
+        if !u.scene.is_empty() { return }
         // Whatever it does now, it does towards what it used.
         let now = r.cast()
         if v.stand(v.follow) is .Some(who) && who < now.len() && i < now.len() && v.stands[who].sprite.is_busy(now[who].now) {
@@ -106,6 +141,8 @@ fn Player.use_near(mut r: Player, p: Project, key: str) {
 fn Player.point_out(mut r: Player, p: Project, at: u64, v: View) {
     let s = p.scenes[r.scene]
     let found: Option<(u64, u64)> = if r.is_still(s) { .None } else { r.usable(v) }
+    let near: Option<u64> = if found is .Some((i, _)) { .Some(i) } else { .None }
+    if near != r.near { r.near = near; r.dirty = true }
     r.light_buttons(s, v, found)
     let .Some(n) = s.layer(v.prompt) else { return }
     let shown = false
@@ -178,9 +215,10 @@ fn Standee.model(s: Standee, now: StandNow) -> Option<Object> {
     if c.model.is_empty() { return .None }
     .Some(Object { name: s.sprite.id.clone(), model: c.model.clone(), at: now.on.at, turn: s.turn, casts_shadow: s.casts_shadow })
 }
-/// The models that stands show now.
-fn View.standing(v: View, now: [StandNow]) -> Vec<Object> {
+/// The models that stands show now, and the mark of the one that is `near` enough to use.
+fn View.standing(v: View, now: [StandNow], near: Option<u64> = .None) -> Vec<Object> {
     let out: Vec<Object> = []
+    if near is .Some(i) && i < now.len() && !v.stands[i].mark.is_empty() { out.push(Object { name: "mark", model: v.stands[i].mark.clone(), at: now[i].on.at, casts_shadow: false }) }
     for i in 0..now.len() { if v.stands[i].model(now[i]) is .Some(o) { out.push(move o) } }
     out
 }
@@ -271,8 +309,9 @@ fn View.tread(v: View, now: [StandNow], who: u64, way: V3, dt: f32, floor: Solid
     out
 }
 
-fn Player.tread(mut r: Player, p: Project, dt: f32) {
-    if r.here.is_empty() || r.scene >= r.floors.len() { return }
+/// Whether it walked into another scene.
+fn Player.tread(mut r: Player, p: Project, dt: f32) -> bool {
+    if r.here.is_empty() || r.scene >= r.floors.len() { return false }
     let scene = p.scenes[r.scene]
     for at in 0..scene.layers.len() {
         let .Some(v) = scene.layers[at].view else { continue }
@@ -285,7 +324,9 @@ fn Player.tread(mut r: Player, p: Project, dt: f32) {
             }
         }
         r.point_out(p, at, v)
+        if r.walk_into(p, v) { return true }
     }
+    false
 }
 fn Player.tread_one(mut r: Player, p: Project, v: View, i: u64, dt: f32) {
     let s = v.stands[i].sprite

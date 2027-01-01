@@ -112,7 +112,9 @@ Use `parts` to override `box`, `image`, `text`, `color` or `visible` on an insta
 
 A layer can hold a tile map in `tiles` and animated `sprites` that walk with held keys and stop at solid tiles and each other's `body`. See [TileMap and Sprite](engine/tiles.blood). `camera.follow` can name a sprite.
 
-In a `view`, `stands` puts flat drawings upright in the 3D world. They walk on its solid models and cast shadows. `follow` names the one the camera keeps to, and `uses` says what it can do beside another. `soft:true` blends their edges, and `detail:2` draws the view at twice the window's pixels. Each one can set its `girth`, the `step` it climbs, and how far `ahead` and how much higher or lower (`rise`) it can use things. The view's `pull` is how quickly the camera catches up. See [Standee and Use](engine/stands.blood).
+In a `view`, `stands` puts flat drawings upright in the 3D world. They walk on its solid models and cast shadows. `follow` names the one the camera keeps to, and `uses` says what it can do beside another. `soft:true` blends their edges, and `detail:2` draws the view at twice the window's pixels. Each one can set its `girth`, the `step` it climbs, and how far `ahead` and how much higher or lower (`rise`) it can use things. The view's `pull` is how quickly the camera catches up. A drawing's `mark` is a model shown at its feet while it can be used, such as an outline on the ground. See [Standee and Use](engine/stands.blood).
+
+A use with a `scene` is a door. It can also say where to `arrive:{at,face,clip,flip}`. Without that, one stands where one was last. Events with a `scene` take `arrive` too. A use with `by_itself:true` needs no key and happens as soon as the followed drawing comes within reach, like a road that leads out of sight. It doesn't happen again before one has left it, so the way back can be right where one arrives.
 
 `counts` are whole numbers kept through every scene. Edits add to them with `count` and `by`, `needs` tests them, `{id}` in text shows one and `meter` fills a picture by it. See [Count and Need](engine/counts.blood).
 
