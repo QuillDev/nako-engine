@@ -3,7 +3,7 @@ namespace engine.web
 linear struct Session {
     draping: engine.Draping = engine.Draping {}
     project: engine.Project, library: engine.Library, player: engine.Player
-    resources: gfx.Resources, renderer: Option<gfx.Renderer> = .None, mixer: engine.Mixer = engine.Mixer.new()
+    resources: gfx.Resources, renderer: Option<gfx.Renderer> = .None, mixer: engine.Mixer = engine.Mixer.new(), port: engine.Viewport
 }
 
 /// The bundle contains length-prefixed project, registry, then assets in registry order.
@@ -43,7 +43,8 @@ fn open(bytes: [u8], reduced: bool) -> Option<Session> {
     slot = 0
     for (pic, fine) in move pictures { if !resources.upload(slot, move pic, fine) { return .None }; slot += 1 }
     let player = b.begin(p, reduced)
-    .Some(Session { project: move p, library: move b, player: move player, resources: move resources, mixer: move mixer })
+    let port = p.viewport(p.width, p.height)
+    .Some(Session { port, project: move p, library: move b, player: move player, resources: move resources, mixer: move mixer })
 }
 fn close(move s: Session) needs { webgl.Gl } {
     let Session { renderer, .. } = s
@@ -114,6 +115,24 @@ pub fn nako_offer(at: u64, bytes: [u8]) -> u32 {
     if ok { 1 } else { 0 }
 }
 
+/// Whether the game fills a window of any shape.
+@export("nako_fills")
+pub fn nako_fills(at: u64) -> u32 {
+    let s = std.hot.box_take<Session>(at)
+    let fills = s.project.fills
+    std.hot.box_put(at, move s)
+    if fills { 1 } else { 0 }
+}
+/// Draw at this size from now on, with `ratio` pixels for each of the page's. Returns how many there are for each of the project's.
+@export("nako_fit")
+pub fn nako_fit(at: u64, w: u32, h: u32, ratio: f32) -> f32 {
+    let s = std.hot.box_take<Session>(at)
+    if w > 0 && h > 0 { s.port = s.player.fit(s.project, w, h, ratio) }
+    let k = s.port.scale
+    std.hot.box_put(at, move s)
+    k
+}
+
 @export("nako_mouse_look")
 pub fn nako_mouse_look(at: u64) -> u32 {
     let s = std.hot.box_take<Session>(at)
@@ -147,10 +166,10 @@ pub fn nako_audio(at: u64, mut out: [u8]) -> u32 {
 
 fn Session.draw(mut s: Session, seconds: f32) -> bool needs { gfx.Driver } {
     let p = s.project
-    let f = s.library.draped(p, s.player, p.viewport(p.width, p.height), mut s.draping, seconds) ?? return false
+    let f = s.library.draped(p, s.player, s.port, mut s.draping, seconds) ?? return false
     let updates = std.mem.take(mut s.draping.uploads)
     for (slot, mesh) in move updates { if !s.resources.mesh(slot, move mesh) { return false } }
-    let shown = gfx.show(mut s.renderer, .Canvas, f, mut s.resources, p.width, p.height) ?? return false
+    let shown = gfx.show(mut s.renderer, .Canvas, f, mut s.resources, s.port.w, s.port.h) ?? return false
     s.player.dirty = !shown || s.draping.settling
     true
 }

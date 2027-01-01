@@ -28,6 +28,19 @@ async function play() {
   }
   const at = pass(data, (start, n) => e.nako_open(start, n, +reduced.matches))
   if (!at) return failed()
+  // How many of the canvas's pixels there are for each of the project's.
+  let scale = 1
+  if (e.nako_fills(at)) {
+    canvas.classList.add('fills')
+    new ResizeObserver(() => {
+      if (stopped) return
+      const r = canvas.getBoundingClientRect(), ratio = Math.min(devicePixelRatio || 1, 2)
+      if (!r.width || !r.height) return
+      scale = e.nako_fit(at, Math.round(r.width * ratio), Math.round(r.height * ratio), ratio)
+      redraw = true
+      wake()
+    }).observe(canvas)
+  }
   function read(call) {
     const n = call(0, 0)
     if (!n) return ''
@@ -129,8 +142,23 @@ async function play() {
     if (text) navigator.clipboard?.writeText(text).catch(error => console.warn('Could not copy', error))
     wake()
   }
+  const fingers = new Set()
   for (const [name, phase] of Object.entries({pointerdown:'Down', pointermove:'Move', pointerup:'Up', pointerleave:'Exit', pointercancel:'Cancel', lostpointercapture:'Cancel'})) {
     canvas.addEventListener(name, event => {
+      const touch = event.pointerType === 'touch', finger = event.pointerId
+      const place = () => {
+        const r = canvas.getBoundingClientRect()
+        return {x:(event.clientX - r.left) * canvas.width / r.width / scale, y:(event.clientY - r.top) * canvas.height / r.height / scale}
+      }
+      // Every finger counts, so one can steer while another presses.
+      if (touch && (!looking || fingers.has(finger))) {
+        if (phase === 'Down') { fingers.add(finger); canvas.setPointerCapture(finger) }
+        else if (!fingers.has(finger)) return
+        if (phase === 'Up' || phase === 'Cancel') fingers.delete(finger)
+        send({phase, touch, finger, ...place()})
+        if (phase === 'Up') send({phase:'Exit', touch, finger})
+        return
+      }
       if (!event.isPrimary || (pointer != null && event.pointerId !== pointer)) return
       if (looking && pointer == null) {
         if (phase === 'Down' && event.button === 0) syncMouse(true)
@@ -145,11 +173,12 @@ async function play() {
         if (pointer == null) return
         pointer = null
       }
-      const r = canvas.getBoundingClientRect()
-      send({phase, x:(event.clientX - r.left) * canvas.width / r.width, y:(event.clientY - r.top) * canvas.height / r.height})
+      send({phase, ...place()})
       if (phase === 'Up' && event.pointerType !== 'mouse') send({phase:'Exit'})
     })
   }
+  // Holding a finger down isn't a right click.
+  canvas.addEventListener('contextmenu', event => { if (event.pointerType !== 'mouse') event.preventDefault() })
   const held = new Map()
   for (const name of ['keydown', 'keyup']) addEventListener(name, event => {
     if (event.repeat) return
@@ -160,7 +189,7 @@ async function play() {
     else held.delete(code)
     send({phase:name === 'keydown' ? 'KeyDown' : 'KeyUp', key})
   })
-  addEventListener('blur', () => { pointer = null; held.clear(); send({phase:'Cancel'}) })
+  addEventListener('blur', () => { pointer = null; fingers.clear(); held.clear(); send({phase:'Cancel'}) })
   addEventListener('pagehide', event => {
     if (stopped) return
     keep()

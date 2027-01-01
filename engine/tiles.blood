@@ -313,7 +313,7 @@ fn Player.stroll(mut r: Player, p: Project, dt: f32) {
             let sprite = s.layers[i].sprites[j]
             let before = sprite.cell(r.places[i].actors[j])
             if sprite.walk is .Some(w) {
-                let go: Option<(f32, f32, u64)> = if still { .None } else { w.way(r.held) }
+                let go: Option<(f32, f32, u64)> = if still { .None } else { r.way(w) }
                 if go is .Some((x, y, _)) {
                     let to = s.layers[i].walk(r.places[i].actors, j, x * w.speed * dt, y * w.speed * dt)
                     if to.x != r.places[i].actors[j].x || to.y != r.places[i].actors[j].y { moved = true }
@@ -339,7 +339,7 @@ fn Player.strolling(r: Player, s: Scene) -> bool {
             let now = r.places[i].actors[j]
             if sprite.moves(now, r.reduced) { return true }
             if sprite.walk is .Some(w) {
-                if !r.is_still(s) && w.way(r.held).is_some() { return true }
+                if !r.is_still(s) && r.way(w).is_some() { return true }
                 if w.walks(now) { return true }
             }
         }

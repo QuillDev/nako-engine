@@ -17,7 +17,10 @@ pub struct Placement {
 }
 
 @derive(Copy, std.Json)
-pub struct Position { pub at: Point, pub w: f32, pub h: f32, pub visible: bool, pub bottom: f32 }
+pub struct Position { pub at: Point, pub w: f32, pub h: f32, pub visible: bool, pub bottom: f32
+    /// How far extra room moved it.
+    pub moved: Point = Point {}
+}
 
 pub struct Layout { pub camera: Point, pub positions: Vec<Position> = [] }
 
@@ -27,7 +30,7 @@ fn Area.has(a: Area, x: f32, y: f32) -> bool {
     !a.ellipse || std.f32.hypot(dx * 2.0 / a.w - 1.0, dy * 2.0 / a.h - 1.0) < 1.0
 }
 fn Position.hit(p: Position, l: Layer, point: Point) -> bool {
-    if !p.visible || point.y >= p.bottom || l.crop is .Some(c) && !c.has(point.x, point.y) { return false }
+    if !p.visible || point.y >= p.bottom || l.crop is .Some(c) && !c.has(point.x - p.moved.x, point.y - p.moved.y) { return false }
     let (x, y) = (point.x - p.at.x, point.y - p.at.y)
     if l.hit.is_empty() { return x >= 0.0 && y >= 0.0 && x < p.w && y < p.h }
     for a in l.hit { if a.has(x, y) { return true } }
@@ -55,26 +58,36 @@ pub fn Scene.offset(s: Scene, places: [Placement], w: f32, h: f32) -> Point {
     c
 }
 
-pub fn Scene.layout(s: Scene, places: [Placement], width: u32, height: u32) -> Layout {
-    let (w, h) = (width.to_f32(), height.to_f32())
+/// `room` is the size of the window, and `more` how much of that is extra.
+pub fn Scene.layout(s: Scene, places: [Placement], room: Point, more: Point) -> Layout {
+    let (w, h) = (room.x, room.y)
     let out = Layout { camera: s.offset(places, w, h) }
+    if s.camera_layer().is_none() { out.camera.x -= more.x * 0.5; out.camera.y -= more.y * 0.5 }
     for i in 0..s.layers.len() {
         let l = s.layers[i]
         let p = places[i]
         let a = Position { at: Point { x: p.x, y: p.y }, w: l.w, h: l.h, visible: p.visible, bottom: h }
+        let extra = if l.screen { more } else { Point {} }
         if s.layer(l.parent) is .Some(j) {
             let parent = out.positions[j]
             a.at.x += parent.at.x
             a.at.y += parent.at.y
             a.visible = a.visible && parent.visible
+            a.moved = parent.moved
+            extra = Point { x: parent.w - s.layers[j].w, y: parent.h - s.layers[j].h }
         } else if !l.screen {
             a.at.x -= out.camera.x
             a.at.y -= out.camera.y
         }
+        let by = Point { x: extra.x * (1.0 - l.grow.x) * l.side.x, y: extra.y * (1.0 - l.grow.y) * l.side.y }
+        a.at = Point { x: a.at.x + by.x, y: a.at.y + by.y }
+        a.moved = Point { x: a.moved.x + by.x, y: a.moved.y + by.y }
+        a.w += extra.x * l.grow.x
+        a.h += extra.y * l.grow.y
         if s.layer(l.beside) is .Some(j) {
             let x = out.positions[j].at.x
-            let before = x - l.gap - l.w
-            a.at.x = std.f32.clamp(if before >= 0.0 { before } else { x + s.layers[j].w + l.gap }, 0.0, std.f32.max(0.0, w - l.w))
+            let before = x - l.gap - a.w
+            a.at.x = std.f32.clamp(if before >= 0.0 { before } else { x + out.positions[j].w + l.gap }, 0.0, std.f32.max(0.0, w - a.w))
         }
         if p.entrance is .Some(t) {
             if t.slide.reveal is .Some(reveal) { a.bottom = std.f32.round(a.at.y + reveal + (1.0 - t.left) * t.slide.expand) }

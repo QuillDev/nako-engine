@@ -2,11 +2,35 @@
 namespace engine
 
 @derive(Copy)
-pub struct Viewport { pub w: u32, pub h: u32, pub scale: f32, pub x: f32, pub y: f32 }
+pub struct Viewport { pub w: u32, pub h: u32, pub scale: f32, pub x: f32, pub y: f32
+    /// How many of its pixels make up one that is large enough to see. Worlds need fewer pixels for each smaller one.
+    pub ratio: f32 = 1.0
+}
 
 pub fn Project.viewport(p: Project, width: u32, height: u32) -> Viewport {
     let k = std.f32.min(width.to_f32() / p.width.to_f32(), height.to_f32() / p.height.to_f32())
     Viewport { w: width, h: height, scale: k, x: (width.to_f32() - p.width.to_f32() * k) * 0.5, y: (height.to_f32() - p.height.to_f32() * k) * 0.5 }
+}
+
+/// Make room for a window this size. Draw and place the pointer with what it returns.
+pub fn Player.fit(mut r: Player, p: Project, width: u32, height: u32, ratio: f32 = 1.0) -> Viewport {
+    let port = p.viewport(width, height)
+    port.ratio = std.f32.max(ratio, 1.0)
+    if !p.fills { return port }
+    let room = Point { x: width.to_f32() / port.scale, y: height.to_f32() / port.scale }
+    if room != r.room { r.room = room; r.place(p) }
+    port.x = 0.0
+    port.y = 0.0
+    port
+}
+/// The camera of the view on layer `i`. In a window of another shape it shows as much of the world, neither more nor less.
+fn Player.camera(r: Player, s: Scene, i: u64, v: View) -> Camera {
+    let out = if v.first_person.is_some() { r.eye } else { v.camera(r.gaze) }
+    let pos = r.layout.positions[i]
+    let k = std.f32.sqrt(pos.h * s.layers[i].w / (s.layers[i].h * pos.w))
+    out.span *= k
+    out.lens *= k
+    out
 }
 
 fn Animations.live(a: Animations, v: View, playing: Playing, reaction: Reaction) -> Option<gfx.Pose> {
@@ -29,12 +53,11 @@ fn Animations.live(a: Animations, v: View, playing: Playing, reaction: Reaction)
     if !v.sway.is_empty() && a.node(v.sway) is .Some(node) { turns.push(Adjustment { node, turn: turn_xyz(v3(0.0, 0.0, reaction.turn.z)) }) }
     a.pose(from, to, reaction.mix, turns)
 }
-fn Library.world(b: Library, p: Project, v: View, r: Player, w: u32, h: u32, mut d: Draping, seconds: f32) -> Option<gfx.Scene> {
+fn Library.world(b: Library, p: Project, v: View, r: Player, camera: Camera, w: u32, h: u32, mut d: Draping, seconds: f32) -> Option<gfx.Scene> {
     let .Some(c) = b.casts[r.scene] else { return .None }
     let acting: Option<(u64, gfx.Pose)> = if c.actor is .Some((i, m)) && r.playing is .Some(a) {
         .Some((i, b.motion[m].live(v, a, r.reaction)?))
     } else { .None }
-    let camera = if v.first_person.is_some() { r.eye } else { v.camera(r.gaze) }
     let air = v.world.air(if p.clock is .Some(k) { .Some(k.seen(r.world.now.hour)) } else { .None })
     if v.world.rain is .Some(rain) { air = air.in_rain(rain, r.rain(v.world), r.rained) }
     let (world, actor) = v.world.compose(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air), .Some(r.shadow(v.world)))
@@ -131,10 +154,11 @@ pub fn Library.draped(b: Library, p: Project, r: Player, port: Viewport, mut d: 
         let l = s.layers[i]
         let live = r.places[i]
         let rect = Area { x: pos.at.x, y: pos.at.y, w: pos.w, h: pos.h }
-        let clip = Area { w: p.width.to_f32(), h: std.f32.min(p.height.to_f32(), pos.bottom) }
+        let clip = Area { w: r.room.x, h: std.f32.min(r.room.y, pos.bottom) }
         if l.crop is .Some(c) {
-            let (x, y) = (std.f32.max(0.0, c.x), std.f32.max(0.0, c.y))
-            clip = Area { x, y, w: std.f32.min(clip.w, c.x + c.w) - x, h: std.f32.min(clip.h, c.y + c.h) - y }
+            let (left, top) = (c.x + pos.moved.x, c.y + pos.moved.y)
+            let (x, y) = (std.f32.max(0.0, left), std.f32.max(0.0, top))
+            clip = Area { x, y, w: std.f32.min(clip.w, left + c.w) - x, h: std.f32.min(clip.h, top + c.h) - y }
         }
         let full = [0.0f32, 0.0, 1.0, 1.0]
         let color = l.color
@@ -155,8 +179,9 @@ pub fn Library.draped(b: Library, p: Project, r: Player, port: Viewport, mut d: 
         }
         if !b.tiled(port, mut f, l, b.grounds[r.scene][i], live.actors, pos.at, clip) { return .None }
         if l.view is .Some(v) {
-            let k = if v.detail > 0.0 { std.f32.min(v.detail * port.scale, 5120.0 / std.f32.max(l.w, l.h)) } else { 1.0 }
-            let scene = b.world(p, v, r, std.f32.round(l.w * k).to_u32(), std.f32.round(l.h * k).to_u32(), mut d, seconds)?
+            let detail = std.f32.max(v.detail / port.ratio, std.f32.min(v.detail, 1.0))
+            let k = if v.detail > 0.0 { std.f32.min(detail * port.scale, 5120.0 / std.f32.max(pos.w, pos.h)) } else { 1.0 }
+            let scene = b.world(p, v, r, r.camera(s, i, v), std.f32.round(pos.w * k).to_u32(), std.f32.round(pos.h * k).to_u32(), mut d, seconds)?
             if !f.scene(move scene) || !port.quad(mut f, gfx.SCENE, rect, clip, full, l.color) { return .None }
         }
         if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.filled(p, live.text), Point { x: pos.at.x + l.pad.x, y: pos.at.y + l.pad.y }, clip, color) { return .None }

@@ -5,7 +5,8 @@
 <title>@title@</title>
 <style>
   body { margin: 0; background: black; color: white; height: 100dvh; display: grid; place-items: center; overflow: hidden }
-  canvas { width: min(100vw, @width@ * 100dvh / @height@); image-rendering: pixelated; touch-action: none; cursor: pointer }
+  canvas { width: min(100vw, @width@ * 100dvh / @height@); image-rendering: pixelated; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent }
+  canvas.fills { width: 100vw; height: 100dvh; image-rendering: auto }
   #loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: min(28px, 6dvh); background: @background@; color: @color@; cursor: wait; font: 1rem system-ui }
   #loading img { max-width: min(60vw, 336px); max-height: 50dvh; image-rendering: pixelated }
   @media (prefers-reduced-motion: no-preference) {

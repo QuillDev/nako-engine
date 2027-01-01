@@ -1,0 +1,140 @@
+namespace engine
+
+/// Someone on open ground with a thumbstick over all of it, and a button in front of that in the top right corner.
+priv const TOUCHED: str = """
+{"width":100,"height":100,"start":"a","fills":true,"scenes":[{"id":"a","events":[{"on":"Press","target":"button","set":[{"id":"button","text":"hit"}]}],"layers":[
+ {"id":"w","screen":true,"w":100,"h":100,"grow":{"x":1,"y":1},"view":{"world":{},"span":8,"follow":"me","stands":[
+  {"sprite":{"id":"me","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"stand","cells":[0]}],
+   "walk":{"speed":1,"up":{"keys":["w"],"clip":"stand","stand":"stand"},"down":{"keys":["s"],"clip":"stand","stand":"stand"},"left":{"keys":["a"],"clip":"stand","stand":"stand"},"right":{"keys":["d"],"clip":"stand","stand":"stand"}}}}]}},
+ {"id":"steer","screen":true,"w":100,"h":100,"grow":{"x":1,"y":1},"stick":{"base":"base","knob":"knob","reach":10}},
+ {"id":"base","screen":true,"x":5,"y":75,"w":20,"h":20},{"id":"knob","screen":true,"x":10,"y":80,"w":10,"h":10},
+ {"id":"button","screen":true,"x":80,"y":10,"w":10,"h":10,"side":{"x":1,"y":0}}]}]}
+"""
+priv fn touched(text: str = TOUCHED) -> Project { Project.load(text) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } } }
+priv fn on_ground(p: Project) -> Player {
+    let r = p.begin()
+    r.floors = [Solid.new([Tri { a: v3(-9.0, 0.0, -9.0), b: v3(-9.0, 0.0, 9.0), c: v3(9.0, 0.0, 9.0) }, Tri { a: v3(-9.0, 0.0, -9.0), b: v3(9.0, 0.0, 9.0), c: v3(9.0, 0.0, -9.0) }], Aabb { min: v3(-9.0, 0.0, -9.0), max: v3(9.0, 0.0, 9.0) })]
+    r
+}
+priv fn finger(mut r: Player, p: Project, phase: Phase, finger: i64, x: f32, y: f32) { r.send(p, Signal { phase, x, y, touch: true, finger }) }
+priv fn stands_at(r: Player, x: f32, z: f32) -> bool { let at = r.cast()[0].on.at; std.f32.hypot(at.x - x, at.z - z) < 0.03 }
+
+test "a thumb walks someone the way it leans from a stick that stays put, while another finger presses a button" {
+    let p = touched()
+    let r = on_ground(p)
+    assert !r.layout.positions[2].visible && !r.layout.positions[3].visible
+    // The middle of the stick is at 15, 85. Less than a fifth of the way isn't a step yet.
+    finger(mut r, p, .Down, 1, 16.0, 85.0)
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert stands_at(r, 0.0, 0.0)
+    // Three to the right for every four up, and much further than the knob goes.
+    finger(mut r, p, .Move, 1, 45.0, 45.0)
+    let (base, knob) = (r.layout.positions[2], r.layout.positions[3])
+    assert base.visible && base.at == Point { x: 5.0, y: 75.0 } && std.f32.abs(knob.at.x - 16.0) < 0.01 && std.f32.abs(knob.at.y - 72.0) < 0.01
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert stands_at(r, 0.6, -0.8)
+    finger(mut r, p, .Down, 2, 85.0, 15.0)
+    finger(mut r, p, .Up, 2, 85.0, 15.0)
+    assert r.places[4].text == "hit"
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert stands_at(r, 1.2, -1.6)
+    finger(mut r, p, .Up, 1, 45.0, 45.0)
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert stands_at(r, 1.2, -1.6) && r.layout.positions[3].at == Point { x: 10.0, y: 80.0 }
+}
+
+/// The same place with a lever two metres to the right, and a button in the other corner that taps the key to pull it.
+priv fn with_lever() -> str {
+    TOUCHED.replace("\"stands\":[", "\"stands\":[{\"at\":{\"x\":2},\"reach\":1,\"uses\":[{\"keys\":[\"f\"],\"clip\":\"up\",\"button\":\"pull\",\"set\":[{\"id\":\"lever\",\"clip\":\"down\"}],\"state\":\"menu\"}],\"sprite\":{\"id\":\"lever\",\"image\":\"m\",\"columns\":1,\"w\":1,\"h\":1,\"clips\":[{\"id\":\"up\",\"cells\":[0]},{\"id\":\"down\",\"cells\":[0]}]}},")
+        .replace("\"fills\":true", "\"fills\":true,\"boxes\":[{\"id\":\"dim\"},{\"id\":\"lit\"}]")
+        .replace("\"layers\":[", "\"states\":[{\"id\":\"play\"},{\"id\":\"menu\",\"holds\":true}],\"layers\":[")
+        .replace("\"side\":{\"x\":1,\"y\":0}}]", "\"side\":{\"x\":1,\"y\":0}},{\"id\":\"act\",\"screen\":true,\"x\":80,\"y\":80,\"w\":10,\"h\":10,\"box\":\"dim\",\"image\":\"use\",\"only\":\"Touch\",\"button\":{\"key\":\"f\",\"near\":\"lit\"}}]")
+}
+test "a touch button lights up beside something it can use, uses it, and goes away while the world is held" {
+    let p = touched(with_lever())
+    let r = on_ground(p)
+    assert !r.layout.positions[5].visible
+    finger(mut r, p, .Down, 1, 85.0, 85.0)
+    finger(mut r, p, .Up, 1, 85.0, 85.0)
+    r.send(p, Signal { phase: .Tick, seconds: 0.1 })
+    // Too far away, so it did nothing and doesn't offer anything.
+    assert r.layout.positions[5].visible && r.places[5].box == "dim" && r.places[5].image == "use" && r.cast()[0].now.clip == "up"
+    finger(mut r, p, .Down, 1, 25.0, 85.0)
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert r.places[5].box == "lit" && r.places[5].image == "pull"
+    finger(mut r, p, .Down, 2, 85.0, 85.0)
+    assert r.cast()[0].now.clip == "down" && !r.layout.positions[5].visible && !r.layout.positions[2].visible
+}
+
+test "a mouse never steers, and puts the stick away" {
+    let p = touched()
+    let r = on_ground(p)
+    finger(mut r, p, .Down, 1, 30.0, 60.0)
+    finger(mut r, p, .Up, 1, 30.0, 60.0)
+    assert r.layout.positions[2].visible
+    r.send(p, Signal { phase: .Down, x: 30.0, y: 60.0 })
+    r.send(p, Signal { phase: .Move, x: 60.0, y: 20.0 })
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert stands_at(r, 0.0, 0.0) && !r.layout.positions[2].visible
+}
+
+test "a wide window gets more room, which layers fill or keep to a side of, and shows as much of the world" {
+    let p = touched()
+    let r = on_ground(p)
+    let port = r.fit(p, 800, 200)
+    assert port.scale == 2.0 && port.x == 0.0 && port.y == 0.0
+    // The window is 400 by 100 of the project's pixels.
+    assert r.layout.positions[0].w == 400.0 && r.layout.positions[0].h == 100.0
+    assert r.layout.positions[4].at == Point { x: 380.0, y: 10.0 } && r.layout.positions[2].at.x == 155.0
+    // Four times as wide as it is high, and still 64 square metres.
+    let .Some(v) = p.scenes[0].layers[0].view else { assert false; return }
+    assert r.camera(p.scenes[0], 0, v).span == 4.0
+    finger(mut r, p, .Down, 1, 385.0, 15.0)
+    assert r.places[4].text == "hit"
+    // Without `fills` there are bars instead, and nothing moves.
+    let q = touched(TOUCHED.replace("\"fills\":true", "\"fills\":false"))
+    let s = on_ground(q)
+    let bars = s.fit(q, 800, 200)
+    assert bars.x == 300.0 && s.layout.positions[0].w == 100.0 && s.layout.positions[4].at.x == 80.0
+}
+
+test "a stick without layers to show it, or that never walks, is refused" {
+    for (from, to) in [("\"knob\":\"knob\"", "\"knob\":\"nob\""), ("\"reach\":10", "\"reach\":0"), ("\"reach\":10", "\"reach\":10,\"dead\":1"), ("\"side\":{\"x\":1", "\"side\":{\"x\":2"), ("\"side\":{\"x\":1", "\"button\":{\"key\":\"\"},\"side\":{\"x\":1")] { assert (try Project.load(TOUCHED.replace(from, to))) is .Err(_) }
+}
+
+test "losing focus lets go of a finger that was pressing" {
+    let p = touched()
+    let r = on_ground(p)
+    finger(mut r, p, .Down, 5, 70.0, 5.0)
+    finger(mut r, p, .Up, 5, 70.0, 5.0)
+    finger(mut r, p, .Down, 6, 85.0, 15.0)
+    r.places[4].text = ""
+    r.send(p, Signal { phase: .Cancel })
+    finger(mut r, p, .Down, 7, 85.0, 15.0)
+    assert r.places[4].text == "hit"
+}
+test "losing focus lets go of keys while a finger presses" {
+    let p = touched()
+    let r = on_ground(p)
+    r.send(p, Signal { phase: .KeyDown, key: "d" })
+    finger(mut r, p, .Down, 6, 85.0, 15.0)
+    r.send(p, Signal { phase: .Cancel })
+    assert r.held.is_empty()
+}
+test "a layer docked beside one that grew stays clear of it" {
+    let text = TOUCHED.replace("{\"id\":\"button\",\"screen\":true,\"x\":80", "{\"id\":\"wide\",\"screen\":true,\"w\":20,\"h\":20,\"grow\":{\"x\":0.5,\"y\":0},\"side\":{\"x\":0,\"y\":0}},{\"id\":\"dock\",\"screen\":true,\"w\":10,\"h\":10,\"beside\":\"wide\"},{\"id\":\"button\",\"screen\":true,\"x\":80")
+    let p = touched(text)
+    let r = on_ground(p)
+    r.fit(p, 800, 200)
+    assert r.layout.positions[4].w == 170.0
+    assert r.layout.positions[5].at.x == 170.0
+}
+test "a mouse still presses after focus was lost under a finger" {
+    let p = touched()
+    let r = on_ground(p)
+    finger(mut r, p, .Down, 6, 85.0, 15.0)
+    r.send(p, Signal { phase: .Cancel })
+    r.places[4].text = ""
+    r.send(p, Signal { phase: .Down, x: 85.0, y: 15.0 })
+    assert r.places[4].text == "hit"
+}

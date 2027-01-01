@@ -148,6 +148,14 @@ Level ground gets wet where its glTF material has `"extensions":{"NAKO_wet":{"am
 
 A standing drawing that walks through a puddle sends waves out every `stride` metres and kicks up `splash` drops. The waves stay in their own puddle and come back off its shore once. With reduced motion the rain stands still and steps make no waves. See [Rain](engine/rain.blood).
 
+## Window size and touch
+
+Without more, a project keeps its shape and a window of another shape gets bars. With `fills:true` on the project the window has more room instead. Each `screen` layer takes up as much of it as its `grow:{x,y}` says, from 0 to 1, and `side:{x,y}` says how much of the rest lies left of and above it. Give a world and full-screen covers `grow` 1, and a clock in the top right corner `side:{"x":1,"y":0}`. Left out, a layer keeps its size and stays in the middle. A world shows as much as before, in the window's shape. A `crop` moves with its layer.
+
+A layer with a size and a `stick:{base,knob,reach,dead}` is a thumbstick for touch screens. A finger that lands on it walks whoever the `walk` keys do, whichever way it is from the middle of `base`. `base` and `knob` name the layers that show it, where you put them. The knob follows the finger up to `reach` pixels, and walking starts `dead` of the way there, from 0 to 1. Make the layer somewhat larger than `base`, so a thumb needn't be exact. Another finger can press other things meanwhile. It only shows to fingers, never to a mouse.
+
+A layer with a size and a `button:{key,near}` taps that key when it is pressed. Give a touch screen one for each key a game needs. While the followed drawing is beside something it can use with the key, the button wears the box `near` and shows the picture that use names in `button`. Away from it, it looks as the layer says. Buttons hide while a conversation or a state with `holds:true` stops the world. `only:"Touch"` on any layer shows it just to fingers, and `only:"Mouse"` just to a mouse and keyboard, such as a hint that names a key. In the browser each finger counts. In native windows touch still works as one mouse. See [Stick](engine/stick.blood).
+
 ## Live settings
 
 A world's `shadow:{dark,soft,long,turn,hue,tint}` says how the sun's shadows look at every hour. Without it they look as they always did.
