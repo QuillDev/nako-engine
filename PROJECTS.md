@@ -120,7 +120,7 @@ A use with a `scene` is a door. It can also say where to `arrive:{at,face,clip,f
 
 `talks` are conversations with lines that type out, and choices that change counts or lead to another talk. `talk_box` names the layers, buttons, keys and voices they use. Its highlights (`over` and `on`) name boxes for layers that have a `box`, and images otherwise. A key or button that does `Leave` lets the player back out at any point. A choice with a `state` ends the talk and puts the scene in that state. See [Talk and TalkBox](engine/talk.blood).
 
-`talk_box` also sets the pacing: `pauses` after chosen letters, `auto_wait`, `auto_letter` and `skip_wait`. `bob` moves the waiting mark, `name_side` places the name, and `remembers` limits the log.
+`talk_box` also sets the pacing: `pauses` after chosen letters, `auto_wait`, `auto_letter` and `skip_wait`. `bob` moves the waiting mark, `name_side` places the name, and `remembers` limits the log. When there are fewer answers than `choices`, they use the last ones, or the first with `from_first`. `ask` names a layer that only shows while there are answers, such as a heading.
 
 ## World time and saves
 
