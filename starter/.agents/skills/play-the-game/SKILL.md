@@ -41,6 +41,8 @@ A test is a list of steps in `tests/NAME.json`. Start from `build/live/steps.jso
 - `until` is the only thing that fails a test. Steps without one only show that nothing broke on the way.
 - **A misspelled field is skipped without a word** in a test. `./nako live` does say so, so try new steps there first.
 - Wait for what should happen, not for a number of seconds.
+- A click or key that comes while someone is still busy, or a line is still typing, is ignored. Wait with `can` until the game offers it, then do it. At the end, check something that is only true if all of it worked, like a plant that grew.
+- In first person, turn with `look`, then `hold` the walking key `until` the prompt is in `can`.
 - Saving and going on can be tested within one run, as in `tests/pause-and-go-on.json` of the starter. That a save from an older version still loads can't: try that by hand, in the browser too.
 - Test what one can do, not how it looks. For looks, watch the film.
 
