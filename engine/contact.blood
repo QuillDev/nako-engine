@@ -1,0 +1,136 @@
+namespace engine
+
+const PATCH_ROWS: u64 = 16
+const FACING: f32 = -0.05
+
+@derive(Copy)
+struct SurfacePoint { center: V3, normal: V3, give: f32 }
+
+@derive(Copy)
+struct Patch { axis: V3, deviation: f32 = 0.0, soft: bool = false }
+
+fn Tissue.samples(body: Tissue, points: [V3]) -> Vec<SurfacePoint> {
+    let normals = Vec.filled(points.len(), V3 {})
+    for face in body.faces {
+        let origin = points[face[0]]
+        let normal = points[face[1]].sub(origin).cross(points[face[2]].sub(origin))
+        for row in face { normals[row] = normals[row].add(normal) }
+    }
+    let samples: Vec<SurfacePoint> = Vec.with_capacity(points.len())
+    for row in 0..points.len() {
+        let normal = normals[row].times(1000000.0).unit()
+        let give = body.regions[body.zones[row]].material.softness * body.guides[row].pull
+        samples.push(SurfacePoint { center: points[row].sub(normal.times(body.radius)), normal, give })
+    }
+    move samples
+}
+
+fn Tissue.patches(body: Tissue, samples: [SurfacePoint]) -> (Index, Vec<Patch>) {
+    let boxes: Vec<Aabb> = []
+    let patches: Vec<Patch> = []
+    for group in 0..(body.order.len() + PATCH_ROWS - 1) / PATCH_ROWS {
+        let first = samples[body.order[group * PATCH_ROWS].to_u64()]
+        let bounds = Aabb { min: first.center, max: first.center }
+        let patch = Patch { axis: first.normal }
+        for slot in group * PATCH_ROWS..std.num.min((group + 1) * PATCH_ROWS, body.order.len()) {
+            let point = samples[body.order[slot].to_u64()]
+            bounds = both(bounds, Aabb { min: point.center, max: point.center })
+            let diff = point.normal.sub(patch.axis)
+            patch.deviation = std.f32.max(patch.deviation, diff.dot(diff))
+            if point.give > 0.0 { patch.soft = true }
+        }
+        patch.deviation = std.f32.sqrt(patch.deviation)
+        patches.push(patch)
+        boxes.push(bounds)
+    }
+    (Index.from_boxes(move boxes), move patches)
+}
+
+fn Tissue.pressure(body: Tissue, samples: [SurfacePoint], mut depths: [f32]) {
+    let (tree, patches) = body.patches(samples)
+    let stack: Vec<(u64, u64)> = []
+    let candidates: Vec<u64> = []
+    let facing: Vec<u64> = []
+    let diameter = 2.0 * body.radius
+    for group in 0..tree.boxes.len() {
+        let patch = patches[group]
+        if !patch.soft { continue }
+        tree.query(tree.boxes[group].grown(diameter), mut stack, mut candidates)
+        facing.clear()
+        for candidate in candidates {
+            let target = patches[candidate]
+            if patch.axis.dot(target.axis) - patch.deviation - target.deviation < FACING { facing.push(candidate) }
+        }
+        if facing.is_empty() { continue }
+        for slot in group * PATCH_ROWS..std.num.min((group + 1) * PATCH_ROWS, samples.len()) {
+            let row = body.order[slot].to_u64()
+            let source = samples[row]
+            if source.give == 0.0 { continue }
+            let softness = body.regions[body.zones[row]].material.softness
+            let reach = Aabb { min: source.center, max: source.center }.grown(diameter)
+            for candidate in facing {
+                if !touches(reach, tree.boxes[candidate]) { continue }
+                for item in candidate * PATCH_ROWS..std.num.min((candidate + 1) * PATCH_ROWS, samples.len()) {
+                    let other = body.order[item].to_u64()
+                    let target = samples[other]
+                    if source.normal.dot(target.normal) >= FACING { continue }
+                    let delta = target.center.sub(source.center)
+                    let squared = delta.dot(delta)
+                    if squared >= diameter * diameter { continue }
+                    let axial = delta.dot(source.normal)
+                    if axial <= 0.0 || delta.dot(target.normal) >= 0.0 { continue }
+                    let travel = std.f32.sqrt(diameter * diameter - squared + axial * axial) - axial
+                    let share = source.give / std.f32.max(softness, source.give + target.give)
+                    depths[row] = std.f32.max(depths[row], travel * share)
+                }
+            }
+        }
+    }
+}
+
+fn Tissue.distribute(body: Tissue, samples: [SurfacePoint], depths: [f32]) -> Vec<f32> {
+    let field = [depth for depth in depths]
+    let next = Vec.filled(depths.len(), 0.0f32)
+    for _ in 0..4u64 {
+        for face in body.faces {
+            if field[face[0]] + field[face[1]] + field[face[2]] == 0.0 { continue }
+            for row in face {
+                if samples[row].give == 0.0 { continue }
+                let reach = body.radius * body.regions[body.zones[row]].material.spread * 2.0
+                if reach <= 0.0 { continue }
+                for other in face {
+                    if field[other] <= field[row] { continue }
+                    let gap = body.guides[row].at.sub(body.guides[other].at).length()
+                    let falloff = std.f32.max(0.0, 1.0 - gap / reach)
+                    next[row] = std.f32.max(next[row], field[other] * falloff * body.guides[row].pull)
+                }
+            }
+        }
+        for row in 0..field.len() { field[row] = std.f32.max(field[row], next[row]) }
+    }
+    move field
+}
+
+fn Tissue.resolve(body: Tissue, mut points: [V3], mut cushions: Vec<Compression>, seconds: f32, mut settling: bool) {
+    if cushions.len() != points.len() { cushions = Vec.filled(points.len(), Compression {}) }
+    let samples = body.samples(points)
+    let depths = Vec.filled(points.len(), 0.0f32)
+    body.pressure(samples, mut depths)
+    let compressed = false
+    for row in 0..points.len() {
+        if depths[row] == 0.0 && cushions[row].depth == 0.0 && cushions[row].velocity == 0.0 { continue }
+        let material = body.regions[body.zones[row]].material
+        if cushions[row].advance(material, depths[row], seconds) { settling = true }
+        depths[row] = cushions[row].depth
+        if depths[row] > 0.0 { compressed = true }
+    }
+    if !compressed { return }
+    let field = body.distribute(samples, depths)
+    for row in 0..points.len() {
+        if field[row] == 0.0 { continue }
+        let material = body.regions[body.zones[row]].material
+        let rim = material.bulge * ramp(field[row], body.radius * 0.6, 0.0)
+        let depth = if depths[row] > 0.0 { std.f32.max(depths[row], field[row] * (1.0 - rim)) } else { field[row] * (1.0 - 1.8 * rim) }
+        points[row] = points[row].sub(samples[row].normal.times(depth))
+    }
+}

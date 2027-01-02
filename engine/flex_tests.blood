@@ -1,0 +1,110 @@
+namespace engine
+
+priv fn test_knee(degrees: f32, radius: f32 = 0.054) -> Hinge {
+    let joint = Bend { upper: 0, lower: 1, start: v3(0.0, 1.0, 0.0), end: v3(0.0, -1.0, 0.0), pivot: V3 {}, center: V3 {}, radius }
+    let gel = Compliance { softness: 0.78, spread: 0.61, bulge: 0.67, elasticity: 0.47, bounce: 0.58 }
+    joint.hinge(degrees, gel, 1.0 / 60.0)
+}
+
+test "the front of a partially bent knee leads toward the shin on different sized legs" {
+    for radius in [0.04f32, 0.07] {
+        let hinge = test_knee(60.0, radius)
+        let sections = Vec.filled(26, Band { upper: 0.65 * radius, lower: 0.8 * radius })
+        let settling = false
+        let bands = hinge.squeeze(mut sections, mut settling)
+        let tissue = [Compression {}; 3]
+        let upper = hinge.bend(v3(0.0, 0.18, 1.12).times(radius), bands, mut tissue[0], mut settling)
+        let cap = hinge.bend(v3(0.0, -0.18, 1.0).times(radius), bands, mut tissue[1], mut settling)
+        let shin = hinge.bend(v3(0.0, -0.8, 0.82).times(radius), bands, mut tissue[2], mut settling)
+        let forward = v3(0.0, -0.5, 0.8660254)
+        assert cap.dot(forward) > upper.dot(forward)
+        assert cap.dot(forward) > shin.dot(forward)
+        assert cap.dot(forward) > radius * 0.9
+    }
+}
+
+test "skin across the back of the knee stays continuous through a shallow bend" {
+    for angle in [5.0f32, 12.0, 25.0, 45.0, 65.0] {
+        let hinge = test_knee(angle)
+        let sections = Vec.filled(26, Band { upper: 0.035, lower: 0.035 })
+        let settling = false
+        let bands = hinge.squeeze(mut sections, mut settling)
+        let tissue = [Compression {}; 3]
+        let upper = hinge.bend(v3(0.0, 0.004, -0.035), bands, mut tissue[0], mut settling)
+        let middle = hinge.bend(v3(0.0, 0.0, -0.035), bands, mut tissue[1], mut settling)
+        let lower = hinge.bend(v3(0.0, -0.004, -0.035), bands, mut tissue[2], mut settling)
+        let above = upper.sub(middle)
+        let below = middle.sub(lower)
+        assert above.length() > 0.002 && below.length() > 0.002
+        assert above.unit().dot(below.unit()) > 0.96
+    }
+}
+
+test "the thigh and calf keep their depth at a partial bend before they press together" {
+    for angle in [78.0f32, 55.0, 25.0] {
+        let hinge = test_knee(angle)
+        let sections = Vec.filled(26, Band { upper: 0.034, lower: 0.05 })
+        let settling = false
+        let bands = hinge.squeeze(mut sections, mut settling)
+        let tissue = [Compression {}; 2]
+        let upper = hinge.bend(v3(0.0, 0.045, -0.034), bands, mut tissue[0], mut settling)
+        let lower = hinge.bend(v3(0.0, -0.045, -0.050), bands, mut tissue[1], mut settling)
+        let (sine, cosine) = std.f32.sin_cos(angle * (std.f32.PI / 180.0))
+        let calf = lower.z * cosine - lower.y * sine
+        assert std.f32.abs(upper.z + 0.034) < 0.003
+        assert std.f32.abs(calf + 0.050) < 0.003
+    }
+}
+
+test "the crease keeps its depth as the calf closes against the thigh" {
+    let sections = Vec.filled(26, Band { upper: 0.035, lower: 0.045 })
+    let tissue = Compression {}
+    let settling = false
+    let furthest = 0.0f32
+    for degrees in 85..=115 {
+        let hinge = test_knee(degrees.to_f32())
+        let bands = hinge.squeeze(mut sections, mut settling)
+        let crease = hinge.bend(v3(0.0, 0.0, -0.035), bands, mut tissue, mut settling)
+        let depth = crease.length()
+        assert depth > 0.035 && depth >= furthest - 0.002
+        furthest = std.f32.max(depth, furthest)
+    }
+}
+
+test "knee contact grows from the crease down the calf without crossing the thigh" {
+    for angle in [90.0f32, 128.0, 148.0] {
+        let hinge = test_knee(angle)
+        let sections = Vec.filled(26, Band { upper: 0.055, lower: 0.055 })
+        let settling = false
+        let bands = hinge.squeeze(mut sections, mut settling)
+        for distance in [0.075f32, 0.142] {
+            let thigh = Compression {}
+            let calf = Compression {}
+            let upper = hinge.bend(v3(0.0, distance, -0.055), bands, mut thigh, mut settling)
+            let lower = hinge.bend(v3(0.0, 0.0 - distance, -0.055), bands, mut calf, mut settling)
+            let gap = upper.sub(lower)
+            assert gap.z > 0.0
+            if angle == 148.0 || angle == 128.0 && distance < 0.1 {
+                assert gap.length() < 0.001
+            } else { assert gap.length() > 0.015 }
+        }
+    }
+}
+
+test "knee pressure pushes the sides outward and the leg regains its resting shape after release" {
+    let sections = Vec.filled(26, Band { upper: 0.055, lower: 0.055 })
+    let tissue = Compression {}
+    let settling = false
+    let outside = v3(0.046, 0.1, 0.0)
+    let closed = test_knee(148.0)
+    let loaded = closed.squeeze(mut sections, mut settling)
+    let pressed = closed.bend(outside, loaded, mut tissue, mut settling)
+    assert pressed.x > outside.x + 0.004
+    let straight = test_knee(0.0)
+    let opening = straight.squeeze(mut sections, mut settling)
+    let released = straight.bend(outside, opening, mut tissue, mut settling)
+    assert released.x > outside.x && released.x < pressed.x
+    for _ in 0..100 { let _ = straight.squeeze(mut sections, mut settling) }
+    let relaxed = straight.squeeze(mut sections, mut settling)
+    assert straight.bend(outside, relaxed, mut tissue, mut settling).sub(outside).length() < 0.00001
+}

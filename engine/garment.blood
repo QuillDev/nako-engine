@@ -104,22 +104,30 @@ fn read_cloth(g: Gltf, bin: [u8], e: ClothEntry, bones: u64, parts: [Part]) -> G
         start = end
     }
     if start != ids.count { fail bad("Unused cloth influences") }
+    out.panels = read_panels(g, bin, e.panels, parts, ends.count)?
+    move out
+}
+
+fn read_panels(g: Gltf, bin: [u8], entries: [PanelEntry], parts: [Part], count: u64) -> Vec<Panel> fails { BadModel } {
     let seen = Vec.filled(parts.len(), false)
-    for panel in e.panels {
+    let panels: Vec<Panel> = []
+    for panel in entries {
         let k = panel.part
-        if k >= parts.len() || seen[k] { fail bad("Invalid cloth part") }
+        if k >= parts.len() || seen[k] { fail bad("Invalid moving part") }
         seen[k] = true
         let map = cloth_array(g, bin, panel.rows, 1, false, parts[k].mesh.points.len())?
         let rows: Vec<u64> = Vec.with_capacity(map.count)
-        for i in 0..map.count { rows.push(checked_index(map, bin, i, 0, ends.count)?) }
-        out.panels.push(Panel { part: k, rows: move rows, smooth: panel.smooth, rest: parts[k].mesh.clone() })
+        for i in 0..map.count { rows.push(checked_index(map, bin, i, 0, count)?) }
+        panels.push(Panel { part: k, rows: move rows, smooth: panel.smooth, rest: parts[k].mesh.clone() })
     }
-    move out
+    move panels
 }
 
 /// A player owns the moving points. The rest shape (including any other
 /// instances of this model in the same view) never needs a new upload.
 pub struct Draping {
+    bends: Vec<BendState> = []
+    cushions: Vec<Compression> = []
     scene: u64 = 0, model: u64 = 0, clip: str = "", state: Drape = Drape {}
     followers: Vec<Follower> = [], visible: bool = false
     pub settling: bool = false
@@ -138,15 +146,20 @@ fn Garment.wrap(g: Garment, mut d: Draping, mut scene: gfx.Scene, pose: u64, mod
         shifts.push(shift)
         start = end
     }
+    d.surfaces(mut scene, pose, model, g.cloth.root, g.panels, shifts)
+}
+
+fn Draping.surfaces(mut d: Draping, mut scene: gfx.Scene, pose: u64, model: Loaded, root: u64, panels: [Panel], shifts: [V3]) {
+    let first = d.uploads.len()
     let normals = Vec.filled(shifts.len(), V3 {})
-    for panel in g.panels {
+    for panel in panels {
         let mesh = panel.rest.clone()
         for i in 0..mesh.points.len() {
             let p = mesh.points[i]
             let by = shifts[panel.rows[i]]
             mesh.points[i] = gfx.MeshPoint {
                 pos: [p.pos[0] + by.x, p.pos[1] + by.y, p.pos[2] + by.z]
-                joints: [g.cloth.root.to_f32(), 0.0, 0.0, 0.0], weights: [1.0, 0.0, 0.0, 0.0], ..p
+                joints: [root.to_f32(), 0.0, 0.0, 0.0], weights: [1.0, 0.0, 0.0, 0.0], ..p
             }
         }
         // Sum over all triangles sharing a row, even across a material split.
@@ -171,11 +184,11 @@ fn Garment.wrap(g: Garment, mut d: Draping, mut scene: gfx.Scene, pose: u64, mod
         d.uploads.push((slot, move mesh))
     }
     // Convert square metres to square millimetres before normalizing small folds.
-    for i in 0..g.panels.len() {
-        if !g.panels[i].smooth { continue }
-        for j in 0..g.panels[i].rows.len() {
-            let n = normals[g.panels[i].rows[j]].times(1000000.0).unit()
-            if n.dot(n) > 0.0 { d.uploads[i].1.points[j].normal = [n.x, n.y, n.z] }
+    for i in 0..panels.len() {
+        if !panels[i].smooth { continue }
+        for j in 0..panels[i].rows.len() {
+            let n = normals[panels[i].rows[j]].times(1000000.0).unit()
+            if n.dot(n) > 0.0 { d.uploads[first + i].1.points[j].normal = [n.x, n.y, n.z] }
         }
     }
 }

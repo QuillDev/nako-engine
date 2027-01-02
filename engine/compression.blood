@@ -1,0 +1,36 @@
+namespace engine
+
+@derive(Copy, std.Json)
+struct Compliance {
+    softness: f32, spread: f32 = 0.5, bulge: f32 = 0.5, elasticity: f32 = 0.5, bounce: f32 = 0.0
+}
+
+@derive(Copy)
+struct Compression { depth: f32 = 0.0, velocity: f32 = 0.0 }
+
+fn Compression.advance(mut compression: Compression, material: Compliance, overlap: f32, seconds: f32) -> bool {
+    if material.elasticity <= 0.0 {
+        compression.depth = std.f32.max(0.0, std.f32.max(overlap, compression.depth))
+        compression.velocity = 0.0
+        return false
+    }
+    let frequency = 1.4 + 29.0 * material.elasticity
+    let drag = 2.0 * (1.0 - 0.87 * material.bounce)
+    let duration = std.f32.clamp(seconds, 0.0, 0.08)
+    let steps = std.f32.max(1.0, std.f32.ceil(duration * 240.0))
+    let step = duration / steps
+    for _ in 0..steps.to_u64() {
+        compression.velocity -= step * frequency * (frequency * compression.depth + drag * compression.velocity)
+        compression.depth += step * compression.velocity
+        if compression.depth <= overlap {
+            compression.depth = overlap
+            compression.velocity = 0.0
+        }
+    }
+    let target = std.f32.max(0.0, overlap)
+    if std.f32.abs(compression.depth - target) < 0.00001 && std.f32.abs(compression.velocity) < 0.0002 {
+        compression = Compression { depth: target }
+        return false
+    }
+    true
+}

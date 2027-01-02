@@ -1,0 +1,70 @@
+namespace engine
+
+priv fn opposed(gap: f32) -> Vec<V3> {
+    [v3(0.0, 0.0, 0.0), v3(0.003, 0.0, 0.0), v3(0.0, 0.003, 0.0),
+     v3(0.0, 0.0, gap), v3(0.003, 0.0, gap), v3(0.0, 0.003, gap)]
+}
+
+priv fn pads(softness: f32) -> Tissue {
+    let guides = [Guide { at, bones: [0; 4], weights: [1.0, 0.0, 0.0, 0.0], pull: 1.0 } for at in opposed(0.06)]
+    Tissue { root: 0, radius: 0.01, panels: [], guides: move guides, faces: [[0, 1, 2], [3, 5, 4]],
+        order: [0, 1, 2, 3, 4, 5], zones: [0, 0, 0, 1, 1, 1],
+        regions: [Region { material: Compliance { softness: 0.75 }, bend: .None },
+                  Region { material: Compliance { softness }, bend: .None }] }
+}
+
+test "a hard surface dents only the soft side on contact and the dent recovers on release" {
+    let body = pads(0.0)
+    let cushions: Vec<Compression> = []
+    let settling = false
+    let points = opposed(0.001)
+    body.resolve(mut points, mut cushions, 0.016, mut settling)
+    assert points == opposed(0.001)
+    for _ in 0..3u64 {
+        points = opposed(-0.006)
+        body.resolve(mut points, mut cushions, 0.016, mut settling)
+        assert points[3].z == -0.006
+        assert std.f32.abs(points[0].z - points[3].z) < 0.00001
+    }
+    points = opposed(0.01)
+    body.resolve(mut points, mut cushions, 0.016, mut settling)
+    assert points[0].z > -0.006 && points[0].z < 0.0
+    for _ in 0..90u64 {
+        points = opposed(0.01)
+        body.resolve(mut points, mut cushions, 0.016, mut settling)
+    }
+    assert points == opposed(0.01)
+}
+
+test "meeting surfaces share compression in proportion to their softness" {
+    let body = pads(0.25)
+    let points = opposed(-0.008)
+    let cushions: Vec<Compression> = []
+    let settling = false
+    body.resolve(mut points, mut cushions, 0.016, mut settling)
+    assert std.f32.abs(points[0].z + 0.006) < 0.00001
+    assert std.f32.abs(points[3].z + 0.006) < 0.00001
+}
+
+test "a glancing press clears a rounded edge without dragging the skin sideways" {
+    let body = pads(0.0)
+    body.regions[0].material.spread = 0.0
+    let points = opposed(-0.006)
+    for row in 3..6u64 { points[row].x += 0.012 }
+    let cushions: Vec<Compression> = []
+    let settling = false
+    body.resolve(mut points, mut cushions, 0.016, mut settling)
+    assert std.f32.abs(points[0].z + 0.002) < 0.00001
+    assert points[0].x == 0.0 && points[0].y == 0.0
+}
+
+test "one continuous material can press against itself without a second region or a bend" {
+    let body = pads(0.0)
+    body.zones = Vec.filled(6, 0u64)
+    let points = opposed(-0.008)
+    let cushions: Vec<Compression> = []
+    let settling = false
+    body.resolve(mut points, mut cushions, 0.016, mut settling)
+    assert std.f32.abs(points[0].z + 0.004) < 0.00001
+    assert std.f32.abs(points[3].z + 0.004) < 0.00001
+}

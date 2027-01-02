@@ -30,6 +30,8 @@ The starter shows each of these working: a title, going on from a save, a count,
 
 ## Adding things
 
+For skin that gives under pressure, author `NAKO_tissue` on the animated GLB. Include rigid and soft surfaces together. The player finds self-contact without scripted pairs. See “Optional soft tissue” in `PROJECTS.md` and test in motion, not with a still.
+
 - **Picture, model or sound:** put the file in `assets/`, list it in `registry.json` under an id with three or more parts, like `ui.icon.coin`. PNG or JPEG, GLB or VRM, 16-bit WAV at 48000 Hz. Everything listed ships, so take out what isn't used.
 - **Text in another font or language:** `python3 tools/font.py FONT.ttf SIZE "extra letters"`.
 - **A screen:** build it from the boxes and components that are there. Give corner layers a `side` and backgrounds a `grow`, so they sit right in windows of other shapes.

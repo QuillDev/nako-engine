@@ -1,0 +1,86 @@
+namespace engine
+
+@derive(std.Json)
+struct RegionEntry { material: Compliance, bend: Option<Bend> = .None }
+@derive(std.Json)
+struct TissueEntry {
+    root: u64, radius: f32, regions: Vec<RegionEntry>, panels: Vec<PanelEntry>
+    zones: u64, influence: u64
+}
+struct Region { material: Compliance, bend: Option<Bend>, rows: Vec<u64> = [] }
+struct Tissue {
+    root: u64, radius: f32, regions: Vec<Region> = [], panels: Vec<Panel>
+    guides: Vec<Guide> = [], zones: Vec<u64> = [], faces: Vec<[u64; 3]> = []
+    order: Vec<u32> = []
+}
+
+fn read_tissue(g: Gltf, bin: [u8], entry: TissueEntry, motion: Animations, parts: [Part]) -> Tissue fails { BadModel } {
+    if entry.root >= motion.joints.len() || entry.panels.is_empty() || entry.regions.is_empty() || !(entry.radius > 0.0 && std.f32.is_finite(entry.radius)) { fail bad("Invalid tissue settings") }
+    let zones = numbers(g, bin, entry.zones)?
+    let weights = numbers(g, bin, entry.influence)?
+    if zones.wide != 1 || zones.component == 5126 || weights.wide != 1 || weights.component != 5126 || weights.count != zones.count { fail bad("Invalid tissue arrays") }
+    let panels = read_panels(g, bin, entry.panels, parts, zones.count)?
+    let body = Tissue { root: entry.root, radius: entry.radius, panels: move panels }
+    for zone in entry.regions {
+        let material = zone.material
+        for value in [material.softness, material.spread, material.bulge, material.elasticity, material.bounce] {
+            if !(value >= 0.0 && value <= 1.0) { fail bad("Invalid tissue material") }
+        }
+        if zone.bend is .Some(fit) {
+            if fit.upper >= motion.joints.len() || fit.lower >= motion.joints.len() || fit.upper == fit.lower || !(fit.radius > 0.0 && std.f32.is_finite(fit.radius)) { fail bad("Invalid bend") }
+            for point in [fit.start, fit.pivot, fit.end, fit.center] {
+                for axis in 0..3u64 { if !std.f32.is_finite(point.axis(axis)) { fail bad("Invalid bend point") } }
+            }
+        }
+        body.regions.push(Region { material, bend: zone.bend.clone() })
+    }
+    for row in 0..zones.count {
+        let zone = whole(zones, bin, row, 0).to_u64()
+        let weight = part(weights, bin, row, 0)
+        if zone >= body.regions.len() || !(weight >= 0.0 && weight <= 1.0) { fail bad("Invalid tissue assignment") }
+        body.zones.push(zone)
+        body.regions[zone].rows.push(row)
+        body.guides.push(Guide { at: V3 {}, bones: [0; 4], weights: [0.0; 4], pull: weight })
+    }
+    let seen = Vec.filled(zones.count, false)
+    for panel in body.panels {
+        if !panel.smooth { fail bad("Tissue needs smooth surface normals") }
+        if motion.garment is .Some(garment) {
+            for fabric in garment.panels { if panel.part == fabric.part { fail bad("A surface cannot be both cloth and tissue") } }
+        }
+        for index in 0..panel.rows.len() {
+            let row = panel.rows[index]
+            let vertex = panel.rest.points[index]
+            let at = v3(vertex.pos[0], vertex.pos[1], vertex.pos[2])
+            let bones = [vertex.joints[0].to_u64(), vertex.joints[1].to_u64(), vertex.joints[2].to_u64(), vertex.joints[3].to_u64()]
+            if vertex.weights == [0.0; 4] { fail bad("Tissue needs a skinned surface") }
+            if seen[row] && (body.guides[row].at != at || body.guides[row].bones != bones || body.guides[row].weights != vertex.weights) { fail bad("Tissue row spans different skin points") }
+            seen[row] = true
+            body.guides[row].at = at
+            body.guides[row].weights = vertex.weights
+            body.guides[row].bones = bones
+        }
+        let ids = panel.rest.indices
+        for face in 0..ids.len() / 3 {
+            body.faces.push([panel.rows[ids[face*3].to_u64()], panel.rows[ids[face*3+1].to_u64()], panel.rows[ids[face*3+2].to_u64()]])
+        }
+    }
+    if seen.contains(false) { fail bad("Unused tissue row") }
+    let index = Index.from_boxes([Aabb { min: guide.at, max: guide.at } for guide in body.guides])
+    body.order = move index.order
+    move body
+}
+
+fn Tissue.press(body: Tissue, mut drape: Draping, mut scene: gfx.Scene, pose: u64, model: Loaded, seconds: f32) {
+    let inverse = cloth_space(scene.poses[pose].joints[body.root]) ?? return
+    let joints = [multiply(inverse, matrix) for matrix in scene.poses[pose].joints]
+    let points = [guide.target(joints) for guide in body.guides]
+    if drape.bends.len() != body.regions.len() { drape.bends = [BendState {} for _ in body.regions] }
+    for zone in 0..body.regions.len() {
+        let area = body.regions[zone]
+        if area.bend is .Some(fit) { fit.follow(area, body.guides, joints, mut points, mut drape.bends[zone], seconds, mut drape.settling) }
+    }
+    body.resolve(mut points, mut drape.cushions, seconds, mut drape.settling)
+    for row in 0..points.len() { points[row] = points[row].sub(body.guides[row].at) }
+    drape.surfaces(mut scene, pose, model, body.root, body.panels, points)
+}
