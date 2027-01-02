@@ -171,6 +171,27 @@ test "one card fits however many answers there are, and only the picked answer w
     assert last.visible && last.at.y == 24.0 && last.h == 22.0
 }
 
+test "answers can fill from the first slot, where a click finds them, and their heading leaves with them" {
+    let p = asking()
+    p.scenes[0].layers.push(Layer { id: "heading", parent: "panel" })
+    if p.scenes[0].talk_box is .Some(b) { let own = b.clone(); own.from_first = true; own.ask = "heading"; p.scenes[0].talk_box = .Some(own) }
+    let r = p.begin()
+    tap(mut r, p, "t")
+    assert !shows_now(r, "heading")
+    for key in ["e", "e", "e"] { tap(mut r, p, key) }
+    assert shows_now(r, "heading") && reads_now(r, "one-text") == "1. give" && reads_now(r, "two-text") == "2. bad"
+    tap(mut r, p, "1")
+    assert !shows_now(r, "heading")
+    for key in ["e", "e", "t", "e", "e", "e"] { tap(mut r, p, key) }
+    assert shows_now(r, "one") && !shows_now(r, "two") && reads_now(r, "one-text") == "1. bad"
+    r.send(p, Signal { phase: .Down, x: 5.0, y: 15.0 })
+    assert !shows_now(r, "panel") && r.count("fond") == 7
+}
+
+test "a heading for answers has to be a layer" {
+    assert !chat().scenes.is_empty() && chat_with("\"ask\":\"more\"").scenes.len() == 1 && chat_with("\"ask\":\"gone\"").scenes.is_empty()
+}
+
 test "an answer can end the talk and put the scene in another state" {
     let p = asking()
     p.scenes[0].states = [State { id: "walk" }, State { id: "sleep", holds: true }]

@@ -14,7 +14,7 @@ pub struct TalkChoice { pub text: str, pub needs: Vec<Need> = [], pub set: Vec<E
 /// `set` runs when the conversation ends here.
 @derive(std.Json)
 pub struct Talk { pub id: str, pub lines: Vec<TalkLine>, pub choices: Vec<TalkChoice> = [], pub set: Vec<Edit> = [] }
-/// The layers of one answer, from the top down. Fewer answers use the lowest.
+/// The layers of one answer, from the top down. Fewer answers use the lowest, unless the box has `from_first`.
 @derive(std.Json)
 pub struct ChoiceSlot { pub layer: str, pub text: str }
 /// The sounds letters make while `who` talks, or anyone else when that is empty. One plays for every few letters.
@@ -47,6 +47,8 @@ pub struct TalkBox {
     pub choices: Vec<ChoiceSlot> = [], pub over: str = "", pub you: str = "", pub voices: Vec<TalkVoice> = []
     /// Whether answers show the number key that picks them. The keys work either way.
     pub numbers: bool = true
+    /// Whether fewer answers than `choices` use the first of them instead of the last. `ask` is a layer that only shows while there are answers.
+    pub from_first: bool = false, pub ask: str = ""
     pub pauses: Vec<Pause> = [Pause { after: ".!?", letters: 7.0 }, Pause { after: ",", letters: 4.0 }]
     /// Seconds a whole line stays while skipping. On auto it stays `auto_wait`, and `auto_letter` more for each letter in it.
     pub skip_wait: f32 = 0.08, pub auto_wait: f32 = 1.3, pub auto_letter: f32 = 0.035
@@ -107,6 +109,7 @@ fn Scene.check_talks(s: Scene, p: Project) fails { BadProject } {
     for id in [b.panel.clone(), b.tag.clone(), b.name.clone(), b.text.clone(), b.more.clone(), b.log.clone(), b.log_names.clone(), b.log_text.clone()] {
         if s.layer(id).is_none() { fail problem("${s.id}: unknown talk layer $id") }
     }
+    if !b.ask.is_empty() && s.layer(b.ask).is_none() { fail problem("${s.id}: unknown talk layer ${b.ask}") }
     for a in b.buttons { if s.layer(a.layer).is_none() { fail problem("${s.id}: unknown talk button ${a.layer}") } }
     for c in b.choices { for id in [c.layer.clone(), c.text.clone()] { if s.layer(id).is_none() { fail problem("${s.id}: unknown talk layer $id") } } }
     for v in b.voices { if v.sounds.is_empty() || v.every == 0 { fail problem("${s.id}: invalid voice ${v.who}") } }
@@ -163,6 +166,8 @@ fn Player.start_line(mut r: Player, p: Project, n: u64) {
     r.talking = .Some(t)
     r.lay_out(p)
 }
+/// The slot the first of `count` answers goes in.
+fn TalkBox.first_slot(b: TalkBox, count: u64) -> u64 { if b.from_first { 0 } else { b.choices.len() - count } }
 /// The answers that can be given now, once the last line is out.
 fn Player.answers(r: Player, s: Scene, t: Talking) -> Vec<u64> {
     let own = s.talks[t.talk]
@@ -213,11 +218,13 @@ fn Player.lay_out(mut r: Player, p: Project) {
     r.turn_on(s, b.tag, !who.is_empty())
     let all = r.answers(s, t)
     r.turn_on(s, b.more, t.shown == t.total && !t.skip && all.is_empty())
+    r.turn_on(s, b.ask, !all.is_empty())
+    let first = b.first_slot(all.len())
     for k in 0..b.choices.len() {
-        let used = k + all.len() >= b.choices.len()
+        let used = k >= first && k < first + all.len()
         r.turn_on(s, b.choices[k].layer, used)
         if !used { continue }
-        let n = k + all.len() - b.choices.len()
+        let n = k - first
         let said = s.talks[t.talk].choices[all[n]].text
         r.write(s, b.choices[k].text, if b.numbers { "${n + 1}. $said" } else { said.clone() })
         if s.layer(b.choices[k].layer) is .Some(i) { if t.pick == .Some(n) { r.wear(s, i, b.over) } else { r.wear(s, i, "") } }
@@ -318,7 +325,7 @@ fn Player.answer_at(r: Player, s: Scene, t: Talking) -> Option<u64> {
     let at = r.pointer?
     let count = r.answers(s, t).len()
     for n in 0..count {
-        if s.layer(b.choices[b.choices.len() - count + n].layer) is .Some(i) && r.layout.positions[i].hit(s.layers[i], at) { return .Some(n) }
+        if s.layer(b.choices[b.first_slot(count) + n].layer) is .Some(i) && r.layout.positions[i].hit(s.layers[i], at) { return .Some(n) }
     }
     .None
 }
