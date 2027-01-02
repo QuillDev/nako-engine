@@ -6,6 +6,15 @@ Build 3D scenes on desktop or in the browser. Place GLB or VRM models, then swit
 
 ![The Add drawer below a sample room, with a reading chair ready to place](https://github.com/user-attachments/assets/3dfbfcfb-68fa-4065-bd10-a40ffa9bf085)
 
+## Start a game
+
+```sh
+./new-game.sh ../my-game "My game"
+cd ../my-game && ./nako check
+```
+
+That copies [a small game](starter) that already has a title, a save, a conversation and a pause, with tests, instructions and skills for coding agents. `./nako test` plays it and films it, `./nako play` opens it and `./nako web` packs it for a browser. In a game that is already there, `./new-game.sh --skills DIR` adds the skills and `./nako`.
+
 ## File-driven games
 
 Build the native binary as below. `build/editor --play DIR` runs a [layered project](PROJECTS.md) directly, without the editor or a walking player. `--check-project DIR` and `--trace DIR inputs.json` validate and replay it without a window. `--shot DIR inputs.json out.png WIDTH HEIGHT` draws one frame offscreen after those inputs. These projects are separate from the editor's saved worlds.

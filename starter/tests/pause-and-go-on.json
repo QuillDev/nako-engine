@@ -1,0 +1,7 @@
+[{"press": "Enter", "until": {"scene": "room"}},
+ {"press": "Escape", "until": {"state": "paused", "shows": "pause"}},
+ {"click": "play-on", "until": {"state": "play"}},
+ {"press": "e", "until": {"needs": [{"count": "stars", "least": 1}]}},
+ {"press": "Escape", "until": {"state": "paused"}},
+ {"click": "leave", "until": {"scene": "title"}},
+ {"click": "continue", "until": {"scene": "room", "needs": [{"count": "stars", "least": 1, "most": 1}]}}]

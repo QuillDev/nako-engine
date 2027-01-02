@@ -1,0 +1,9 @@
+[{"click": "new", "until": {"scene": "room"}},
+ {"click": "star", "until": {"needs": [{"count": "stars", "least": 1}]}},
+ {"press": "f", "until": {"talk": true}},
+ {"press": "f"},
+ {"press": "f"},
+ {"press": "f", "until": {"shows": "answer-0"}},
+ {"click": "answer-0", "until": {"needs": [{"count": "stars", "least": 2}]}},
+ {"seconds": 1},
+ {"press": "f", "until": {"talk": false}}]

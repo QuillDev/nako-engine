@@ -1,0 +1,197 @@
+{
+ "title": "New game",
+ "width": 1280,
+ "height": 720,
+ "start": "title",
+ "save": "new-game",
+ "fills": true,
+ "small": {"w": 720, "h": 720, "least": 0.65},
+ "passage": {"color": 1844019, "out": 0.2, "wait": 0.05, "back": 0.25},
+ "font": {"image": "ui.text.font", "chars": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", "columns": 16, "w": 33, "h": 33, "advance": 33, "detail": 2, "widths": [10, 12, 14, 22, 19, 27, 23, 8, 12, 12, 14, 22, 10, 11, 10, 10, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 11, 11, 22, 22, 22, 16, 26, 21, 20, 20, 22, 18, 18, 22, 22, 10, 10, 21, 17, 26, 22, 23, 20, 23, 21, 19, 18, 22, 21, 29, 21, 19, 19, 12, 10, 12, 22, 13, 13, 18, 19, 16, 19, 18, 12, 19, 19, 9, 9, 18, 9, 28, 19, 18, 19, 19, 13, 16, 13, 19, 17, 25, 17, 17, 16, 19, 10, 19, 22]},
+ "counts": [{"id": "stars"}],
+ "boxes": [
+  {"id": "paper", "fill": 16250092},
+  {"id": "button", "fill": 16250092, "ink": 1844019, "border": 4, "round": 18, "color": 1844019},
+  {"id": "button-over", "fill": 16762967, "ink": 1844019, "border": 4, "round": 18, "color": 1844019},
+  {"id": "panel", "fill": 16777215, "ink": 1844019, "border": 4, "round": 20, "color": 1844019},
+  {"id": "answer"},
+  {"id": "answer-over", "fill": 16762967, "round": 12},
+  {"id": "shade", "fill": 1844019}
+ ],
+ "components": [{"id": "button", "layers": [{"id": "words", "x": 24, "y": 15, "color": 1844019}]}],
+ "scenes": [
+  {
+   "id": "title",
+   "layers": [
+    {"id": "back", "screen": true, "w": 1280, "h": 720, "grow": {"x": 1, "y": 1}, "box": "paper"},
+    {"id": "name", "screen": true, "x": 490, "y": 200, "text": "New game", "color": 1844019},
+    {
+     "id": "new",
+     "component": "button",
+     "x": 490,
+     "y": 300,
+     "w": 300,
+     "h": 64,
+     "parts": [{"id": "words", "text": "Start"}],
+     "screen": true,
+     "box": "button"
+    },
+    {
+     "id": "continue",
+     "component": "button",
+     "x": 490,
+     "y": 384,
+     "w": 300,
+     "h": 64,
+     "parts": [{"id": "words", "text": "Go on"}],
+     "screen": true,
+     "box": "button",
+     "saved": true
+    }
+   ],
+   "events": [
+    {"on": "Hover", "target": "new", "set": [{"id": "new", "box": "button-over"}]},
+    {"on": "Leave", "target": "new", "set": [{"id": "new", "box": "button"}]},
+    {"on": "Hover", "target": "continue", "set": [{"id": "continue", "box": "button-over"}]},
+    {"on": "Leave", "target": "continue", "set": [{"id": "continue", "box": "button"}]},
+    {"on": "Click", "target": "new", "scene": "room", "fresh": true},
+    {"on": "KeyDown", "key": "Enter", "scene": "room", "fresh": true},
+    {"on": "Click", "target": "continue", "resume": true}
+   ]
+  },
+  {
+   "id": "room",
+   "saves": true,
+   "layers": [
+    {"id": "back", "screen": true, "w": 1280, "h": 720, "grow": {"x": 1, "y": 1}, "box": "paper"},
+    {"id": "stars", "screen": true, "x": 40, "y": 32, "side": {"x": 0, "y": 0}, "text": "Stars: {stars}", "color": 1844019},
+    {
+     "id": "star",
+     "component": "button",
+     "x": 490,
+     "y": 250,
+     "w": 300,
+     "h": 64,
+     "parts": [{"id": "words", "text": "Find a star"}],
+     "screen": true,
+     "box": "button"
+    },
+    {
+     "id": "ask",
+     "component": "button",
+     "x": 490,
+     "y": 334,
+     "w": 300,
+     "h": 64,
+     "parts": [{"id": "words", "text": "Talk"}],
+     "screen": true,
+     "box": "button"
+    },
+    {
+     "id": "panel",
+     "screen": true,
+     "visible": false,
+     "x": 60,
+     "y": 530,
+     "w": 1160,
+     "h": 150,
+     "side": {"x": 0.5, "y": 1},
+     "shrink": {"x": 1, "y": 0},
+     "box": "panel"
+    },
+    {"id": "tag", "parent": "panel", "x": 28, "y": 18, "w": 200, "h": 36, "side": {"x": 0, "y": 0}},
+    {"id": "who", "parent": "tag", "x": 0, "y": 0, "w": 200, "color": 9080992},
+    {"id": "said", "parent": "panel", "x": 28, "y": 58, "w": 1000, "color": 1844019, "shrink": {"x": 1, "y": 0}, "side": {"x": 0, "y": 0}},
+    {"id": "more", "parent": "panel", "x": 1090, "y": 100, "w": 40, "h": 36, "text": "...", "color": 1844019, "side": {"x": 1, "y": 1}},
+    {"id": "answer-0", "parent": "panel", "x": 0, "y": -112, "w": 420, "h": 48, "box": "answer", "side": {"x": 0, "y": 0}},
+    {"id": "answer-0-words", "parent": "answer-0", "x": 18, "y": 7, "color": 1844019},
+    {"id": "answer-1", "parent": "panel", "x": 0, "y": -58, "w": 420, "h": 48, "box": "answer", "side": {"x": 0, "y": 0}},
+    {"id": "answer-1-words", "parent": "answer-1", "x": 18, "y": 7, "color": 1844019},
+    {"id": "log", "screen": true, "visible": false, "x": 140, "y": 60, "w": 1000, "h": 600, "box": "panel"},
+    {"id": "log-who", "parent": "log", "x": 30, "y": 30, "w": 160, "color": 9081000},
+    {"id": "log-said", "parent": "log", "x": 200, "y": 30, "w": 760, "h": 540, "color": 1844019},
+    {"id": "pause", "screen": true, "visible": false, "x": 440, "y": 200, "w": 400, "h": 260, "box": "panel"},
+    {
+     "id": "play-on",
+     "component": "button",
+     "x": 50,
+     "y": 48,
+     "w": 300,
+     "h": 64,
+     "parts": [{"id": "words", "text": "Play on"}],
+     "parent": "pause",
+     "box": "button"
+    },
+    {
+     "id": "leave",
+     "component": "button",
+     "x": 50,
+     "y": 136,
+     "w": 300,
+     "h": 64,
+     "parts": [{"id": "words", "text": "Save and leave"}],
+     "parent": "pause",
+     "box": "button"
+    }
+   ],
+   "events": [
+    {"on": "Hover", "target": "star", "set": [{"id": "star", "box": "button-over"}]},
+    {"on": "Leave", "target": "star", "set": [{"id": "star", "box": "button"}]},
+    {"on": "Hover", "target": "ask", "set": [{"id": "ask", "box": "button-over"}]},
+    {"on": "Leave", "target": "ask", "set": [{"id": "ask", "box": "button"}]},
+    {"on": "Hover", "target": "play-on", "set": [{"id": "play-on", "box": "button-over"}]},
+    {"on": "Leave", "target": "play-on", "set": [{"id": "play-on", "box": "button"}]},
+    {"on": "Hover", "target": "leave", "set": [{"id": "leave", "box": "button-over"}]},
+    {"on": "Leave", "target": "leave", "set": [{"id": "leave", "box": "button"}]}
+   ],
+   "states": [
+    {
+     "id": "play",
+     "set": [{"id": "pause", "visible": false}],
+     "events": [
+      {"on": "Click", "target": "star", "set": [{"count": "stars", "by": 1}]},
+      {"on": "KeyDown", "key": "e", "target": "star", "set": [{"count": "stars", "by": 1}]},
+      {"on": "Click", "target": "ask", "talk": "hello"},
+      {"on": "KeyDown", "key": "f", "target": "ask", "talk": "hello"},
+      {"on": "KeyDown", "key": "Escape", "state": "paused"}
+     ]
+    },
+    {
+     "id": "paused",
+     "holds": true,
+     "set": [{"id": "pause", "visible": true}],
+     "events": [
+      {"on": "Click", "target": "play-on", "state": "play"},
+      {"on": "KeyDown", "key": "Escape", "state": "play"},
+      {"on": "Click", "target": "leave", "scene": "title", "set": [{"save": true}]}
+     ]
+    }
+   ],
+   "talk_box": {
+    "panel": "panel",
+    "tag": "tag",
+    "name": "who",
+    "text": "said",
+    "more": "more",
+    "pace": 45,
+    "over": "answer-over",
+    "choices": [{"layer": "answer-0", "text": "answer-0-words"}, {"layer": "answer-1", "text": "answer-1-words"}],
+    "keys": [{"key": "f", "does": "Next"}, {"key": "Enter", "does": "Next"}, {"key": "Escape", "does": "Leave"}, {"key": "l", "does": "Log"}],
+    "log": "log",
+    "log_names": "log-who",
+    "log_text": "log-said",
+    "numbers": false,
+    "from_first": false,
+    "name_side": "Left"
+   },
+   "talks": [
+    {
+     "id": "hello",
+     "lines": [{"who": "Guide", "text": "This is where your game begins."}, {"who": "Guide", "text": "Would you like a star?"}],
+     "choices": [{"text": "Yes, please", "set": [{"count": "stars", "by": 1}], "talk": "thanks"}, {"text": "Not now"}]
+    },
+    {"id": "thanks", "lines": [{"who": "Guide", "text": "Here you go."}]}
+   ]
+  }
+ ]
+}
