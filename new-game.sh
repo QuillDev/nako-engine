@@ -8,7 +8,7 @@ usage() { sed -n 2,3p "$0" >&2; exit 2; }
 if [ "$1" = --skills ]; then
   to=$2
   [ -d "$to" ] || { echo "there is no folder $to" >&2; exit 1; }
-  mkdir -p "$to/.agents/skills" "$to/.claude"
+  mkdir -p "$to/.agents/skills" "$to/.claude" "$to/tests"
   for skill in "$from"/.agents/skills/*/; do
     name=$(basename "$skill"); rm -rf -- "$to/.agents/skills/$name"; cp -R "$skill" "$to/.agents/skills/$name"
   done
