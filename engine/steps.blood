@@ -1,0 +1,256 @@
+/// Plays a project from a short list of steps, as someone with a mouse and a keyboard would.
+namespace engine
+
+/// How many times a second a run ticks. It doesn't follow the real clock, so the same steps always play the same.
+pub const STEP_RATE: u64 = 30
+const LONGEST: f32 = 120.0
+
+/// What has to be true. Parts left out don't matter. `shows` is a layer, `talk` whether a conversation is running, and `can` part of what a `Way` does.
+@derive(std.Json)
+pub struct Until { pub scene: str = "", pub state: str = "", pub shows: str = "", pub can: str = "", pub talk: Option<bool> = .None, pub needs: Vec<Need> = [] }
+
+/// One thing to do, and everything in it happens together. `press` taps a key, and `hold` keeps some down for `seconds`.
+/// `click` names a layer or something standing in the world, or `at` is a place. `drag` takes a layer to the layer `to`, or to the place `at`. `look` turns a first-person view, in pixels of mouse movement.
+/// With `until` it ends as soon as that is true, and the run fails if it isn't within `seconds`.
+/// `seconds` is half a second when left out, or ten with an `until`.
+@derive(std.Json)
+pub struct Step {
+    pub press: str = "", pub hold: Vec<str> = []
+    pub click: str = "", pub drag: str = "", pub to: str = "", pub at: Option<Point> = .None
+    pub look: Point = Point {}, pub until: Option<Until> = .None, pub seconds: Option<f32> = .None
+}
+
+/// Something the player can do now: a `key` to press or a `layer` to click, and what comes of it.
+@derive(std.Json)
+pub struct Way {
+    @std.Json(omit_empty) pub key: str = ""
+    @std.Json(omit_empty) pub layer: str = ""
+    pub does: str
+}
+
+/// Something standing in the world that can be used, how many metres away it is, and where on the screen.
+@derive(std.Json)
+pub struct Thing { pub id: str, pub at: V3, pub away: f32, pub seen: Option<Point> = .None }
+
+/// Where the player stands, when the scene has someone to walk.
+pub fn Player.stands_at(r: Player, p: Project) -> Option<V3> {
+    for l in p.scenes[r.scene].layers {
+        let .Some(v) = l.view else { continue }
+        if v.first_person.is_some() { return .Some(r.eye.eye()) }
+        if v.stand(v.follow) is .Some(i) { return .Some(r.cast()[i].on.at) }
+    }
+    .None
+}
+/// What the scene has to walk to, the nearest first.
+pub fn Player.things(r: Player, p: Project) -> Vec<Thing> {
+    let out: Vec<Thing> = []
+    let .Some(me) = r.stands_at(p) else { return out }
+    for l in p.scenes[r.scene].layers {
+        let .Some(v) = l.view else { continue }
+        let now = r.cast()
+        for i in 0..v.stands.len() { if !v.stands[i].uses.is_empty() && v.stands[i].sprite.id != v.follow {
+            out.push(Thing { id: v.stands[i].sprite.id.clone(), at: now[i].on.at, away: now[i].on.at.sub(me).length(), seen: r.seen(p, v.stands[i].sprite.id) })
+        } }
+    }
+    out.sort_by { a, b => if a.away < b.away { .Less } else if a.away > b.away { .Greater } else { .Equal } }
+    out
+}
+
+/// A step under way.
+pub struct Doing { step: Step, n: u64 = 0, of: u64, from: Option<Point> = .None, to: Point = Point {}, pub met: bool = false }
+
+fn Player.reached(mut r: Player, p: Project, u: Until) -> bool {
+    if !u.can.is_empty() {
+        let found = false
+        for a in r.ways(p) { if a.does.contains(u.can) { found = true } }
+        if !found { return false }
+    }
+    let s = p.scenes[r.scene]
+    (u.scene.is_empty() || s.id == u.scene) && (u.state.is_empty() || s.state(u.state) == .Some(r.state)) && (u.talk.is_none() || u.talk == .Some(r.talking.is_some()))
+        && (u.shows.is_empty() || s.layer(u.shows) is .Some(i) && r.layout.positions[i].visible) && r.meets(p, u.needs)
+}
+
+/// Whether the pointer would reach this layer at a place, past what lies over it.
+fn Player.finds(mut r: Player, p: Project, s: Scene, i: u64, at: Point) -> bool {
+    let old = r.pointer
+    r.pointer = .Some(at)
+    let found = if r.talking is .Some(t) {
+        if s.talk_box is .Some(b) {
+            if r.button_at(s) is .Some(k) { s.layer(b.buttons[k].layer) == .Some(i) }
+            else if r.answer_at(p, s, t) is .Some(n) { s.layer(b.choices[b.first_slot(r.answers(p, s, t).len()) + n].layer) == .Some(i) }
+            else { false }
+        } else { false }
+    } else { return r.pick_at(s, at) == .Some(i) }
+    r.pointer = old
+    found
+}
+/// Where to click a layer: its middle, or the first open spot when something lies over that.
+fn Player.spot(mut r: Player, p: Project, s: Scene, i: u64) -> Option<Point> {
+    let pos = r.layout.positions[i]
+    if !pos.visible { return .None }
+    let areas: Vec<Area> = if s.layers[i].hit.is_empty() { [Area { w: pos.w, h: pos.h }] } else { s.layers[i].hit.clone() }
+    for a in areas { for k in [12u64, 6, 7, 8, 11, 13, 16, 17, 18, 0, 1, 2, 3, 4, 5, 9, 10, 14, 15, 19, 20, 21, 22, 23, 24] {
+        let at = Point { x: pos.at.x + a.x + a.w * ((k % 5).to_f32() * 0.2 + 0.1), y: pos.at.y + a.y + a.h * ((k / 5).to_f32() * 0.2 + 0.1) }
+        if at.x >= 0.0 && at.y >= 0.0 && at.x < r.room.x && at.y < r.room.y && r.finds(p, s, i, at) { return .Some(at) }
+    } }
+    .None
+}
+/// The layer a press at a place would go to.
+fn Player.pick_at(mut r: Player, s: Scene, at: Point) -> Option<u64> {
+    let old = r.pointer
+    r.pointer = .Some(at)
+    let found = r.pick(s, false)
+    r.pointer = old
+    found
+}
+/// The middle of something standing in the world, when that is on the screen.
+fn Player.seen(r: Player, p: Project, id: str) -> Option<Point> {
+    let s = p.scenes[r.scene]
+    for n in 0..s.layers.len() {
+        let .Some(v) = s.layers[n].view else { continue }
+        let i = v.stand(id)?
+        let pos = r.layout.positions[n]
+        let (x, y) = r.camera(s, n, v).project(r.cast()[i].on.at.add(v3(0.0, v.stands[i].tall * 0.5, 0.0)), pos.w, pos.h)?
+        let at = Point { x: pos.at.x + x, y: pos.at.y + y }
+        return if at.x >= 0.0 && at.y >= 0.0 && at.x < r.room.x && at.y < r.room.y { .Some(at) } else { .None }
+    }
+    .None
+}
+fn Player.point_at(mut r: Player, p: Project, id: str) -> Point fails { BadProject } {
+    let s = p.scenes[r.scene]
+    if r.is_leaving() { fail problem("nothing can be clicked while the scene changes") }
+    if s.layer(id).is_none() && r.seen(p, id) is .Some(at) {
+        if r.pick_at(s, at).is_some() { fail problem("something lies over $id") }
+        return at
+    }
+    let i = s.layer(id) ?? fail problem("there is no $id to see in ${s.id}")
+    r.spot(p, s, i) ?? fail problem("$id can't be clicked now")
+}
+
+fn Event.does(e: Event) -> str {
+    let out: Vec<str> = []
+    if !e.talk.is_empty() { out.push("talk ${e.talk}") }
+    if !e.scene.is_empty() { out.push("scene ${e.scene}") }
+    if !e.state.is_empty() { out.push("state ${e.state}") }
+    if e.resume { out.push("resume") }
+    if e.fresh { out.push("new game") }
+    for a in e.set {
+        let what = if a.hold > 0 || a.hold_by != 0 { "hold a slot" } else if !a.count.is_empty() { "count ${a.count}" } else if !a.stage.is_empty() { "${a.id} ${a.stage}" } else if !a.clip.is_empty() { "${a.id} ${a.clip}" } else if a.save { "save" } else if !a.sound.is_empty() && a.id.is_empty() { "sound ${a.sound}" } else if !a.id.is_empty() { "change ${a.id}" } else { continue }
+        if !out.contains(what) { out.push(move what) }
+    }
+    if out.is_empty() { "nothing" } else { std.text.join(out, ", ") }
+}
+fn Way.add(mut all: Vec<Way>, key: str, does: str) {
+    for a in all { if a.key == key && a.layer.is_empty() { return } }
+    all.push(Way { key: key.clone(), does: does.clone() })
+}
+fn Walk.ways(w: Walk, mut all: Vec<Way>) {
+    for (a, way) in [(w.up.clone(), "up"), (w.down.clone(), "down"), (w.left.clone(), "left"), (w.right.clone(), "right")] { for k in a.keys { Way.add(mut all, k, "walk $way") } }
+}
+
+/// Every key and layer that does something now. The first use of a key is the one that counts.
+pub fn Player.ways(mut r: Player, p: Project) -> Vec<Way> {
+    let s = p.scenes[r.scene]
+    let out: Vec<Way> = []
+    if r.is_leaving() { return out }
+    if r.talking is .Some(t) {
+        let .Some(b) = s.talk_box else { return out }
+        let all = r.answers(p, s, t)
+        for n in 0..all.len() {
+            let text = s.talks[t.talk].choices[all[n]].text
+            Way.add(mut out, "${n + 1}", "answer $text")
+            out.push(Way { layer: b.choices[b.first_slot(all.len()) + n].layer.clone(), does: "answer $text" })
+        }
+        for k in b.keys { Way.add(mut out, k.key, std.json.encode(k.does).replace("\"", "")) }
+        for a in b.buttons { if s.layer(a.layer) is .Some(i) && r.spot(p, s, i).is_some() { out.push(Way { layer: a.layer.clone(), does: std.json.encode(a.does).replace("\"", "") }) } }
+        return out
+    }
+    if r.focused is .Some(i) { for e in s.events { if e.on == .Use && e.target == s.layers[i].id { Way.add(mut out, e.key, e.does()) } } }
+    for own in [s.bindings(r.state), s.events.view_of()] { for e in own {
+        if e.on != .KeyDown || e.resume && (if e.slot > 0 { r.in_slot(e.slot).is_none() } else { r.newest().is_none() }) { continue }
+        if !e.target.is_empty() && !(s.layer(e.target) is .Some(i) && r.layout.positions[i].visible && r.places[i].enabled) { continue }
+        Way.add(mut out, e.key, e.does())
+    } }
+    if !r.is_still(s) {
+        for l in s.layers {
+            for a in l.sprites { if a.walk is .Some(w) { w.ways(mut out) } }
+            let .Some(v) = l.view else { continue }
+            if r.usable(p, v) is .Some((i, k)) { for key in v.stands[i].uses[k].keys { Way.add(mut out, key, "${v.stands[i].sprite.id}: ${v.stands[i].uses[k].event().does()}") } }
+            if v.stand(v.follow) is .Some(i) && v.stands[i].sprite.walk is .Some(w) { w.ways(mut out) }
+            if v.first_person is .Some(f) { for (key, way) in [(f.forward.clone(), "forward"), (f.back.clone(), "back"), (f.left.clone(), "left"), (f.right.clone(), "right")] { Way.add(mut out, key, "walk $way") } }
+        }
+    }
+    for i in 0..s.layers.len() {
+        if r.spot(p, s, i).is_none() { continue }
+        let l = s.layers[i]
+        let does: Option<str> = if l.button is .Some(b) { .Some("press ${b.key}") } else if l.drag.is_some() { .Some("drag") } else if l.slider.is_some() { .Some("slide") } else if l.stick.is_some() { .Some("walk") } else if l.pocket is .Some(k) && k.shows == .Slot { .Some("slot ${k.at} of ${k.bag}") } else { .None }
+        for on in [Trigger.Click, Trigger.Press] { for own in [s.bindings(r.state), s.events.view_of()] {
+            if does.is_none() && binding(own, on, l.id, "") is .Some(k) { does = .Some(own[k].does()) }
+        } }
+        out.push(Way { layer: l.id.clone(), does: does ?? "nothing" })
+    }
+    out
+}
+
+/// Every bag as it is now, in the order of the project.
+pub fn Player.sacks(r: Player) -> [Sack] { r.world.sacks.items.view_of() }
+/// The line a conversation is at.
+pub fn Player.line(r: Player, p: Project) -> Option<Said> {
+    let t = r.talking?
+    let one = p.scenes[r.scene].talks[t.talk].lines[t.line]
+    .Some(Said { who: one.who.clone(), text: one.text.clone() })
+}
+
+/// Begin a step. It fails when there is nothing to do it to.
+pub fn Player.start(mut r: Player, p: Project, s: Step) -> Doing fails { BadProject } {
+    let seconds = s.seconds ?? if s.until.is_some() { 10.0 } else { 0.5 }
+    if !(seconds >= 0.0 && seconds <= LONGEST) { fail problem("a step takes from 0 to $LONGEST seconds") }
+    if !s.click.is_empty() && !s.drag.is_empty() { fail problem("a step can click or drag, not both") }
+    if s.until is .Some(u) {
+        p.check_needs(u.needs, "until")?
+        if !u.scene.is_empty() && p.scene(u.scene).is_none() { fail problem("there is no scene ${u.scene}") }
+    }
+    let out = Doing { step: s.clone(), of: std.num.max(std.f32.round(seconds * STEP_RATE.to_f32()).to_u64(), 1) }
+    if !s.drag.is_empty() {
+        out.from = .Some(r.point_at(p, s.drag)?)
+        let here = p.scenes[r.scene]
+        out.to = if s.at is .Some(at) { at } else {
+            let i = here.layer(s.to) ?? fail problem("${s.drag} needs somewhere to go")
+            let pos = r.layout.positions[i]
+            Point { x: pos.at.x + pos.w * 0.5, y: pos.at.y + pos.h * 0.5 }
+        }
+    } else if !s.click.is_empty() { out.from = .Some(r.point_at(p, s.click)?) } else { out.from = s.at }
+    if out.from is .Some(at) {
+        r.send(p, Signal { phase: .Move, x: at.x, y: at.y })
+        r.send(p, Signal { phase: .Down, x: at.x, y: at.y })
+    }
+    if !s.press.is_empty() { r.send(p, Signal { phase: .KeyDown, key: s.press.clone() }) }
+    for k in s.hold { r.send(p, Signal { phase: .KeyDown, key: k.clone() }) }
+    out
+}
+/// Go on by one tick. Whether there is more of it to come.
+pub fn Doing.go(mut d: Doing, mut r: Player, p: Project) -> bool {
+    let s = d.step
+    d.n += 1
+    if s.look.x != 0.0 || s.look.y != 0.0 { r.send(p, Signal { phase: .Look, x: s.look.x / d.of.to_f32(), y: s.look.y / d.of.to_f32() }) }
+    if d.from is .Some(at) && !s.drag.is_empty() {
+        let k = d.n.to_f32() / d.of.to_f32()
+        r.send(p, Signal { phase: .Move, x: at.x + (d.to.x - at.x) * k, y: at.y + (d.to.y - at.y) * k })
+    }
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 / STEP_RATE.to_f32() })
+    if d.n == 1 {
+        if !s.press.is_empty() { r.send(p, Signal { phase: .KeyUp, key: s.press.clone() }) }
+        if d.from is .Some(at) && s.drag.is_empty() { r.send(p, Signal { phase: .Up, x: at.x, y: at.y }) }
+    }
+    if s.until is .Some(u) { d.met = r.reached(p, u) }
+    let more = d.n < d.of && !d.met
+    if !more {
+        for k in s.hold { r.send(p, Signal { phase: .KeyUp, key: k.clone() }) }
+        if d.from.is_some() && !s.drag.is_empty() { r.send(p, Signal { phase: .Up, x: d.to.x, y: d.to.y }) }
+        // Letting go can be what it was waiting for.
+        if s.until is .Some(u) { d.met = d.met || r.reached(p, u) }
+    }
+    more
+}
+/// Whether it ended without what it was waiting for.
+pub fn Doing.missed(d: Doing) -> bool { d.step.until.is_some() && !d.met }

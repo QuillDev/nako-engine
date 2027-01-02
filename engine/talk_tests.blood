@@ -113,14 +113,14 @@ test "the log shows who said what, and hiding shows the scene until any key" {
 }
 
 /// The chat above, asking for an apple at the end. Giving one needs one.
-priv fn asking() -> Project {
+fn asking() -> Project {
     let text = CHAT.replace("\"start\":\"a\",", "\"start\":\"a\",\"counts\":[{\"id\":\"apple\",\"start\":1},{\"id\":\"fond\",\"start\":5,\"most\":10}],")
         .replace("\"text\":\"hi\"}]}", "\"text\":\"hi\"}],\"choices\":[{\"text\":\"give\",\"needs\":[{\"count\":\"apple\",\"least\":1}],\"set\":[{\"count\":\"apple\",\"by\":-1},{\"count\":\"fond\",\"by\":9}],\"talk\":\"glad\"},{\"text\":\"bad\",\"set\":[{\"count\":\"fond\",\"by\":-3}]}]},{\"id\":\"glad\",\"lines\":[{\"who\":\"b\",\"text\":\"big hi\"}]}")
         .replace("\"pace\":10,", "\"pace\":10,\"choices\":[{\"layer\":\"one\",\"text\":\"one-text\"},{\"layer\":\"two\",\"text\":\"two-text\"}],\"voices\":[{\"who\":\"a\",\"sounds\":[\"blip\"]}],")
         .replace("{\"id\":\"log\",", "{\"id\":\"one\",\"parent\":\"panel\",\"y\":10,\"w\":50,\"h\":10},{\"id\":\"one-text\",\"parent\":\"one\"},{\"id\":\"two\",\"parent\":\"panel\",\"y\":30,\"w\":50,\"h\":10},{\"id\":\"two-text\",\"parent\":\"two\"},{\"id\":\"log\",")
     Project.load(text) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } }
 }
-priv fn asked(p: Project) -> Player {
+fn asked(p: Project) -> Player {
     let r = p.begin()
     for key in ["t", "e", "e", "e"] { tap(mut r, p, key) }
     r
