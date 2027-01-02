@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""./nako check             does everything in project.json and the registry fit together? Opens nothing and takes a second
+./nako test [NAME...]    check, then play tests/NAME.json, or all of them, and film each into build/test
+./nako film STEPS.json   play one list of steps and film it into build/film. [] shows the first scene
+./nako live start        boot the game to steer it. Then ./nako live '[{"press":"e"}]' as often as needed, and ./nako live end
+./nako play              play it in a window
+./nako web [OUT.html]    pack it into one page for a browser, build/game.html unless named
+./nako update            use the newest version of the engine branch in nako.json, and its skills
+
+nako.json says which engine branch, tag or commit to use, which folder has project.json, and a command that makes that folder, if it is made.
+The engine is built once for each version and kept in ~/.cache/nako-engine. Set NAKO_ENGINE to use a checkout of your own.
+Where there is an engine-render command, test, film and live run through it, on another computer."""
+import json, os, shutil, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SETUP = json.loads((HERE / "nako.json").read_text())
+GAME, REF = HERE / SETUP.get("project", "."), SETUP.get("engine", "develop")
+REPO = "https://github.com/QuillDev/nako-engine.git"
+BLOOD = os.environ.get("BLOOD") or str(Path.home() / ".blood/toolchains/v0.0.27/blood")
+ELSEWHERE = shutil.which("engine-render")
+
+
+def run(*command, **more): return subprocess.run([str(c) for c in command], check=True, **more)
+def stop(why): sys.exit(why)
+
+
+def engine(newest=False):
+    """The folder of the engine, fetched the first time."""
+    if os.environ.get("NAKO_ENGINE"): return Path(os.environ["NAKO_ENGINE"]).resolve()
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "nako-engine"
+    at = cache / REF.replace("/", "-")
+    if not at.exists():
+        cache.mkdir(parents=True, exist_ok=True)
+        new = Path(tempfile.mkdtemp(dir=cache))
+        try:
+            run("git", "clone", "-q", REPO, new); run("git", "-C", new, "checkout", "-q", "--detach", commit(new)); fill(new); new.rename(at)
+        finally: shutil.rmtree(new, ignore_errors=True)
+    elif newest:
+        run("git", "-C", at, "fetch", "-q", "origin", "--tags"); run("git", "-C", at, "checkout", "-q", "--detach", commit(at)); fill(at)
+    return at
+
+
+def commit(at):
+    for name in (f"origin/{REF}", REF):
+        found = subprocess.run(["git", "-C", at, "rev-parse", "-q", "--verify", name + "^{commit}"], capture_output=True, text=True).stdout.strip()
+        if found: return found
+    stop(f"the engine has no branch, tag or commit named {REF}")
+
+
+def fill(at): run("git", "-C", at, "submodule", "update", "-q", "--init", "--recursive")
+
+
+def editor():
+    """The engine's program, built when its source changed."""
+    at = engine(); out = at / "build/editor"; mark = at / "build/editor.of"
+    now = subprocess.run(["git", "-C", at, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout
+    own = bool(os.environ.get("NAKO_ENGINE"))  # A checkout being worked on can change without a commit.
+    if own or not out.exists() or not mark.exists() or mark.read_text() != now:
+        print("building the engine", file=sys.stderr); out.parent.mkdir(exist_ok=True)
+        run(BLOOD, "pkg", "fetch", cwd=at, stdout=sys.stderr); run(BLOOD, "build", "editor.native.main", "-o", "build/editor", cwd=at, stdout=sys.stderr); mark.write_text(now)
+    return out
+
+
+def make():
+    if SETUP.get("build"): run(*SETUP["build"], cwd=HERE)
+
+
+def check():
+    make()
+    got = subprocess.run([editor(), "--check-project", GAME], capture_output=True, text=True)
+    if got.returncode: stop("FAILED " + (got.stderr.strip() or got.stdout[-400:]))
+    print("check: ok")
+
+
+def film(files, out):
+    """Plays each list of steps. Says how each ended, and whether all went well."""
+    out.mkdir(parents=True, exist_ok=True)
+    if ELSEWHERE:
+        where = [] if REF == "develop" else [REF]
+        return subprocess.run([ELSEWHERE, *where, GAME, out, "--record", *files]).returncode == 0
+    program = editor()
+    def one(file):
+        to = out / file.stem; shutil.rmtree(to, ignore_errors=True)
+        got = subprocess.run([program, "--record", GAME, file, to, "1280", "720"], capture_output=True, text=True)
+        if not (to / "log.json").exists(): return f"{file.stem}: FAILED {got.stderr.strip()}", False
+        error = json.loads((to / "log.json").read_text())["error"]
+        if shutil.which("ffmpeg"): run("ffmpeg", "-nostdin", "-v", "error", "-y", "-framerate", "30", "-i", to / "film.mjpeg", "-i", to / "sound.wav", "-pix_fmt", "yuv420p", out / f"{file.stem}.mp4")
+        return f"{file.stem}: {error or 'ok'}", not error
+    with ThreadPoolExecutor(2) as pool: done = list(pool.map(one, files))
+    for line, _ in done: print(line)
+    return all(good for _, good in done)
+
+
+def test(names):
+    files = [HERE / "tests" / f"{n}.json" for n in names] or sorted((HERE / "tests").glob("*.json"))
+    for f in files:
+        if not f.exists(): stop(f"there is no {f}")
+    check()
+    if not files: return print("no tests yet. put lists of steps in tests/")
+    if not film(files, HERE / "build/test"): stop("FAILED. see build/test")
+
+
+def live(words):
+    steer, out = shutil.which("engine-live"), HERE / "build/live"
+    if not steer: stop("there is no engine-live command here. " + f"{engine()}/PROJECTS.md says how to use --live by hand")
+    if words == ["start"]:
+        make(); words = ["start", *([] if REF == "develop" else [REF]), GAME, out]
+    elif len(words) == 1: words = [out, words[0]]
+    else: stop(__doc__)
+    sys.exit(subprocess.run([steer, *map(str, words)]).returncode)
+
+
+def main():
+    what, *words = sys.argv[1:] or ["help"]
+    if what == "check": check()
+    elif what == "test": test(words)
+    elif what == "film" and len(words) == 1:
+        make()
+        if not film([Path(words[0]).resolve()], HERE / "build/film"): sys.exit(1)
+    elif what == "live": live(words)
+    elif what == "play": make(); run(editor(), "--play", GAME)
+    elif what == "web" and len(words) < 2:
+        check(); out = Path(words[0]).resolve() if words else HERE / "build/game.html"; out.parent.mkdir(parents=True, exist_ok=True)
+        run(engine() / "build-player.sh", GAME.resolve(), out, env={**os.environ, "BLOOD": BLOOD}); print(out)
+    elif what == "update": run(engine(True) / "new-game.sh", "--skills", HERE)
+    else: stop(__doc__)
+
+
+try: main()
+except subprocess.CalledProcessError as e: sys.exit(f"FAILED {' '.join(map(str, e.cmd))}")
