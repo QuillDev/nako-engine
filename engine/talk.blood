@@ -118,7 +118,7 @@ fn Scene.check_talks(s: Scene, p: Project) fails { BadProject } {
         if t.choices.len() > b.choices.len() { fail problem("${t.id}: more choices than there is room for") }
         for c in t.choices {
             if c.text.is_empty() || !c.talk.is_empty() && (s.talk(c.talk).is_none() || !c.state.is_empty()) || !c.state.is_empty() && s.state(c.state).is_none() { fail problem("${t.id}: invalid choice ${c.text}") }
-            check_needs(p.counts, c.needs, t.id)?
+            p.check_needs(c.needs, t.id)?
             s.check_edits(c.set, p)?
         }
         if t.id.is_empty() || s.talk(t.id) != .Some(i) || t.lines.is_empty() { fail problem("${s.id}: empty or duplicate talk ${t.id}") }
@@ -169,15 +169,15 @@ fn Player.start_line(mut r: Player, p: Project, n: u64) {
 /// The slot the first of `count` answers goes in.
 fn TalkBox.first_slot(b: TalkBox, count: u64) -> u64 { if b.from_first { 0 } else { b.choices.len() - count } }
 /// The answers that can be given now, once the last line is out.
-fn Player.answers(r: Player, s: Scene, t: Talking) -> Vec<u64> {
+fn Player.answers(r: Player, p: Project, s: Scene, t: Talking) -> Vec<u64> {
     let own = s.talks[t.talk]
     if t.line + 1 < own.lines.len() || t.shown < t.total { return [] }
-    [i for i in 0..own.choices.len() if r.meets(own.choices[i].needs)]
+    [i for i in 0..own.choices.len() if r.meets(p, own.choices[i].needs)]
 }
 fn Player.answer(mut r: Player, p: Project, n: u64) {
     let s = p.scenes[r.scene]
     let .Some(t) = r.talking else { return }
-    let all = r.answers(s, t)
+    let all = r.answers(p, s, t)
     if n >= all.len() { return }
     let c = s.talks[t.talk].choices[all[n]]
     if s.talk_box is .Some(b) { r.note(b.you, c.text, b.remembers) }
@@ -216,7 +216,7 @@ fn Player.lay_out(mut r: Player, p: Project) {
     r.turn_on(s, b.panel, !t.log && !t.hidden)
     r.turn_on(s, b.log, t.log)
     r.turn_on(s, b.tag, !who.is_empty())
-    let all = r.answers(s, t)
+    let all = r.answers(p, s, t)
     r.turn_on(s, b.more, t.shown == t.total && !t.skip && all.is_empty())
     r.turn_on(s, b.ask, !all.is_empty())
     let first = b.first_slot(all.len())
@@ -279,12 +279,12 @@ fn Player.control(mut r: Player, p: Project, does: TalkControl) {
     } else {
         match does {
             .Older | .Newer => {
-                let count = r.answers(p.scenes[r.scene], t).len()
+                let count = r.answers(p, p.scenes[r.scene], t).len()
                 if count == 0 { return }
                 t.pick = .Some(if t.pick is .Some(n) { if does == .Newer { (n + 1) % count } else { (n + count - 1) % count } } else if does == .Newer { 0 } else { count - 1 })
             }
             .Next => {
-                if !r.answers(p.scenes[r.scene], t).is_empty() {
+                if !r.answers(p, p.scenes[r.scene], t).is_empty() {
                     // Pressing on through the text must not answer by accident, so the first press only picks one out.
                     if t.pick is .Some(n) { r.answer(p, n); return }
                     t.pick = .Some(0)
@@ -308,7 +308,7 @@ fn Player.talk_key(mut r: Player, p: Project, key: str) {
     if t.hidden { r.control(p, .Next); return }
     let .Some(b) = p.scenes[r.scene].talk_box else { return }
     if !t.log {
-        for n in 0..r.answers(p.scenes[r.scene], t).len() { if key == "${n + 1}" { r.answer(p, n); return } }
+        for n in 0..r.answers(p, p.scenes[r.scene], t).len() { if key == "${n + 1}" { r.answer(p, n); return } }
     }
     for k in b.keys { if k.key == key { r.control(p, k.does); return } }
 }
@@ -320,10 +320,10 @@ fn Player.button_at(r: Player, s: Scene) -> Option<u64> {
     }
     .None
 }
-fn Player.answer_at(r: Player, s: Scene, t: Talking) -> Option<u64> {
+fn Player.answer_at(r: Player, p: Project, s: Scene, t: Talking) -> Option<u64> {
     let b = s.talk_box?
     let at = r.pointer?
-    let count = r.answers(s, t).len()
+    let count = r.answers(p, s, t).len()
     for n in 0..count {
         if s.layer(b.choices[b.first_slot(count) + n].layer) is .Some(i) && r.layout.positions[i].hit(s.layers[i], at) { return .Some(n) }
     }
@@ -334,7 +334,7 @@ fn Player.talk_pointer(mut r: Player, p: Project, pressed: bool) {
     let s = p.scenes[r.scene]
     let over = r.button_at(s)
     let .Some(now) = r.talking else { return }
-    let answer = r.answer_at(s, now)
+    let answer = r.answer_at(p, s, now)
     let pick = if answer.is_some() { answer } else { now.pick }
     if now.over != over || now.pick != pick {
         let t = now
@@ -345,7 +345,7 @@ fn Player.talk_pointer(mut r: Player, p: Project, pressed: bool) {
     }
     if !pressed { return }
     if answer is .Some(n) { r.answer(p, n); return }
-    if over.is_none() && !now.log && !now.hidden && !r.answers(s, now).is_empty() { return }
+    if over.is_none() && !now.log && !now.hidden && !r.answers(p, s, now).is_empty() { return }
     let does: TalkControl = if over is .Some(k) && s.talk_box is .Some(b) { b.buttons[k].does } else { .Next }
     r.control(p, does)
 }
@@ -379,7 +379,7 @@ fn Player.speak(mut r: Player, p: Project, dt: f32) {
     }
     t.wait += dt
     r.talking = .Some(t)
-    if !r.answers(s, t).is_empty() {
+    if !r.answers(p, s, t).is_empty() {
         if t.skip { t.skip = false; r.talking = .Some(t); r.lay_out(p) }
         return
     }
@@ -404,8 +404,8 @@ fn Player.voice(mut r: Player, b: TalkBox, who: str, fresh: [u32], from: u64) {
         return
     }
 }
-fn Player.speaking(r: Player, s: Scene) -> bool {
+fn Player.speaking(r: Player, p: Project, s: Scene) -> bool {
     let .Some(t) = r.talking else { return false }
-    if !t.skip && !r.answers(s, t).is_empty() { return false }
+    if !t.skip && !r.answers(p, s, t).is_empty() { return false }
     !t.log && !t.hidden && (!r.reduced || r.auto || t.skip || t.shown < t.total)
 }

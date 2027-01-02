@@ -57,7 +57,7 @@ struct Swipe { finger: i64, last: Point }
 /// Claim touches that start on a stick or on empty space in first person.
 fn Player.thumb(mut r: Player, p: Project, input: Signal) -> bool {
     let s = p.scenes[r.scene]
-    match input.phase { .Look | .Tick | .KeyDown | .KeyUp => { return false }, _ => {} }
+    match input.phase { .Look | .Tick | .Wheel | .KeyDown | .KeyUp => { return false }, _ => {} }
     let moves = input.phase == .Down || input.phase == .Move
     // Switching to the mouse or losing the window releases both thumbs.
     if moves && input.touch != r.touch {

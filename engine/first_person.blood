@@ -66,7 +66,7 @@ fn Player.walk_first(mut r: Player, p: Project, dt: f32) {
 }
 
 /// A prompt may sit on a solid's front face, but never behind it.
-fn Player.in_sight(r: Player, s: Scene) -> Option<u64> {
+fn Player.in_sight(r: Player, p: Project, s: Scene) -> Option<u64> {
     let .Some(i) = r.first else { return .None }
     if r.is_still(s) || !r.places[i].enabled || !r.layout.positions[i].visible { return .None }
     let f = s.first_person()?
@@ -77,7 +77,7 @@ fn Player.in_sight(r: Player, s: Scene) -> Option<u64> {
     for n in 0..s.layers.len() {
         let l = s.layers[n]
         let .Some(box) = l.focus else { continue }
-        if !r.places[n].visible || !r.places[n].enabled || !r.meets(l.needs) || l.saved && r.newest().is_none() || l.slot > 0 && r.in_slot(l.slot).is_none() { continue }
+        if !r.places[n].visible || !r.places[n].enabled || !r.meets(p, l.needs) || l.saved && r.newest().is_none() || l.slot > 0 && r.in_slot(l.slot).is_none() { continue }
         if s.layer(l.parent) is .Some(j) && !r.layout.positions[j].visible { continue }
         if box.reach(ray) is .Some(d) && d <= far {
             focus = .Some(n)
@@ -87,5 +87,5 @@ fn Player.in_sight(r: Player, s: Scene) -> Option<u64> {
     focus
 }
 fn Player.refocus(mut r: Player, p: Project) {
-    if r.in_sight(p.scenes[r.scene]) != r.focused { r.place(p) }
+    if r.in_sight(p, p.scenes[r.scene]) != r.focused { r.place(p) }
 }

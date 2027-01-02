@@ -30,6 +30,7 @@ struct Entities {
     names: Vec<str> = [], ids: Map<str, u64> = Map.new<str, u64>()
     origins: Column<Origin> = Column<Origin> {}, footings: Column<Footing> = Column<Footing> {}
     looks: Column<SpriteNow> = Column<SpriteNow> {}, growths: Column<Growth> = Column<Growth> {}, tallies: Column<Tally> = Column<Tally> {}
+    sacks: Column<Sack> = Column<Sack> {}
 }
 fn Entities.spawn(mut w: Entities, name: str) -> u64 {
     let who = w.names.len()
@@ -47,6 +48,7 @@ fn Project.entities(p: Project) -> Entities {
         let who = w.spawn(c.id)
         w.tallies.put(who, Tally { id: c.id.clone(), value: c.start, least: c.least, most: c.most })
     }
+    for b in p.bags { let who = w.spawn(b.id); w.sacks.put(who, b.sack()) }
     for n in 0..p.scenes.len() {
         let s = p.scenes[n]
         for k in 0..s.layers.len() {

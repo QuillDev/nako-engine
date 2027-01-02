@@ -100,6 +100,28 @@ pub fn Scene.layout(s: Scene, places: [Placement], room: Point, more: Point) -> 
     out
 }
 
+/// Keeps the middle of a layer where `stand` is on a map. The layer's parent shows the ground from `left` to `right` and from `top` to `bottom`, in metres along x and z.
+@derive(std.Json)
+pub struct Pin { pub stand: str, pub left: f32, pub top: f32, pub right: f32, pub bottom: f32 }
+fn Pin.check(k: Pin, s: Scene, l: Layer) fails { BadProject } {
+    if s.layer(l.parent).is_none() || !(k.left < k.right && k.top < k.bottom) { fail problem("${l.id}: a pin needs a parent and a map with a size") }
+    for o in s.layers { if o.view is .Some(v) && v.stand(k.stand).is_some() { return } }
+    fail problem("${l.id}: unknown stand ${k.stand}")
+}
+fn Player.pin(mut r: Player, s: Scene) {
+    for i in 0..s.layers.len() {
+        if !r.layout.positions[i].visible { continue }
+        let .Some(k) = s.layers[i].pin else { continue }
+        let .Some(j) = s.layer(s.layers[i].parent) else { continue }
+        let .Some(who) = r.world.ids.lookup(s.name_of(k.stand)) else { continue }
+        let .Some(f) = r.world.footings.row(who) else { continue }
+        let (at, map) = (r.world.footings.items[f].at, r.layout.positions[j])
+        let x = std.f32.clamp((at.x - k.left) / (k.right - k.left), 0.0, 1.0)
+        let y = std.f32.clamp((at.z - k.top) / (k.bottom - k.top), 0.0, 1.0)
+        r.layout.positions[i].at = Point { x: map.at.x + map.w * x - r.layout.positions[i].w * 0.5, y: map.at.y + map.h * y - r.layout.positions[i].h * 0.5 }
+    }
+}
+
 /// Reach around the layers that show, once every other place is known.
 fn Layout.wrap(mut out: Layout, s: Scene, i: u64) {
     let l = s.layers[i]

@@ -3,9 +3,10 @@ namespace engine
 
 @derive(std.Json)
 pub struct Count { pub id: str, pub start: i64 = 0, pub least: i64 = 0, pub most: i64 = 99 }
-/// Holds while the count is within both ends that are given.
+/// Holds while the count is within both ends that are given. For an item, it can also ask to have it in hand with `held`, or for `room` for that many more.
+/// With `from` and `until` it holds between those hours, also over midnight, and needs no count.
 @derive(std.Json)
-pub struct Need { pub count: str, pub least: Option<i64> = .None, pub most: Option<i64> = .None }
+pub struct Need { pub count: str = "", pub least: Option<i64> = .None, pub most: Option<i64> = .None, pub held: bool = false, pub room: u32 = 0, pub from: Option<f32> = .None, pub until: Option<f32> = .None }
 @derive(std.Json)
 pub struct Tally { pub id: str, pub value: i64, pub least: i64, pub most: i64 }
 
@@ -15,9 +16,16 @@ fn has_count(counts: [Count], id: str) -> bool {
     for c in counts { if c.id == id { return true } }
     false
 }
-fn check_needs(counts: [Count], needs: [Need], who: str) fails { BadProject } {
-    for n in needs { if !has_count(counts, n.count) { fail problem("$who: unknown count ${n.count}") } }
+fn Project.check_needs(p: Project, needs: [Need], who: str) fails { BadProject } {
+    for n in needs {
+        if n.from.is_some() != n.until.is_some() || n.from is .Some(h) && (!is_hour(h) || p.clock.is_none()) || n.until is .Some(h) && !is_hour(h) { fail problem("$who: cannot need these hours") }
+        if n.count.is_empty() && n.from.is_some() && !n.held && n.room == 0 { continue }
+        if !p.counts_it(n.count) { fail problem("$who: unknown count ${n.count}") }
+        if (n.held || n.room > 0) && p.item(n.count).is_none() { fail problem("$who: ${n.count} is not an item") }
+    }
 }
+/// Whether it is a count, or an item to count.
+fn Project.counts_it(p: Project, id: str) -> bool { has_count(p.counts, id) || p.item(id).is_some() }
 fn Project.check_counts(p: Project) fails { BadProject } {
     for i in 0..p.counts.len() {
         let c = p.counts[i]
@@ -28,13 +36,21 @@ fn Project.check_counts(p: Project) fails { BadProject } {
 
 pub fn Player.count(r: Player, id: str) -> i64 {
     for t in r.tallies() { if t.id == id { return t.value } }
-    0
+    if !r.world.sacks.items.is_empty() { r.world.sacks.items[0].count(id).to_i64() } else { 0 }
 }
-fn Player.add(mut r: Player, id: str, by: i64) {
+fn Player.add(mut r: Player, p: Project, id: str, by: i64) {
+    if p.item(id) is .Some(t) { r.carry(p, t, by); return }
     if r.world.ids.lookup(id) is .Some(who) && r.world.tallies.row(who) is .Some(k) { r.world.tallies.items[k].set(r.world.tallies.items[k].value + by) }
 }
-fn Player.meets(r: Player, needs: [Need]) -> bool {
+fn Player.meets(r: Player, p: Project, needs: [Need]) -> bool {
     for n in needs {
+        if n.from is .Some(a) && n.until is .Some(b) {
+            let hour = r.world.now.hour
+            if if a <= b { hour < a || hour >= b } else { hour < a && hour >= b } { return false }
+            if n.count.is_empty() { continue }
+        }
+        if n.held && r.holding(p) != n.count { return false }
+        if n.room > 0 && p.item(n.count) is .Some(t) && r.world.sacks.items[0].room(t) < n.room { return false }
         let now = r.count(n.count)
         if n.least is .Some(a) && now < a { return false }
         if n.most is .Some(b) && now > b { return false }
@@ -46,6 +62,7 @@ fn Player.filled(r: Player, p: Project, text: str) -> str {
     let out = text.clone()
     if !text.contains("{") { return out }
     for t in r.tallies() { out = out.replace("{${t.id}}", "${t.value}") }
+    for t in p.items { if out.contains("{${t.id}}") { out = out.replace("{${t.id}}", "${r.count(t.id)}") } }
     if p.clock is .Some(c) { out = out.replace("{day}", "${r.world.now.day}").replace("{time}", c.face(r.world.now.hour)) }
     r.with_settings(p, move out)
 }

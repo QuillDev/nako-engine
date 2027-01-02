@@ -88,6 +88,7 @@ fn Player.timers(mut r: Player, p: Project, events: [Event], time: f32, dt: f32)
     false
 }
 fn Player.tick(mut r: Player, p: Project, dt: f32) {
+    if r.cross(p, dt) { return }
     let s = p.scenes[r.scene]
     if r.slide(s, dt) { r.place(p) }
     let still = r.is_still(s)
@@ -96,7 +97,7 @@ fn Player.tick(mut r: Player, p: Project, dt: f32) {
         let before = r.world.now
         let stopped = r.state < s.states.len() && s.states[r.state].stops_clock
         if r.world.pass(p, dt, stopped) { r.show_sprites(); r.dirty = true }
-        if r.sees_time(p, before) { r.dirty = true }
+        if r.sees_time(p, before) { r.dirty = true; if s.goes_by_hours() { r.place(p) } }
     }
     r.walk_first(p, dt)
     if r.tread(p, dt) { return }
@@ -113,7 +114,7 @@ fn Player.tick(mut r: Player, p: Project, dt: f32) {
 /// An idle scene can wait for input without sampling poses or submitting another frame.
 pub fn Player.active(r: Player, p: Project) -> bool {
     let s = p.scenes[r.scene]
-    if r.dirty || r.settling || r.playing.is_some() && (r.reaction.focus > 0.0 || r.reaction.swing != 0.0) { return true }
+    if r.dirty || r.settling || r.crossing.is_some() || r.playing.is_some() && (r.reaction.focus > 0.0 || r.reaction.swing != 0.0) { return true }
     if r.playing is .Some(a) && !a.finished && !(r.reduced && a.track.looping) { return true }
     if r.pointer.is_some() && r.capture.is_none() && r.pick(s, true) != r.hovered { return true }
     let stopped = r.state < s.states.len() && s.states[r.state].stops_clock
@@ -121,7 +122,7 @@ pub fn Player.active(r: Player, p: Project) -> bool {
     if r.looking() && !r.is_paused(s) && s.first_person() is .Some(f) && r.first_way(f).is_some() { return true }
     if !r.is_still(s) { for e in s.events { if e.on == .After && (r.age == 0.0 || e.seconds > r.age) { return true } } }
     for e in s.bindings(r.state) { if e.on == .After && (r.elapsed == 0.0 || e.seconds > r.elapsed) { return true } }
-    if !r.is_paused(s) && (r.strolling(s) || !r.reduced && r.rains(s)) || r.treading(s) || r.speaking(s) { return true }
+    if !r.is_paused(s) && (r.strolling(s) || !r.reduced && r.rains(s)) || r.treading(s) || r.speaking(p, s) { return true }
     for i in 0..r.places.len() {
         if r.places[i].entrance.is_some() { return true }
         if s.layers[i].drag is .Some(d) && d.return_y is .Some(y) && r.places[i].y != y && r.capture.is_none() { return true }

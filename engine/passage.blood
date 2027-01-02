@@ -1,0 +1,47 @@
+/// Scenes that give way to each other slowly.
+namespace engine
+
+/// Every scene fades into `color` within `out` seconds, stays so for `wait` and the next one comes up within `back`.
+@derive(Copy, std.Json)
+pub struct Passage { pub color: u32 = 0, pub out: f32 = 0.35, pub wait: f32 = 0.1, pub back: f32 = 0.45 }
+fn Passage.check(k: Passage) fails { BadProject } {
+    if !(k.out > 0.0 && k.wait >= 0.0 && k.back > 0.0) { fail problem("a passage needs seconds to fade in") }
+}
+/// On the way to another scene. `to` is what leads there, until it has happened.
+struct Crossing { to: Option<Event> = .None, time: f32 = 0.0 }
+
+/// Whether it leads to a scene, also to the one it is in.
+fn Player.leads_away(r: Player, p: Project, e: Event) -> bool {
+    if e.resume { r.in_slot(if e.slot > 0 { e.slot } else { r.newest() ?? 0 }).is_some() } else { p.scene(e.scene).is_some() }
+}
+/// While a scene fades out, people finish their step but nothing new can be done.
+fn Player.is_leaving(r: Player) -> bool { r.crossing is .Some(c) && c.to.is_some() }
+fn Player.set_out(mut r: Player, p: Project, k: Passage, e: Event) {
+    if r.is_leaving() { return }
+    // One that had not quite come up fades from there.
+    r.crossing = .Some(Crossing { to: .Some(e.clone()), time: k.out * (1.0 - std.f32.sqrt(1.0 - r.veil(p))) })
+    r.dirty = true
+}
+/// Returns whether the other scene came.
+fn Player.cross(mut r: Player, p: Project, dt: f32) -> bool {
+    let .Some(k) = p.passage else { return false }
+    let .Some(now) = move r.crossing.take() else { return false }
+    let Crossing { to, time } = now
+    time += dt
+    r.dirty = true
+    if time >= k.out && to is .Some(e) {
+        r.follow(p, e)
+        r.crossing = .Some(Crossing { time: k.out })
+        return true
+    }
+    if time < k.out + k.wait + k.back { r.crossing = .Some(Crossing { to: move to, time }) }
+    false
+}
+/// How much the passage hides, from 0 to 1. Light adds up, so it goes faster at first to look even.
+fn Player.veil(r: Player, p: Project) -> f32 {
+    let .Some(k) = p.passage else { return 0.0 }
+    let .Some(c) = r.crossing else { return 0.0 }
+    let clear = if c.to.is_some() { 1.0 - c.time / k.out } else { (c.time - k.out - k.wait) / k.back }
+    let kept = std.f32.clamp(clear, 0.0, 1.0)
+    1.0 - kept * kept
+}

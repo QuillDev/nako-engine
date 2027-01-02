@@ -55,6 +55,7 @@ fn signal(win: desktop.Window, e: input.Event, port: engine.Viewport) -> Option<
             let kind: engine.Phase = match phase { .Down => .Down, .Up => .Up, .Move | .Enter => .Move, .Leave => .Exit, .Cancel => .Cancel, _ => return .None }
             .Some(engine.Signal { phase: kind, x: (x.to_f32() - port.x) / port.scale, y: (y.to_f32() - port.y) / port.scale })
         }
+        .Scroll { dy, .. } => .Some(engine.Signal { phase: .Wheel, y: dy.to_f32() })
         .Key { phase, .. } => {
             if phase != .Down && phase != .Up { return .None }
             let key = if win.shift(e).is_some() { "Shift" } else if win.key(e) is .Some(k) { key_name(k) } else { std.text.from_scalar(win.shortcut(e)?) }

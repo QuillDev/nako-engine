@@ -20,6 +20,8 @@ pub struct Kept {
     pub flip: bool = false
     @std.Json(omit_empty) pub growth: Option<Growth> = .None
     @std.Json(omit_empty) pub count: Option<i64> = .None
+    /// What is in a bag.
+    @std.Json(omit_empty) pub sack: Option<Sack> = .None
 }
 
 /// Safe as a folder name on every system.
@@ -42,6 +44,7 @@ pub fn Player.save(r: Player, p: Project) -> Option<Save> {
         let one = Kept { id: w.names[who].clone() }
         let changed = false
         if w.tallies.row(who) is .Some(k) && w.tallies.items[k].value != start.tallies.items[k].value { one.count = .Some(w.tallies.items[k].value); changed = true }
+        if w.sacks.row(who) is .Some(k) && w.sacks.items[k] != start.sacks.items[k] { one.sack = .Some(w.sacks.items[k].clone()); changed = true }
         if w.footings.row(who) is .Some(k) && w.footings.items[k] != start.footings.items[k] { one.on = .Some(w.footings.items[k]); changed = true }
         if w.looks.row(who) is .Some(k) && (w.looks.items[k].x != start.looks.items[k].x || w.looks.items[k].y != start.looks.items[k].y) { one.spot = .Some(Point { x: w.looks.items[k].x, y: w.looks.items[k].y }); changed = true }
         if w.growths.row(who) is .Some(k) {
@@ -130,7 +133,10 @@ fn Player.resume(mut r: Player, p: Project, slot: u32 = 1) {
     if s.now is .Some(t) && p.clock.is_some() && t.day > 0 && is_hour(t.hour) { r.world.now = t }
     r.enter(p, n)
     for one in s.kept {
+        // What was a count in an older save may be an item now.
+        if one.count is .Some(v) && p.item(one.id).is_some() { r.add(p, one.id, v - r.count(one.id)) }
         let .Some(who) = r.world.ids.lookup(one.id) else { continue }
+        if one.sack is .Some(a) && p.bag(one.id) is .Some(b) { r.change_sack(one.id, b.refill(p, a)) }
         if one.count is .Some(v) && r.world.tallies.row(who) is .Some(k) { r.world.tallies.items[k].set(v) }
         let .Some(o) = r.world.origins.row(who) else { continue }
         let .Some(a) = p.drawing_of(r.world.origins.items[o]) else { continue }

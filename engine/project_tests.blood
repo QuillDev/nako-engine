@@ -198,3 +198,17 @@ test "use follows the nearest visible prompt, not one out of reach, behind a wal
     r.send(p, Signal { phase: .Tick, seconds: 0.5 })
     assert r.state == 1 && !r.layout.positions[2].visible && r.eye.eye() == at
 }
+
+test "text takes its own size, and each line keeps to its side of the layer" {
+    let p = Project.load("""
+    {"width":100,"height":60,"start":"a","font":{"image":"sheet","chars":"AB","columns":2,"w":10,"h":8,"advance":9},
+      "scenes":[{"id":"a","layers":[{"id":"count","text":"AB\\nB","x":10,"y":20,"w":40,"h":10,"size":0.5,"align":1,"pad":{"x":2,"y":0}}]}]}
+    """) ?? { assert false; return }
+    let b = Library {}
+    b.pictures.insert("sheet", Picture { slot: 7, w: 20, h: 8 })
+    b.bind(p, mut Uploads {}) ?? { assert false; return }
+    let f = b.frame(p, p.begin(), p.viewport(100, 60)) ?? { assert false; return }
+    let at = [std.simd.f32x4.to_array(a.rect) for a in f.images()]
+    assert at == [[39.0f32, 20.0, 5.0, 4.0], [43.5, 20.0, 5.0, 4.0], [43.5, 24.0, 5.0, 4.0]]
+    assert std.simd.f32x4.to_array(f.images()[1].uv) == [0.5, 0.0, 1.0, 1.0]
+}
