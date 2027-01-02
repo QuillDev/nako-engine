@@ -125,6 +125,7 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
         let k = f.detail.to_u64()
         if sheet.w != f.w.to_u64() * k * columns || sheet.h != f.h.to_u64() * k * rows { fail problem("wrong font sheet size") }
     }
+    for t in p.items { b.content(t.id, t.image, if p.font.is_some() { t.name } else { "" })? }
     for s in p.scenes {
         let cast: Option<Cast> = .None
         let grounds: Vec<Vec<Picture>> = []
@@ -133,6 +134,7 @@ pub fn Library.bind(mut b: Library, p: Project, mut data: Uploads) fails { BadPr
             b.content(l.id, l.image, l.text)?
             p.check_box(l.id, l.box)?
             if l.button is .Some(k) { p.check_box(l.id, k.near)? }
+            if l.pocket is .Some(k) { p.check_box(l.id, k.on)?; if k.shows == .Count { b.content(l.id, "", "0123456789")? } }
             if l.view is .Some(v) {
                 if v.first_person is .Some(f) && !f.sound.is_empty() && !b.sounds.contains(f.sound) { fail problem("${l.id}: unknown sound ${f.sound}") }
                 let one = b.cast(v)?

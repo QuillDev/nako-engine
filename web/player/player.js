@@ -185,6 +185,13 @@ async function play() {
       if (phase === 'Up' && event.pointerType !== 'mouse') send({phase:'Exit'})
     })
   }
+  // One notch of a wheel is 100 pixels or 3 lines. Pages around the game still scroll, and Ctrl still zooms.
+  const fills = e.nako_fills(at)
+  canvas.addEventListener('wheel', event => {
+    if (event.ctrlKey) return
+    if (fills) event.preventDefault()
+    send({phase:'Wheel', y:event.deltaY / (event.deltaMode ? 3 : 100)})
+  }, {passive:false})
   // Holding a finger down isn't a right click.
   canvas.addEventListener('contextmenu', event => { if (event.pointerType !== 'mouse') event.preventDefault() })
   const held = new Map()

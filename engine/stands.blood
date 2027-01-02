@@ -52,7 +52,7 @@ fn Scene.check_uses(s: Scene, v: View, p: Project) fails { BadProject } {
     for a in v.stands { for u in a.uses {
         p.check_door(s, u.scene, u.arrive)?
         if u.keys.is_empty() != u.by_itself || !u.scene.is_empty() && !(u.state.is_empty() && u.talk.is_empty()) || !u.clip.is_empty() && a.sprite.clip(u.clip).is_none() || !u.state.is_empty() && s.state(u.state).is_none() || !u.talk.is_empty() && s.talk(u.talk).is_none() { fail problem("${a.sprite.id}: invalid use") }
-        check_needs(p.counts, u.needs, a.sprite.id)?
+        p.check_needs(u.needs, a.sprite.id)?
         s.check_edits(u.set, p)?
     } }
 }
@@ -68,30 +68,84 @@ fn Sprite.is_busy(s: Sprite, a: SpriteNow) -> bool { !s.clips[s.clip(a.clip) ?? 
 fn Player.is_paused(r: Player, s: Scene) -> bool { r.state < s.states.len() && s.states[r.state].holds }
 /// Whether world time stands still. In a conversation drawings go on moving, so whoever talks can react.
 fn Player.is_still(r: Player, s: Scene) -> bool { r.talking.is_some() || r.is_paused(s) }
-/// The stand the followed one can use now with a key, and which use fits. What it faces is nearer than what is behind it.
-fn Player.usable(r: Player, v: View) -> Option<(u64, u64)> { r.reachable(v, false) }
-fn Player.reachable(r: Player, v: View, by_itself: bool) -> Option<(u64, u64)> {
-    let now = r.cast()
+/// The stand the followed one can use now with a key, and which use fits: what the mouse points at, or else what it faces.
+fn Player.usable(r: Player, p: Project, v: View) -> Option<(u64, u64)> {
     let who = v.stand(v.follow)?
+    let now = r.cast()[who].now
+    if v.stands[who].sprite.clips[v.stands[who].sprite.clip(now.clip) ?? 0].rests { return .None }
+    if r.aimed_at(p, v) is .Some(found) { return .Some(found) }
+    r.reachable(p, v, false)
+}
+/// What it faces is nearer than what is behind it.
+fn Player.reachable(r: Player, p: Project, v: View, by_itself: bool) -> Option<(u64, u64)> {
+    let who = v.stand(v.follow)?
+    let on = r.cast()[who].on
+    r.nearest(p, v, who, by_itself, [std.f32.MAX; 2], on.at.add(on.face.times(v.stands[who].ahead)))
+}
+/// The stand nearest to `from` with a use that fits, no farther from the followed one than `arm`. One at `over`, in the view's own pixels, comes before all others.
+fn Player.nearest(r: Player, p: Project, v: View, who: u64, by_itself: bool, over: [f32; 2], from: V3, arm: f32 = std.f32.MAX) -> Option<(u64, u64)> {
+    let now = r.cast()
     if v.stands[who].sprite.is_busy(now[who].now) { return .None }
-    let from = now[who].on.at.add(now[who].on.face.times(v.stands[who].ahead))
+    let feet = now[who].on.at
     let best: Option<(u64, u64)> = .None
     let least = std.f32.MAX
     for i in 0..v.stands.len() {
         let s = v.stands[i]
-        let far = std.f32.hypot(now[i].on.at.x - from.x, now[i].on.at.z - from.z)
-        if i == who || far > s.reach || far >= least || std.f32.abs(now[i].on.at.y - now[who].on.at.y) > v.stands[who].rise { continue }
+        if i == who || s.uses.is_empty() || std.f32.abs(now[i].on.at.y - feet.y) > v.stands[who].rise { continue }
+        let far = if over[0] < std.f32.MAX && r.covers(p, v, i, over) { 0.0 } else { std.f32.hypot(now[i].on.at.x - from.x, now[i].on.at.z - from.z) }
+        if far > s.reach || far >= least || std.f32.hypot(now[i].on.at.x - feet.x, now[i].on.at.z - feet.z) > arm { continue }
         for k in 0..s.uses.len() {
-            if s.uses[k].by_itself == by_itself && (s.uses[k].clip.is_empty() || s.uses[k].clip == now[i].now.clip) && r.meets(s.uses[k].needs) { best = .Some((i, k)); least = far; break }
+            if s.uses[k].by_itself == by_itself && (s.uses[k].clip.is_empty() || s.uses[k].clip == now[i].now.clip) && r.meets(p, s.uses[k].needs) { best = .Some((i, k)); least = far; break }
         }
     }
     best
 }
+/// Whether the drawing of somebody one walks around is at this point of the view.
+fn Player.covers(r: Player, p: Project, v: View, i: u64, at: [f32; 2]) -> bool {
+    let a = v.stands[i]
+    if a.radius == 0.0 { return false }
+    let s = p.scenes[r.scene]
+    for n in 0..s.layers.len() {
+        if s.layers[n].view.is_none() { continue }
+        let pos = r.layout.positions[n]
+        let camera = r.camera(s, n, v)
+        let feet = r.cast()[i].on.at
+        let (.Some((x, y)), .Some((_, top))) = (camera.project(feet, pos.w, pos.h), camera.project(feet.add(v3(0.0, a.tall / std.f32.max(std.f32.cos(v.pitch), 0.2), 0.0)), pos.w, pos.h)) else { return false }
+        return at[1] <= y && at[1] >= top && std.f32.abs(at[0] - x) < (y - top) * 0.25
+    }
+    false
+}
+/// Remember where the followed drawing stands while the mouse moves.
+fn Player.aim(mut r: Player, s: Scene) {
+    for l in s.layers { if l.view is .Some(v) && v.stand(v.follow) is .Some(i) && i < r.here.len() { r.aimed = .Some(r.cast()[i].on.at) } }
+}
+/// What the mouse points at within the view's `arm`, or the way it points when it is farther out. Once the followed drawing has walked that far without it, only what it faces counts.
+fn Player.aimed_at(r: Player, p: Project, v: View) -> Option<(u64, u64)> {
+    if v.arm <= 0.0 { return .None }
+    let (at, before, who) = (r.pointer?, r.aimed?, v.stand(v.follow)?)
+    let s = p.scenes[r.scene]
+    let feet = r.cast()[who].on.at
+    if feet.sub(before).length() > v.arm || r.pick(s, false).is_some() { return .None }
+    for n in 0..s.layers.len() {
+        if s.layers[n].view.is_none() { continue }
+        let pos = r.layout.positions[n]
+        let over = [at.x - pos.at.x, at.y - pos.at.y]
+        let ray = r.camera(s, n, v).ray(over[0], over[1], pos.w, pos.h)
+        if ray.dir.y > -0.01 { return .None }
+        let to = ray.from.add(ray.dir.times((feet.y - ray.from.y) / ray.dir.y))
+        let by = to.sub(feet)
+        // A finger only means what is right under it.
+        if r.touch || by.length() <= v.arm { return r.nearest(p, v, who, false, over, to, v.arm) }
+        for far in [v.arm, v.stands[who].ahead] { if r.nearest(p, v, who, false, over, feet.add(by.unit().times(far)), v.arm) is .Some(found) { return .Some(found) } }
+        return .None
+    }
+    .None
+}
 fn Use.event(u: Use) -> Event { Event { on: .KeyDown, set: u.set.clone(), state: u.state.clone(), talk: u.talk.clone(), scene: u.scene.clone(), arrive: u.arrive.clone() } }
-/// Do what happens by itself where the followed drawing has just come. Whether that led to another scene.
+/// Do what happens by itself where the followed drawing has just come. Whether that leads to another scene.
 fn Player.walk_into(mut r: Player, p: Project, v: View) -> bool {
     if r.is_still(p.scenes[r.scene]) { return false }
-    let found = r.reachable(v, true)
+    let found = r.reachable(p, v, true)
     if found == r.inside { return false }
     r.inside = found
     let .Some((i, k)) = found else { return false }
@@ -111,7 +165,7 @@ fn Player.arrive(mut r: Player, p: Project, to: Option<Arrival>) {
             r.put_stand(i, move next)
             r.gaze = a.at
         }
-        r.inside = r.reachable(v, true)
+        r.inside = r.reachable(p, v, true)
     }
 }
 fn Player.use_near(mut r: Player, p: Project, key: str) {
@@ -119,7 +173,8 @@ fn Player.use_near(mut r: Player, p: Project, key: str) {
     if r.is_still(s) { return }
     for l in s.layers {
         let .Some(v) = l.view else { continue }
-        let .Some((i, k)) = r.usable(v) else { continue }
+        // A finger has to be on it, or every tap on the world would do something.
+        let .Some((i, k)) = (if key == MOUSE && r.touch { r.aimed_at(p, v) } else { r.usable(p, v) }) else { continue }
         let u = v.stands[i].uses[k]
         if !u.keys.contains(key) { continue }
         r.apply(p, u.event())
@@ -140,7 +195,7 @@ fn Player.use_near(mut r: Player, p: Project, key: str) {
 /// Keep the prompt above the followed drawing, where it hides nothing it could use. Without anything to use it goes away.
 fn Player.point_out(mut r: Player, p: Project, at: u64, v: View) {
     let s = p.scenes[r.scene]
-    let found: Option<(u64, u64)> = if r.is_still(s) { .None } else { r.usable(v) }
+    let found: Option<(u64, u64)> = if r.is_still(s) { .None } else { r.usable(p, v) }
     let near: Option<u64> = if found is .Some((i, _)) { .Some(i) } else { .None }
     if near != r.near { r.near = near; r.dirty = true }
     r.light_buttons(s, v, found)
@@ -323,6 +378,7 @@ fn Player.tread(mut r: Player, p: Project, dt: f32) -> bool {
                 r.dirty = true
             }
         }
+        r.pin(scene)
         r.point_out(p, at, v)
         if r.walk_into(p, v) { return true }
     }

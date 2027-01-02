@@ -1,0 +1,175 @@
+/// What people carry: bags of slots with items in them, and the slot that is in hand.
+namespace engine
+
+/// A slot holds up to `most` of it. Needs, edits and text name it like a count, which is how many are in the first bag.
+@derive(std.Json)
+pub struct Item { pub id: str, pub name: str = "", pub image: str = "", pub most: u32 = 99 }
+/// The first `hand` slots can be held, one at a time. `start` fills the slots in order.
+@derive(std.Json)
+pub struct Bag { pub id: str, pub slots: u32, pub hand: u32 = 0, pub start: Vec<Stack> = [] }
+/// What is in one slot. Without an `item` it is empty.
+@derive(Eq, std.Json)
+pub struct Stack { @std.Json(omit_empty) pub item: str = "", pub n: u32 = 0 }
+/// A bag as it is now. `held` is the slot in hand.
+@derive(Eq, std.Json)
+pub struct Sack { pub stacks: Vec<Stack>, pub held: u32 = 0 }
+
+@derive(Copy, Eq, std.Json)
+pub enum Shown { Slot, Picture, Count, Name }
+/// A layer with one shows slot `at` of `bag`, from 1, or the one in hand at 0: its item's picture, name, or how many there are when that is more than one. Those hide while it is empty.
+/// A `Slot` wears the box `on` while it is in hand. Pressing it puts it in hand, or with `to` what is in it goes to that bag. With `to` naming its own bag, it changes places with what is in hand.
+@derive(std.Json)
+pub struct Pocket { pub bag: str, pub at: u32 = 0, pub shows: Shown = .Slot, pub on: str = "", pub to: str = "" }
+
+fn Project.item(p: Project, id: str) -> Option<view Item> {
+    for i in 0..p.items.len() { if p.items[i].id == id { return p.items.get_view(i) } }
+    .None
+}
+fn Project.bag(p: Project, id: str) -> Option<view Bag> {
+    for i in 0..p.bags.len() { if p.bags[i].id == id { return p.bags.get_view(i) } }
+    .None
+}
+fn Project.check_bags(p: Project) fails { BadProject } {
+    for i in 0..p.items.len() {
+        let t = p.items[i]
+        let twice = false
+        for o in p.items[0..i] { if o.id == t.id { twice = true } }
+        if t.id.is_empty() || t.id.contains("/") || t.most == 0 || twice || has_count(p.counts, t.id) { fail problem("invalid or duplicate item ${t.id}") }
+    }
+    if !p.items.is_empty() && p.bags.is_empty() { fail problem("items need a bag") }
+    for i in 0..p.bags.len() {
+        let b = p.bags[i]
+        let twice = false
+        for o in p.bags[0..i] { if o.id == b.id { twice = true } }
+        if b.id.is_empty() || b.id.contains("/") || b.slots == 0 || b.hand > b.slots || b.start.len() > b.slots.to_u64() || twice || has_count(p.counts, b.id) { fail problem("invalid or duplicate bag ${b.id}") }
+        for s in b.start { if !s.item.is_empty() && !(p.item(s.item) is .Some(t) && s.n > 0 && s.n <= t.most) { fail problem("${b.id}: cannot start with ${s.n} ${s.item}") } }
+    }
+}
+fn Project.check_pocket(p: Project, l: Layer, k: Pocket) fails { BadProject } {
+    let b = p.bag(k.bag) ?? fail problem("${l.id}: unknown bag ${k.bag}")
+    if k.at > b.slots || k.at == 0 && b.hand == 0 || !k.to.is_empty() && p.bag(k.to).is_none() { fail problem("${l.id}: invalid pocket") }
+    if k.shows == .Slot && (k.at == 0 || !l.has_size() || k.to.is_empty() && k.at > b.hand) { fail problem("${l.id}: a slot needs a size and something to do") }
+    if (k.shows == .Count || k.shows == .Name) && p.font.is_none() { fail problem("${l.id}: a pocket needs a font") }
+}
+
+fn Bag.sack(b: Bag) -> Sack {
+    let out = Sack { stacks: [s.clone() for s in b.start] }
+    while out.stacks.len() < b.slots.to_u64() { out.stacks.push(Stack {}) }
+    out
+}
+/// The bag with what was saved in it. Items that are gone leave their slot empty.
+fn Bag.refill(b: Bag, p: Project, old: Sack) -> Sack {
+    let out = Sack { stacks: [], held: if old.held < b.hand { old.held } else { 0 } }
+    for i in 0..b.slots.to_u64() {
+        out.stacks.push(if i < old.stacks.len() && p.item(old.stacks[i].item) is .Some(t) && old.stacks[i].n > 0 { Stack { item: t.id.clone(), n: std.num.min(old.stacks[i].n, t.most) } } else { Stack {} })
+    }
+    out
+}
+fn Sack.count(s: Sack, id: str) -> u32 {
+    let n = 0u32
+    for a in s.stacks { if a.item == id { n += a.n } }
+    n
+}
+/// How many more of it fit.
+fn Sack.room(s: Sack, t: Item) -> u32 {
+    let n = 0u32
+    for a in s.stacks { if a.item.is_empty() { n += t.most } else if a.item == t.id && a.n < t.most { n += t.most - a.n } }
+    n
+}
+/// Put `n` of it in, with the same first and then in empty slots. Returns how many didn't fit.
+fn Sack.put(mut s: Sack, t: Item, n: u32) -> u32 {
+    let left = n
+    for is_new in [false, true] {
+        for i in 0..s.stacks.len() {
+            if left == 0 { return 0 }
+            if is_new != s.stacks[i].item.is_empty() || !is_new && (s.stacks[i].item != t.id || s.stacks[i].n >= t.most) { continue }
+            let by = std.num.min(left, t.most - s.stacks[i].n)
+            s.stacks[i] = Stack { item: t.id.clone(), n: s.stacks[i].n + by }
+            left -= by
+        }
+    }
+    left
+}
+/// Take up to `n` of it out, from the slot in hand first and then from the last one.
+fn Sack.take(mut s: Sack, id: str, n: u32) {
+    let left = n
+    let order: Vec<u64> = [s.held.to_u64()]
+    let i = s.stacks.len()
+    while i > 0 { i -= 1; order.push(i) }
+    for i in order {
+        if left == 0 || i >= s.stacks.len() || s.stacks[i].item != id { continue }
+        let by = std.num.min(left, s.stacks[i].n)
+        left -= by
+        s.stacks[i] = if by == s.stacks[i].n { Stack {} } else { Stack { item: id.clone(), n: s.stacks[i].n - by } }
+    }
+}
+
+/// A bag as it is now.
+pub fn Player.sack(r: Player, id: str) -> Option<view Sack> {
+    let k = r.world.sacks.row(r.world.ids.lookup(id)?)?
+    r.world.sacks.items.get_view(k)
+}
+fn Player.change_sack(mut r: Player, id: str, move to: Sack) {
+    if r.world.ids.lookup(id) is .Some(who) && r.world.sacks.row(who) is .Some(k) { r.world.sacks.items[k] = move to }
+}
+/// The item in hand, or nothing with an empty one.
+pub fn Player.holding(r: Player, p: Project) -> str {
+    if p.bags.is_empty() || p.bags[0].hand == 0 { return "" }
+    if r.sack(p.bags[0].id) is .Some(s) { s.stacks[s.held].item.clone() } else { "" }
+}
+fn Player.carry(mut r: Player, p: Project, t: Item, by: i64) {
+    let .Some(now) = r.sack(p.bags[0].id) else { return }
+    let s = now.to_owned()
+    if by > 0 { let _ = s.put(t, by.to_u32()) } else { s.take(t.id, (0 - by).to_u32()) }
+    r.change_sack(p.bags[0].id, move s)
+}
+/// Hold slot `at`, from 1, or with 0 the one that is `by` further on. After the last comes the first.
+fn Player.hold(mut r: Player, p: Project, at: u32, by: i64) {
+    if p.bags.is_empty() || p.bags[0].hand == 0 { return }
+    let .Some(now) = r.sack(p.bags[0].id) else { return }
+    let s = now.to_owned()
+    let many = p.bags[0].hand.to_i64()
+    s.held = if at > 0 { std.num.min(at, p.bags[0].hand) - 1 } else { ((s.held.to_i64() + by % many + many) % many).to_u32() }
+    r.change_sack(p.bags[0].id, move s)
+}
+/// Do what pressing a slot does.
+fn Player.press_pocket(mut r: Player, p: Project, k: Pocket) {
+    if k.to.is_empty() { r.hold(p, k.at, 0); return }
+    let .Some(now) = r.sack(k.bag) else { return }
+    let s = now.to_owned()
+    let i = k.at.to_u64() - 1
+    let stack = s.stacks[i].clone()
+    if k.to == k.bag {
+        s.stacks[i] = s.stacks[s.held].clone()
+        s.stacks[s.held] = move stack
+    } else {
+        let (.Some(t), .Some(there)) = (p.item(stack.item), r.sack(k.to)) else { return }
+        let other = there.to_owned()
+        let left = other.put(t, stack.n)
+        s.stacks[i] = if left == 0 { Stack {} } else { Stack { item: stack.item.clone(), n: left } }
+        r.change_sack(k.to, move other)
+    }
+    r.change_sack(k.bag, move s)
+}
+/// Show what is in the slots, once it is known which layers show.
+fn Player.show_pockets(mut r: Player, p: Project, s: Scene) {
+    for i in 0..s.layers.len() {
+        let .Some(k) = s.layers[i].pocket else { continue }
+        let (box, image, text, shows) = match r.sack(k.bag) {
+            .Some(sack) => {
+                let at = if k.at == 0 { sack.held.to_u64() } else { k.at.to_u64() - 1 }
+                let here = sack.stacks[at]
+                let (image, name) = if p.item(here.item) is .Some(t) { (t.image.clone(), t.name.clone()) } else { ("", "") }
+                match k.shows {
+                    .Slot => (if at == sack.held.to_u64() && !k.on.is_empty() { k.on.clone() } else { s.layers[i].box.clone() }, "", "", true)
+                    .Picture => ("", move image, "", !here.item.is_empty())
+                    .Count => ("", "", "${here.n}", here.n > 1)
+                    .Name => ("", "", move name, !here.item.is_empty())
+                }
+            }
+            .None => ("", "", "", false)
+        }
+        match k.shows { .Slot => r.places[i].box = move box, .Picture => r.places[i].image = move image, .Count | .Name => r.places[i].text = move text }
+        if !shows { r.layout.positions[i].visible = false }
+    }
+}

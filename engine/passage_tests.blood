@@ -1,0 +1,81 @@
+namespace engine
+
+/// Two scenes with someone in each. A door a metre to the right leads from the first to the second, and o leads back.
+priv const APART: str = """
+{"width":100,"height":100,"start":"a","passage":{"color":16777215,"out":0.5,"wait":0.25,"back":0.5},"counts":[{"id":"steps"}],"scenes":[
+ {"id":"a","events":[{"on":"KeyDown","key":"c","set":[{"count":"steps","by":1}]}],"layers":[{"id":"w","screen":true,"w":100,"h":100,"view":{"world":{},"span":8,"follow":"me","stands":[ME,
+   {"at":{"x":1.5},"reach":0.5,"sprite":{"id":"door","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"stand","cells":[0]}]},"uses":[{"by_itself":true,"scene":"b","arrive":{"at":{"x":3}},"set":[{"count":"steps","by":10}]}]}]}}]},
+ {"id":"b","events":[{"on":"KeyDown","key":"o","scene":"a","arrive":{"at":{"x":-3}}},{"on":"KeyDown","key":"c","set":[{"count":"steps","by":1}]}],"layers":[{"id":"w","screen":true,"w":100,"h":100,"view":{"world":{},"span":8,"follow":"me","stands":[ME]}}]}]}
+"""
+priv const ME: str = "{\"sprite\":{\"id\":\"me\",\"image\":\"m\",\"columns\":1,\"w\":1,\"h\":1,\"clips\":[{\"id\":\"stand\",\"cells\":[0]}],\"walk\":{\"speed\":1,\"up\":{\"keys\":[\"w\"],\"clip\":\"stand\",\"stand\":\"stand\"},\"down\":{\"keys\":[\"s\"],\"clip\":\"stand\",\"stand\":\"stand\"},\"left\":{\"keys\":[\"a\"],\"clip\":\"stand\",\"stand\":\"stand\"},\"right\":{\"keys\":[\"d\"],\"clip\":\"stand\",\"stand\":\"stand\"}}}}"
+priv fn apart(text: str = APART) -> Option<(Project, Player)> {
+    let p = Project.load(text.replace("ME", ME)) ?? return .None
+    let r = p.begin()
+    for _ in 0..2u64 { r.floors.push(Solid.new([Tri { a: v3(-9.0, 0.0, -9.0), b: v3(-9.0, 0.0, 9.0), c: v3(9.0, 0.0, 9.0) }, Tri { a: v3(-9.0, 0.0, -9.0), b: v3(9.0, 0.0, 9.0), c: v3(9.0, 0.0, -9.0) }], Aabb { min: v3(-9.0, 0.0, -9.0), max: v3(9.0, 0.0, 9.0) })) }
+    .Some((move p, move r))
+}
+priv fn rest(mut r: Player, p: Project, seconds: f32) { r.send(p, Signal { phase: .Tick, seconds }) }
+priv fn push_key(mut r: Player, p: Project, key: str) { r.send(p, Signal { phase: .KeyDown, key: key.clone() }) }
+
+test "someone walks on while a door's scene fades out, and comes out once behind it while the next one fades in" {
+    let .Some((p, r)) = apart() else { assert false; return }
+    push_key(mut r, p, "d")
+    rest(mut r, p, 0.5)
+    assert r.scene == 0 && r.veil(p) == 0.0
+    // It reaches 0.45 metres ahead, so the door leads on from 0.55 metres.
+    rest(mut r, p, 0.4)
+    let (x, dark) = (r.cast()[0].on.at.x, r.veil(p))
+    assert r.scene == 0 && x > 0.85 && dark > 0.5 && dark < 1.0
+    push_key(mut r, p, "c")
+    assert r.count("steps") == 0
+    rest(mut r, p, 0.2)
+    assert r.scene == 1 && r.count("steps") == 10 && r.veil(p) == 1.0 && r.cast()[0].on.at.x > 2.99
+    push_key(mut r, p, "o")
+    r.send(p, Signal { phase: .KeyUp, key: "d" })
+    rest(mut r, p, 1.5)
+    r.dirty = false
+    rest(mut r, p, 0.1)
+    assert r.scene == 0 && r.veil(p) == 0.0 && !r.active(p)
+}
+
+test "what would lead elsewhere while a scene fades out comes too late" {
+    let .Some((p, r)) = apart(APART.replace("[{\"on\":\"KeyDown\",\"key\":\"c\"", "[{\"on\":\"After\",\"seconds\":0.8,\"scene\":\"a\"},{\"on\":\"KeyDown\",\"key\":\"c\"")) else { assert false; return }
+    push_key(mut r, p, "d")
+    rest(mut r, p, 1.1)
+    assert r.scene == 1
+}
+
+test "once a scene is on its way up it takes keys again, and turning back fades from as dark as it is" {
+    let .Some((p, r)) = apart() else { assert false; return }
+    push_key(mut r, p, "d")
+    rest(mut r, p, 1.6)
+    r.send(p, Signal { phase: .KeyUp, key: "d" })
+    let dark = r.veil(p)
+    assert r.scene == 1 && dark > 0.1 && dark < 1.0 && r.active(p)
+    push_key(mut r, p, "c")
+    assert r.count("steps") == 11
+    push_key(mut r, p, "o")
+    assert std.f32.abs(r.veil(p) - dark) < 0.001
+}
+
+test "halfway through, the color lies over everything in the window" {
+    let p = Project.load("""
+    {"width":100,"height":60,"start":"a","passage":{"color":16711680,"out":1,"wait":0,"back":1},"boxes":[{"id":"plain","fill":255}],"scenes":[
+      {"id":"a","layers":[{"id":"button","w":30,"h":10,"box":"plain"}],"events":[{"on":"KeyDown","key":"o","scene":"b"}]},{"id":"b","layers":[]}]}
+    """) ?? { assert false; return }
+    let b = Library {}
+    b.bind(p, mut Uploads {}) ?? { assert false; return }
+    let r = p.begin()
+    push_key(mut r, p, "o")
+    rest(mut r, p, 0.5)
+    let f = b.frame(p, r, p.viewport(300, 120)) ?? { assert false; return }
+    let over = f.quads()[f.quads().len() - 1]
+    let fill = std.simd.f32x4.to_array(over.fill.to_f32())
+    assert f.quads().len() == 2 && std.simd.f32x4.to_array(over.rect) == [0.0, 0.0, 300.0, 120.0]
+    assert fill[3] > 0.5 && fill[3] < 0.9 && fill[0] == fill[3] && fill[1] == 0.0
+}
+
+test "a passage that takes no time is refused" {
+    let _ = Project.load(APART.replace("ME", ME).replace("\"back\":0.5", "\"back\":0")) catch { BadProject { why } => { assert why.contains("passage"); return } }
+    assert false
+}

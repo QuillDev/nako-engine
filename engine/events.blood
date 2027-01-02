@@ -2,9 +2,10 @@
 namespace engine
 
 @derive(Copy, Eq, std.Json)
-pub enum Phase { Look, Move, Down, Up, Exit, Cancel, KeyDown, KeyUp, Tick }
+pub enum Phase { Look, Move, Down, Up, Exit, Cancel, KeyDown, KeyUp, Wheel, Tick }
 @derive(std.Json)
 pub struct Signal {
+    /// For `Wheel`, `y` is how many steps it turned towards you. Events and uses see the keys `WheelDown` and `WheelUp`.
     pub phase: Phase, pub x: f32 = 0.0, pub y: f32 = 0.0, pub seconds: f32 = 0.0, pub key: str = ""
     /// Whether a finger did it rather than a mouse, and which one. Several can be down at once.
     pub touch: bool = false, pub finger: i64 = 0
@@ -35,11 +36,11 @@ pub struct Player {
     /// Keys down now, oldest first. They stay held through a scene change.
     held: Vec<str> = []
     first: Option<u64> = .None, pub eye: Camera = Camera {}, distance: f32 = 0.0, focused: Option<u64> = .None
-    world: Entities = Entities {}
+    world: Entities = Entities {}, crossing: Option<Crossing> = .None
     /// The entities of this scene's view, in its order.
     here: Vec<u64> = []
-    /// The one of them the followed drawing can use now, and where it is among what happens by itself.
-    near: Option<u64> = .None, inside: Option<(u64, u64)> = .None
+    /// The one of them the followed drawing can use now, where it stood when the mouse last moved, and where it is among what happens by itself.
+    near: Option<u64> = .None, aimed: Option<V3> = .None, inside: Option<(u64, u64)> = .None
     /// The entities of each layer's sprites. `places` shows a copy of how they look.
     flat: Vec<Vec<u64>> = [], gaze: V3 = V3 {}
     /// The solid ground of each scene. `Library.begin` fills it.
@@ -60,7 +61,7 @@ pub struct Player {
     /// The size of the window, in the project's pixels.
     room: Point = Point {}
     /// Which hand is in use and the fingers pressing, walking and turning.
-    touch: bool = false, finger: Option<i64> = .None, lean: Option<Lean> = .None, swipe: Option<Swipe> = .None
+    touch: bool = false, finger: Option<i64> = .None, wheel: f32 = 0.0, lean: Option<Lean> = .None, swipe: Option<Swipe> = .None
 }
 
 pub fn Project.begin(p: Project, reduced: bool = false) -> Player {
@@ -108,11 +109,11 @@ fn Player.place(mut r: Player, p: Project) {
     for i in 0..s.layers.len() {
         let l = s.layers[i]
         let under = if s.layer(l.parent) is .Some(j) { r.layout.positions[j].visible } else { true }
-        if !under || !r.meets(l.needs) || l.saved && r.newest().is_none() || l.slot > 0 && r.in_slot(l.slot).is_none() { r.layout.positions[i].visible = false }
+        if !under || !r.meets(p, l.needs) || l.saved && r.newest().is_none() || l.slot > 0 && r.in_slot(l.slot).is_none() { r.layout.positions[i].visible = false }
     }
     if r.first is .Some(view_at) && s.layers[view_at].view is .Some(v) {
         if !r.looking() || r.is_paused(s) { r.swipe = .None; r.lean = .None }
-        r.focused = r.in_sight(s)
+        r.focused = r.in_sight(p, s)
         for i in 0..s.layers.len() {
             let l = s.layers[i]
             if l.focus.is_some() && r.focused != .Some(i) || s.layer(l.parent) is .Some(j) && !r.layout.positions[j].visible { r.layout.positions[i].visible = false }
@@ -123,6 +124,8 @@ fn Player.place(mut r: Player, p: Project) {
     let i = s.layers.len()
     while i > 0 { i -= 1; if !s.layers[i].around.is_empty() { r.layout.wrap(s, i) } }
     r.place_knob(s)
+    r.pin(s)
+    r.show_pockets(p, s)
     r.dirty = true
 }
 const MOST_SOUNDS: u64 = 8
@@ -141,7 +144,8 @@ fn Player.edit(mut r: Player, p: Project, edits: [Edit]) {
         if e.reset { r.tuned.clear(); r.retuned = true; r.dirty = true }
         if !e.copy.is_empty() { r.copies = .Some(r.filled(p, e.copy)) }
         if e.until.is_some() || e.save || e.reset || !e.copy.is_empty() { continue }
-        if !e.count.is_empty() { r.add(e.count, e.by); continue }
+        if e.hold > 0 || e.hold_by != 0 { r.hold(p, e.hold, e.hold_by); continue }
+        if !e.count.is_empty() { r.add(p, e.count, e.by); continue }
         if !e.clip.is_empty() || !e.stage.is_empty() {
             let .Some(who) = r.world.ids.lookup(s.name_of(e.id)) else { continue }
             if e.stage.is_empty() { if r.world.looks.row(who) is .Some(k) { r.world.looks.items[k].show(e.clip, r.world.looks.items[k].flip) } }
@@ -166,6 +170,9 @@ fn Player.edit(mut r: Player, p: Project, edits: [Edit]) {
     }
 }
 fn Player.apply(mut r: Player, p: Project, e: Event) {
+    if p.passage is .Some(k) && r.leads_away(p, e) { r.set_out(p, k, e) } else { r.follow(p, e) }
+}
+fn Player.follow(mut r: Player, p: Project, e: Event) {
     if e.resume {
         let slot = if e.slot > 0 { e.slot } else { r.newest() ?? 0 }
         if r.in_slot(slot).is_some() { r.edit(p, e.set); r.resume(p, slot) }
@@ -175,6 +182,8 @@ fn Player.apply(mut r: Player, p: Project, e: Event) {
     if !e.talk.is_empty() && r.talking.is_none() { r.before = r.save(p) }
     r.edit(p, e.set)
     if p.scene(e.scene) is .Some(n) { r.enter(p, n); r.arrive(p, e.arrive); r.place(p); return }
+    // The camera follows to another place in the same scene.
+    if e.arrive.is_some() { let gaze = r.gaze; r.arrive(p, e.arrive); r.gaze = gaze }
     r.enter_state(p, e.state)
     if !e.talk.is_empty() { r.start_talk(p, e.talk) }
     r.place(p)
@@ -232,7 +241,7 @@ fn Player.pick(r: Player, s: Scene, hover: bool) -> Option<u64> {
         i -= 1
         if !r.over(s, i) { continue }
         let l = s.layers[i]
-        if !hover && (l.drag.is_some() || l.slider.is_some() || l.stick.is_some() || l.button.is_some()) { return .Some(i) }
+        if !hover && (l.drag.is_some() || l.slider.is_some() || l.stick.is_some() || l.button.is_some() || l.pocket is .Some(k) && k.shows == .Slot) { return .Some(i) }
         for on in if hover { [Trigger.Hover, Trigger.Leave] } else { [Trigger.Press, Trigger.Click] } {
             if binding(own, on, l.id, "").is_some() || binding(s.events, on, l.id, "").is_some() { return .Some(i) }
         }
@@ -302,9 +311,11 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
     match input.phase {
         .Look => { r.turn(p, input.x, input.y); return }
         .Tick => { r.advance(p, input.seconds); return }
+        .Wheel => { r.roll(p, input.y); return }
         .KeyDown | .KeyUp => {
             let fresh = input.phase == .KeyDown && !r.held.contains(input.key)
             if input.phase == .KeyUp { r.held.retain { k => k != input.key } } else if !r.held.contains(input.key) { r.held.push(input.key.clone()) }
+            if r.is_leaving() { return }
             if r.talking.is_some() { if fresh { r.talk_key(p, input.key) }; return }
             // A key that repeats while it is held down counts once.
             if input.phase == .KeyDown && !fresh { return }
@@ -323,9 +334,11 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
         _ => {
             if r.is_taken(input) { return }
             r.pointer = .Some(at)
+            if input.phase != .Up { r.aim(s) }
             if input.phase == .Down { r.finger = .Some(input.finger) } else if input.phase == .Up { r.finger = .None }
         }
     }
+    if r.is_leaving() { return }
     if r.talking.is_some() { r.talk_pointer(p, input.phase == .Down); return }
     if input.phase == .Down {
         r.capture = .None
@@ -334,10 +347,11 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
                 for phase in [Phase.KeyDown, Phase.KeyUp] { r.send(p, Signal { phase, key: b.key.clone() }) }
                 return
             }
+            if s.layers[i].pocket is .Some(k) { r.press_pocket(p, k); r.place(p); return }
             r.capture = .Some(Grab { layer: i, start: at, origin: Point { x: r.places[i].x, y: r.places[i].y } })
             r.tune(s, i, at.x)
             let _ = r.fire(p, .Press, s.layers[i].id)
-        } else { let _ = r.fire(p, .Press) }
+        } else if !r.fire(p, .Press) { r.use_near(p, MOUSE) }
     } else if r.capture.is_some() {
         r.drag(p, at)
         if input.phase == .Up && r.capture.take() is .Some(c) {
@@ -347,4 +361,15 @@ pub fn Player.send(mut r: Player, p: Project, input: Signal) {
             else if r.over(s, c.layer) { let _ = r.fire(p, .Click, id) }
         }
     } else if input.phase == .Move { r.hover(p) }
+}
+/// The key that a use names to happen on a press on the world.
+const MOUSE: str = "Mouse"
+/// Turn steps of a wheel, or the small ones of a touchpad, into keys.
+fn Player.roll(mut r: Player, p: Project, by: f32) {
+    r.wheel += by
+    let far = std.f32.abs(r.wheel)
+    if far < 0.5 { return }
+    let key = if r.wheel > 0.0 { "WheelDown" } else { "WheelUp" }
+    r.wheel = 0.0
+    for _ in 0..std.f32.clamp(std.f32.round(far), 1.0, 4.0).to_u64() { for phase in [Phase.KeyDown, Phase.KeyUp] { r.send(p, Signal { phase, key: key.clone() }) } }
 }

@@ -116,7 +116,15 @@ In a `view`, `stands` puts flat drawings upright in the 3D world. They walk on i
 
 A use with a `scene` is a door. It can also say where to `arrive:{at,face,clip,flip}`. Without that, one stands where one was last. Events with a `scene` take `arrive` too. A use with `by_itself:true` needs no key and happens as soon as the followed drawing comes within reach, like a road that leads out of sight. It doesn't happen again before one has left it, so the way back can be right where one arrives.
 
+Without a `scene`, `arrive` only moves the one who uses it, such as onto a bench. In a clip with `rests:true` a drawing uses nothing else until it walks again, so a bench and a chair need no state of their own.
+
+By default the followed drawing uses what it faces. Give the view an `arm` in metres and the mouse chooses instead: what it points at within that distance, or farther out, whatever lies that way. What is faced still counts when there is nothing there, and once one has walked that far from where the mouse last moved. Put `Mouse` in a use's `keys` to use it with a press on the world. A finger only uses what it lands on.
+
 `counts` are whole numbers kept through every scene. Edits add to them with `count` and `by`, `needs` tests them, `{id}` in text shows one and `meter` fills a picture by it. See [Count and Need](engine/counts.blood).
+
+To carry things, list `items:[{id,name,image,most}]` and `bags:[{id,slots,hand,start:[{item,n}]}]`. The first `hand` slots of the first bag can be held, one at a time. Needs, edits and text name an item like a count, which is how many are in the first bag. A need with `held:true` wants it in hand, `room` wants space for that many, and `from` and `until` are the hours a shop is open. What doesn't fit in the bag is lost, so ask for `room` first. An edit with `hold` takes the slot with that number in hand, and `hold_by` goes that many further and around. See [Item, Bag and Pocket](engine/bags.blood).
+
+A layer with `pocket:{bag,at,shows}` shows a slot, from 1, or the one in hand at 0. `shows` is `Slot`, `Picture`, `Count` or `Name`. Pressing a `Slot` holds it, and `on` is the box it wears then. With `to` naming another bag, like a chest, what is in it goes there. With `to` naming its own bag, it changes places with what is in hand.
 
 `talks` are conversations with lines that type out, and choices that change counts or lead to another talk. `talk_box` names the layers, buttons, keys and voices they use. Its highlights (`over` and `on`) name boxes for layers that have a `box`, and images otherwise. A key or button that does `Leave` lets the player back out at any point. A choice with a `state` ends the talk and puts the scene in that state. See [Talk and TalkBox](engine/talk.blood).
 
@@ -125,6 +133,8 @@ A use with a `scene` is a door. It can also say where to `arrive:{at,face,clip,f
 ## World time and saves
 
 Every sprite, standing drawing and count is an entity that lasts for the whole run, so a scene is as it was left when someone comes back. Give a drawing `stages:[{id,clip,seconds,next}]` for anything that changes over time, such as a plant or a lamp. It starts in the first, and an edit with `stage` moves it to another. A clip with a `model` shows that 3D model instead of its cells, with its own light and shadow, so a plant can grow as drawings and ripen into a model. The drawing's `turn` is how many degrees such models turn. The model needs no joints, and nobody stands on it or bumps into it beyond the drawing's `radius`. Stages run on world time, also in scenes nobody is in. World time stops during a conversation and in a state with `holds:true`.
+
+What is in each bag and which slot is in hand are saved too. When a count becomes an item, an older save puts that many in the first bag.
 
 To save, give the project a `save` folder name and put `saves:true` on the scenes to save in. An event with `resume:true` goes on from the saved game, and a layer with `saved:true` only shows while there is one. A save holds only positions, clips, stages and counts that changed, by id, so art and text can change under it. Layers, 3D model animation and the conversation log aren't saved. Renaming a scene, drawing or count loses what was saved for it.
 
@@ -158,6 +168,8 @@ Without more, a project keeps its shape and a window of another shape gets bars.
 
 On a phone held upright a wide project gets tiny. Give it `small:{w,h,least}`. Where one of its pixels would be smaller than `least` of the page's, they get larger, as long as `w` by `h` of them still fit. With `{"w":720,"h":720,"least":0.65}` a 1280 by 720 project shows as 720 by about 1600 on such a phone. Layers give up what is missing in the same shares in which they take extra room, or as `shrink:{x,y}` says, from 0 to 1. Keep menus within `w`, and let wide panels shrink. Talk text wraps to the width its layer has then.
 
+For a map, put a layer with `pin:{stand,left,top,right,bottom}` in the layer with its picture. It stays where that drawing stands. The four numbers are the metres of the world at the edges of the picture.
+
 A layer with a size and a `stick:{base,knob,reach,dead}` is a thumbstick for touch screens. A finger that lands on it walks whoever the `walk` keys do, whichever way it is from the middle of `base`. `base` and `knob` name the layers that show it, where you put them. The knob follows the finger up to `reach` pixels, and walking starts `dead` of the way there, from 0 to 1. Make the layer somewhat larger than `base`, so a thumb needn't be exact. Another finger can press other things meanwhile. It only shows to fingers, never to a mouse.
 
 In `first_person`, push the stick up to walk where you face. Drag with another finger to turn at the view’s `sensitivity` per project pixel. Start the drag away from buttons and other interactive layers. A `Press` without a target uses the background instead of letting a drag turn the view.
@@ -182,10 +194,14 @@ Text shows a setting where it has its name, as in `{ShadowDark}`. An edit with `
 
 The first `states` entry runs its `set` on arrival. An event applies `set` edits in order, then enters `state` (preserve layers and playback) or `scene` (fresh layers and clocks). Only explicit links change scenes. Edits name a layer by `id`; missing fields stay unchanged. Use `x,y` to place or `dx,dy` to move, `text` for dialogue, `image` to swap assets, `box` to restyle a panel, `visible` to reveal a group, `play` to start an animation. Local bindings take priority over scene bindings. For the same input and target the first matching binding wins.
 
+Scenes change at once unless the project has a `passage:{color,out,wait,back}`. Then every one fades into `color` within `out` seconds, stays so for `wait` and the next comes up within `back`. Whoever walks out keeps walking meanwhile, and nothing else can be done until the other scene is there.
+
 In any `set`, `{"sound":"sound.ui.click","loud":0.6}` plays a registered sound once in both ears, even if the event changes scenes. `loud` ranges from 0 (silent) to 1 (default). Give the edit an `id` to change a layer at the same time, for example `{"id":"status","text":"Ready","sound":"sound.ui.ready"}`. The player queues up to eight sounds between audio updates, including talk voices.
 
 `Down` sends `Press` to the top interactive target or an untargeted background binding. `Up` on the same target sends `Click` unless dragged. `Move` updates `Hover` and `Leave`. Hits default to the layer bounds or use local rectangles in `hit`, with optional `ellipse:true`. A `drag` specifies left/top/right/bottom limits on the layer origin. `Drag` fires when movement first passes `threshold`, `Drop` on release. For a positive `loop_area` in square pixels, `Cross` fires once when the path encloses enough area and returns within `closure` times its length of the start. `Loop` overrides `Drop` on that release. `Exit` clears uncaptured pointers; `Cancel` also abandons capture.
 
 `KeyDown` and `KeyUp` match `key`. A key binding with a `target` only applies while that layer is visible and enabled. List several bindings for one key in preference order to skip unavailable choices, or put an untargeted fallback last. When a targeted key enters a state, a resting pointer won't change the selection until it moves again.
+
+The mouse wheel is a key as well: `WheelUp` and `WheelDown`, once for each notch.
 
 `Tick` advances `seconds` (up to 60 per input). `After` fires once after `seconds` from state or scene entry. `Hover` can wait until a minimum state age in seconds. `Finish` fires once at the end of non-looping playback. An idle player sleeps until the next input.

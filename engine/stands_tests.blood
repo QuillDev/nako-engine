@@ -120,3 +120,85 @@ test "a clip shows its model with a shadow in place of a drawing, and gives way 
 test "a clip with a model nobody loaded is refused" { assert growing("n").is_none() }
 
 test "a clip with a model that has joints is refused" { assert growing("m", move .Some(Rig { nodes: [], joints: [], bones: Map.new<str, u64>() })).is_none() && growing().is_some() }
+
+/// Two plants a metre apart on the left and a bench on the right that one can sit on, seen from straight above and a little to the front. One metre is ten pixels.
+priv fn garden(arm: str = "1.75") -> Option<(Project, Player)> {
+    let text = """
+{"width":100,"height":100,"start":"a","scenes":[{"id":"a","layers":[{"id":"w","screen":true,"w":100,"h":100,"view":{"world":{},"span":10,"pitch":1.2,"follow":"me","arm":ARM,"stands":[
+ {"ahead":0.75,"sprite":{"id":"me","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"stand","cells":[0]},{"id":"sit","cells":[0],"rests":true}],
+  "walk":{"speed":1,"up":{"keys":["w"],"clip":"stand","stand":"stand"},"down":{"keys":["s"],"clip":"stand","stand":"stand"},"left":{"keys":["a"],"clip":"stand","stand":"stand"},"right":{"keys":["d"],"clip":"stand","stand":"stand"}}}},
+ {"at":{"x":-1},"reach":0.7,"sprite":{"id":"near","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"ripe","cells":[0]},{"id":"bare","cells":[0]}]},"uses":[{"keys":["e","Mouse"],"clip":"ripe","set":[{"id":"near","clip":"bare"}]}]},
+ {"at":{"z":1},"reach":0.7,"sprite":{"id":"faced","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"ripe","cells":[0]},{"id":"bare","cells":[0]}]},"uses":[{"keys":["e","Mouse"],"clip":"ripe","set":[{"id":"faced","clip":"bare"}]}]},
+ {"at":{"x":-3},"reach":0.7,"sprite":{"id":"far","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"ripe","cells":[0]},{"id":"bare","cells":[0]}]},"uses":[{"keys":["e","Mouse"],"clip":"ripe","set":[{"id":"far","clip":"bare"}]}]},
+ {"at":{"x":1.5},"reach":0.7,"sprite":{"id":"bench","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"still","cells":[0]}]},"uses":[{"keys":["f"],"arrive":{"at":{"x":1.5,"z":0.5},"clip":"sit"}}]}]}},
+ {"id":"button","screen":true,"x":38,"y":48,"w":4,"h":4,"visible":false,"button":{"key":"x"}},
+ {"id":"map","screen":true,"x":60,"y":60,"w":20,"h":40},{"id":"dot","parent":"map","w":2,"h":2,"pin":{"stand":"me","left":-10,"right":10,"top":-10,"bottom":10}}]}]}
+"""
+    let p = Project.load(text.replace("ARM", arm)) ?? return .None
+    let r = p.begin()
+    r.floors = [Solid.new([Tri { a: v3(-9.0, 0.0, -9.0), b: v3(-9.0, 0.0, 9.0), c: v3(9.0, 0.0, 9.0) }, Tri { a: v3(-9.0, 0.0, -9.0), b: v3(9.0, 0.0, 9.0), c: v3(9.0, 0.0, -9.0) }], Aabb { min: v3(-9.0, 0.0, -9.0), max: v3(9.0, 0.0, 9.0) })]
+    .Some((move p, move r))
+}
+priv fn picked(r: Player) -> [bool; 3] { let all = r.cast(); [all[1].now.clip == "bare", all[2].now.clip == "bare", all[3].now.clip == "bare"] }
+
+test "the mouse picks what is used, farther than an arm only the way it points, and what is faced when nothing is there" {
+    for (x, y, touch, want) in [(40.0f32, 50.0f32, false, [true, false, false]), (20.0, 50.0, false, [true, false, false]), (50.0, 10.0, false, [false, true, false]), (40.0, 50.0, true, [true, false, false]), (20.0, 50.0, true, [false; 3])] {
+        let .Some((p, r)) = garden() else { assert false; return }
+        r.send(p, Signal { phase: .Down, x, y, touch })
+        assert picked(r) == want
+    }
+    // An arm is longer than what is faced.
+    let .Some((p, r)) = garden() else { assert false; return }
+    r.send(p, Signal { phase: .Move, x: 80.0, y: 50.0 })
+    r.send(p, Signal { phase: .KeyDown, key: "f" })
+    assert r.cast()[0].now.clip == "sit"
+    // Without an arm the mouse only presses.
+    let .Some((p, r)) = garden("0") else { assert false; return }
+    r.send(p, Signal { phase: .Down, x: 40.0, y: 50.0 })
+    assert picked(r) == [false, true, false]
+}
+
+test "a mouse left behind no longer picks, and one over a button presses only that" {
+    let .Some((p, r)) = garden() else { assert false; return }
+    r.send(p, Signal { phase: .Move, x: 40.0, y: 50.0 })
+    r.send(p, Signal { phase: .KeyDown, key: "e" })
+    assert picked(r) == [true, false, false]
+    let .Some((q, s)) = garden() else { assert false; return }
+    s.places[1].visible = true
+    s.place(q)
+    s.send(q, Signal { phase: .Down, x: 40.0, y: 50.0 })
+    assert picked(s) == [false; 3]
+    let .Some((w, t)) = garden() else { assert false; return }
+    // The camera follows, so the mouse points just as far to the left of someone two metres on.
+    t.send(w, Signal { phase: .Move, x: 40.0, y: 50.0 })
+    t.send(w, Signal { phase: .KeyDown, key: "a" })
+    t.send(w, Signal { phase: .Tick, seconds: 1.9 })
+    assert t.aimed_at(w, w.scenes[0].layers[0].view ?? { assert false; return }).is_none()
+}
+
+test "someone sits down where they are, offers nothing more, and walking on gets them up" {
+    let .Some((p, r)) = garden() else { assert false; return }
+    r.send(p, Signal { phase: .KeyDown, key: "d" })
+    r.send(p, Signal { phase: .Tick, seconds: 0.5 })
+    r.send(p, Signal { phase: .KeyUp, key: "d" })
+    r.send(p, Signal { phase: .KeyDown, key: "f" })
+    r.send(p, Signal { phase: .Tick, seconds: 0.5 })
+    assert r.cast()[0].now.clip == "sit" && r.cast()[0].on.at.x == 1.5 && r.near.is_none()
+    // A plant is within reach of the mouse from there.
+    r.send(p, Signal { phase: .Down, x: 35.0, y: 55.0 })
+    r.send(p, Signal { phase: .Up, x: 35.0, y: 55.0 })
+    assert picked(r) == [false; 3]
+    r.send(p, Signal { phase: .KeyDown, key: "s" })
+    r.send(p, Signal { phase: .Tick, seconds: 0.1 })
+    assert r.cast()[0].now.clip == "stand"
+}
+
+test "a pin follows someone over the map" {
+    let .Some((p, r)) = garden() else { assert false; return }
+    assert r.layout.positions[3].at == (Point { x: 69.0, y: 79.0 })
+    r.send(p, Signal { phase: .KeyDown, key: "w" })
+    r.send(p, Signal { phase: .Tick, seconds: 4.0 })
+    let at = r.layout.positions[3].at
+    // Four of the map's twenty metres, which is forty pixels high.
+    assert at.x == 69.0 && std.f32.abs(at.y - 71.0) < 0.1
+}

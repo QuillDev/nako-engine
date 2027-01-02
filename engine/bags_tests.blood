@@ -1,0 +1,144 @@
+namespace engine
+
+/// Someone beside a patch that a hoe digs and a seed sows, with two slots to hold, one more in the bag and a chest. Keys 1 and 2 and the wheel change hands, g gives four seeds.
+priv const CARRIED: str = """
+{"width":100,"height":100,"start":"a","save":"bags","clock":{"seconds":24},"font":{"image":"f","chars":" 0123456789:amphoe","columns":4,"w":4,"h":8,"advance":4},"boxes":[{"id":"cell"},{"id":"lit"}],
+ "items":[{"id":"hoe","name":"hoe","image":"hoe","most":1},{"id":"seed","name":"seed","image":"seed","most":5}],
+ "bags":[{"id":"bag","slots":3,"hand":2,"start":[{"item":"hoe","n":1},{"item":"seed","n":3}]},{"id":"chest","slots":1}],
+ "scenes":[{"id":"a","saves":true,"events":[{"on":"KeyDown","key":"1","set":[{"hold":1}]},{"on":"KeyDown","key":"2","set":[{"hold":2}]},{"on":"KeyDown","key":"WheelDown","set":[{"hold_by":1}]},{"on":"KeyDown","key":"WheelUp","set":[{"hold_by":-1}]},
+   {"on":"KeyDown","key":"g","set":[{"count":"seed","by":4}]},{"on":"KeyDown","key":"r","resume":true}],
+  "layers":[{"id":"w","screen":true,"w":100,"h":100,"view":{"world":{},"span":8,"follow":"me","stands":[
+    {"sprite":{"id":"me","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"stand","cells":[0]}]}},
+    {"at":{"x":-0.8},"sprite":{"id":"patch","image":"m","columns":1,"w":1,"h":1,"clips":[{"id":"grass","cells":[0]},{"id":"dug","cells":[0]},{"id":"sown","cells":[0]}]},
+     "uses":[{"keys":["e"],"clip":"grass","needs":[{"count":"hoe","held":true}],"set":[{"id":"patch","clip":"dug"}]},{"keys":["e"],"clip":"dug","needs":[{"count":"seed","held":true}],"set":[{"id":"patch","clip":"sown"},{"count":"seed","by":-1}]},
+             {"keys":["p"],"needs":[{"count":"seed","room":4}],"set":[{"count":"seed","by":4}]}]}]}},
+   {"id":"one","screen":true,"x":0,"y":80,"w":10,"h":10,"box":"cell","pocket":{"bag":"bag","at":1,"on":"lit"}},{"id":"two","screen":true,"x":10,"y":80,"w":10,"h":10,"box":"cell","pocket":{"bag":"bag","at":2,"on":"lit"}},
+   {"id":"two-picture","parent":"two","pocket":{"bag":"bag","at":2,"shows":"Picture"}},{"id":"two-count","parent":"two","pocket":{"bag":"bag","at":2,"shows":"Count"}},{"id":"name","screen":true,"pocket":{"bag":"bag","shows":"Name"}},
+   {"id":"store","screen":true,"x":40,"y":80,"w":10,"h":10,"pocket":{"bag":"bag","at":2,"to":"chest"}},{"id":"fetch","screen":true,"x":50,"y":80,"w":10,"h":10,"pocket":{"bag":"chest","at":1,"to":"bag"}},
+   {"id":"swap","screen":true,"x":60,"y":80,"w":10,"h":10,"pocket":{"bag":"bag","at":3,"to":"bag"}},{"id":"shut","screen":true,"needs":[{"from":18,"until":6}]}]}]}
+"""
+priv fn carried(text: str = CARRIED) -> Option<Project> {
+    let p = Project.load(text) ?? return .None
+    .Some(move p)
+}
+priv fn click(mut r: Player, p: Project, x: f32, y: f32) { for phase in [Phase.Down, Phase.Up] { r.send(p, Signal { phase, x, y }) } }
+priv fn contents(r: Player, bag: str) -> str {
+    let out = ""
+    if r.sack(bag) is .Some(s) { for a in s.stacks { out = if out.is_empty() { "${a.item}${a.n}" } else { "$out ${a.item}${a.n}" } } }
+    out
+}
+priv fn shows(r: Player, p: Project, id: str) -> bool { p.scenes[0].layer(id) is .Some(i) && r.layout.positions[i].visible }
+
+test "what is in hand decides what can be done, and keys, the wheel or a press change hands" {
+    let .Some(p) = carried() else { assert false; return }
+    let r = p.begin()
+    assert r.holding(p) == "hoe"
+    strike(mut r, p, "e")
+    strike(mut r, p, "e")
+    // The hoe digs once and has nothing to sow.
+    assert r.cast()[1].now.clip == "dug" && r.count("seed") == 3
+    strike(mut r, p, "2")
+    strike(mut r, p, "e")
+    assert r.cast()[1].now.clip == "sown" && r.count("seed") == 2
+    r.send(p, Signal { phase: .Wheel, y: 1.0 })
+    assert r.holding(p) == "hoe"
+    r.send(p, Signal { phase: .Wheel, y: -1.0 })
+    assert r.holding(p) == "seed"
+    click(mut r, p, 5.0, 85.0)
+    assert r.holding(p) == "hoe" && r.places[1].box == "lit" && r.places[2].box == "cell"
+    // A touchpad turns it a little at a time.
+    for _ in 0..4u64 { r.send(p, Signal { phase: .Wheel, y: 0.1 }) }
+    assert r.holding(p) == "hoe"
+    r.send(p, Signal { phase: .Wheel, y: 0.1 })
+    assert r.holding(p) == "seed"
+}
+
+test "the wheel turns towards you to the next slot, and what is used up comes from the slot in hand" {
+    let .Some(p) = carried(CARRIED.replace("\"hand\":2", "\"hand\":3")) else { assert false; return }
+    let r = p.begin()
+    strike(mut r, p, "g")
+    strike(mut r, p, "e")
+    r.send(p, Signal { phase: .Wheel, y: 1.0 })
+    strike(mut r, p, "e")
+    assert contents(r, "bag") == "hoe1 seed4 seed2"
+    r.send(p, Signal { phase: .Wheel, y: -1.0 })
+    assert r.holding(p) == "hoe"
+}
+
+test "a full slot runs over into the next, and nothing is offered that has no room" {
+    let .Some(p) = carried() else { assert false; return }
+    let r = p.begin()
+    assert shows(r, p, "two-count") && r.places[4].text == "3" && r.places[3].image == "seed" && r.places[5].text == "hoe"
+    strike(mut r, p, "g")
+    assert contents(r, "bag") == "hoe1 seed5 seed2" && r.count("seed") == 7
+    strike(mut r, p, "e")
+    // Three more fit, so the offer of four is gone.
+    strike(mut r, p, "p")
+    assert r.count("seed") == 7
+    strike(mut r, p, "g")
+    assert contents(r, "bag") == "hoe1 seed5 seed5"
+    // A slot with one in it has room for exactly four more.
+    let .Some(small) = carried(CARRIED.replace("\"slots\":3", "\"slots\":2").replace("\"n\":3", "\"n\":1").replace("\"at\":3", "\"at\":2")) else { assert false; return }
+    let s = small.begin()
+    strike(mut s, small, "e")
+    strike(mut s, small, "p")
+    assert contents(s, "bag") == "hoe1 seed5"
+}
+
+test "a press moves a slot into the chest and back, keeps what doesn't fit, and trades with what is in hand" {
+    let .Some(p) = carried() else { assert false; return }
+    let r = p.begin()
+    click(mut r, p, 45.0, 85.0)
+    assert contents(r, "bag") == "hoe1 0 0" && contents(r, "chest") == "seed3" && !shows(r, p, "two-picture") && !shows(r, p, "two-count")
+    strike(mut r, p, "g")
+    click(mut r, p, 45.0, 85.0)
+    assert contents(r, "bag") == "hoe1 seed2 0" && contents(r, "chest") == "seed5"
+    click(mut r, p, 55.0, 85.0)
+    assert contents(r, "bag") == "hoe1 seed5 seed2" && contents(r, "chest") == "0"
+    click(mut r, p, 65.0, 85.0)
+    assert contents(r, "bag") == "seed2 seed5 hoe1" && r.holding(p) == "seed"
+}
+
+test "bags and hands come back with a saved game, and a count from an older one turns into items" {
+    let .Some(p) = carried() else { assert false; return }
+    let r = p.begin()
+    click(mut r, p, 45.0, 85.0)
+    strike(mut r, p, "2")
+    let text = r.save_text(p)
+    let q = p.begin()
+    assert q.offer_text(p, text)
+    strike(mut q, p, "r")
+    assert contents(q, "bag") == "hoe1 0 0" && contents(q, "chest") == "seed3" && q.holding(p) == "" && !shows(q, p, "name")
+    let old = p.begin()
+    assert old.offer_text(p, "{\"version\":1,\"scene\":\"a\",\"kept\":[{\"id\":\"seed\",\"flip\":false,\"count\":7},{\"id\":\"gone\",\"flip\":false,\"count\":2}]}")
+    strike(mut old, p, "r")
+    assert contents(old, "bag") == "hoe1 seed5 seed2"
+    // A slot that can no longer be held isn't.
+    let .Some(wide) = carried(CARRIED.replace("\"hand\":2", "\"hand\":3")) else { assert false; return }
+    let w = wide.begin()
+    w.send(wide, Signal { phase: .Wheel, y: -1.0 })
+    let less = p.begin()
+    assert w.holding(wide) == "" && less.offer_text(p, w.save_text(wide))
+    strike(mut less, p, "r")
+    assert less.holding(p) == "hoe"
+}
+
+test "a layer that needs the night shows from evening to morning" {
+    let .Some(p) = carried() else { assert false; return }
+    let r = p.begin()
+    assert !shows(r, p, "shut")
+    r.send(p, Signal { phase: .Tick, seconds: 11.5 })
+    assert !shows(r, p, "shut")
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert shows(r, p, "shut")
+    r.send(p, Signal { phase: .Tick, seconds: 11.0 })
+    assert shows(r, p, "shut")
+    r.send(p, Signal { phase: .Tick, seconds: 1.0 })
+    assert !shows(r, p, "shut")
+}
+
+test "bags that can't work are refused" {
+    for (was, now) in [("\"slots\":3", "\"slots\":1"), ("\"seed\",\"n\":3", "\"corn\",\"n\":3"), ("\"n\":3", "\"n\":6"), ("\"hold\":2", "\"hold\":3"), ("\"bag\":\"chest\"", "\"bag\":\"sack\""), ("\"count\":\"hoe\",\"held\"", "\"count\":\"rake\",\"held\""), ("\"at\":3,", "\"at\":4,"), ("\"until\":6", "\"until\":25")] {
+        assert CARRIED.contains(was) && carried(CARRIED.replace(was, now)).is_none()
+    }
+}

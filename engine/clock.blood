@@ -82,6 +82,11 @@ fn Player.skip_to(mut r: Player, p: Project, hour: f32) {
     r.show_sprites()
     r.dirty = true
 }
+/// Whether some layers only show at certain hours.
+fn Scene.goes_by_hours(s: Scene) -> bool {
+    for l in s.layers { for n in l.needs { if n.from.is_some() { return true } } }
+    false
+}
 /// Whether time passing since `before` changed what this scene shows.
 fn Player.sees_time(r: Player, p: Project, before: Now) -> bool {
     let .Some(c) = p.clock else { return false }

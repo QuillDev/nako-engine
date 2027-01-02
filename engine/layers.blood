@@ -122,19 +122,23 @@ fn Viewport.box(port: Viewport, mut f: gfx.Frame, x: Box, rect: Area, clip: Area
         radii: std.simd.f32x4.splat(x.round * k).to_f16(), border: std.simd.f32x4.from_array([x.border * k, 0.0, 0.0, 0.0]).to_f16()
     }, if whole { paint.Clip {} } else { paint.Clip { rect: port.area(clip) } })
 }
-fn Library.label(b: Library, port: Viewport, mut f: gfx.Frame, font: BitmapFont, text: str, at: Point, clip: Area, color: u32) -> bool {
+fn Library.label(b: Library, port: Viewport, mut f: gfx.Frame, font: BitmapFont, text: str, at: Point, clip: Area, color: u32, size: f32 = 1.0, align: f32 = 0.0, room: f32 = 0.0) -> bool {
     let sheet = b.pictures.lookup(font.image) ?? return false
     let columns = font.columns.to_u64()
-    let (w, h) = (font.w.to_f32(), font.h.to_f32())
-    let k = font.detail.to_f32()
+    let (w, h) = (font.w.to_f32() * size, font.h.to_f32() * size)
+    let k = font.detail.to_f32() / size
     let (du, dv) = (w * k / sheet.w.to_f32(), h * k / sheet.h.to_f32())
     let pen = at
+    // Where each line starts.
+    let starts = [if align > 0.0 { at.x + (room - font.wide(row) * size) * align } else { at.x } for row in text.split("\n")]
+    let row: u64 = 0
+    pen.x = starts[0]
     for ch in text.chars() {
-        if ch == 10 { pen.y += h; pen.x = at.x; continue }
+        if ch == 10 { row += 1; pen.y += h; pen.x = starts[row]; continue }
         let n = b.glyphs.lookup(ch.to_u64().to_u32()) ?? return false
         let (u, v) = ((n % columns).to_f32() * du, (n / columns).to_f32() * dv)
         if ch != 32 && !port.quad(mut f, sheet.slot, Area { x: pen.x, y: pen.y, w, h }, clip, [u, v, u + du, v + dv], color) { return false }
-        pen.x += if font.widths.is_empty() { font.advance } else { font.widths[n] }.to_f32()
+        pen.x += if font.widths.is_empty() { font.advance } else { font.widths[n] }.to_f32() * size
     }
     true
 }
@@ -188,8 +192,13 @@ pub fn Library.draped(b: Library, p: Project, r: Player, port: Viewport, mut d: 
             let scene = b.world(p, v, r, r.camera(s, i, v), std.f32.round(pos.w * k).to_u32(), std.f32.round(pos.h * k).to_u32(), mut d, seconds)?
             if !f.scene(move scene) || !port.quad(mut f, gfx.SCENE, rect, clip, full, l.color) { return .None }
         }
-        if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.written(p, l, live.text), Point { x: pos.at.x + l.pad.x, y: pos.at.y + l.pad.y }, clip, color) { return .None }
+        if !live.text.is_empty() && p.font is .Some(font) && !b.label(port, mut f, font, r.written(p, l, live.text), Point { x: pos.at.x + l.pad.x, y: pos.at.y + l.pad.y }, clip, color, l.size, l.align, pos.w - l.pad.x * 2.0) { return .None }
     }
     if !d.visible && !d.clip.is_empty() { d = Draping {} }
+    let veil = r.veil(p)
+    if veil > 0.0 && p.passage is .Some(k) {
+        let c = linear(k.color)
+        if !f.quad(paint.Quad { rect: std.simd.f32x4.from_array([0.0, 0.0, port.w.to_f32(), port.h.to_f32()]), fill: std.simd.f32x4.from_array([c[0] * veil, c[1] * veil, c[2] * veil, veil]).to_f16() }, paint.Clip {}) { return .None }
+    }
     .Some(move f)
 }
