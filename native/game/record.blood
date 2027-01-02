@@ -1,4 +1,4 @@
-/// Plays a project from a list of steps without a window, and writes what it looked and sounded like.
+/// Plays a project from a list of steps without a window, or from orders while it runs, and writes what it looked and sounded like.
 namespace engine.native
 
 /// What came of a step. `frame` is its last one in the film, and `can` what the player could do then. `at` is where they stood `things` what there was to walk to, and `bags` what they carried.
@@ -17,8 +17,12 @@ fn done(p: engine.Project, mut r: engine.Player, step: u64, frame: u64) -> Done 
         talk: r.line(p), counts: r.tallies().to_vec(), can: r.ways(p), at: r.stands_at(p), things: r.things(p), bags: [b.clone() for b in r.sacks()] }
 }
 
+/// What is sent to a running game: steps to do now, or to `end` it.
+@derive(std.Json)
+struct Order { steps: Vec<engine.Step> = [], end: bool = false }
+
 /// Everything a recording writes. The pictures go in one file after another, as JPEGs.
-struct Film { at: u64 = 0, frames: u64 = 0, w: u32, h: u32, sound: std.bytes.Bytes, mixer: engine.Mixer, pixels: Vec<u8>, draping: engine.Draping }
+struct Film { at: u64 = 0, frames: u64 = 0, w: u32, h: u32, sound: std.bytes.Bytes, mixer: engine.Mixer, pixels: Vec<u8>, last: Vec<u8> = [], draping: engine.Draping }
 fn Film.frame(mut a: Film, file: std.os.Fd, mut device: gfx.Renderer, mut own: gfx.Resources, p: engine.Project, b: engine.Library, mut r: engine.Player) -> bool needs { gfx.Driver, std.Unsafe, std.sys.Fs } {
     // A game that saves goes on as if it had.
     if r.wants_save() { let _ = r.save_text(p) }
@@ -42,6 +46,7 @@ fn Film.frame(mut a: Film, file: std.os.Fd, mut device: gfx.Renderer, mut own: g
         wrote += n
     }
     a.at += wrote
+    a.last = move jpg
     a.frames += 1
     true
 }
@@ -64,14 +69,31 @@ fn wav(pcm: [u8]) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
+/// How long a game waits for its next order before it ends by itself, in hundredths of a second.
+const PATIENCE: u64 = 12_000
+/// The text of an order, once it is there.
+fn next_order(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..PATIENCE {
+        if std.sys.Fs.exists(path) ?? false { return .Some(std.sys.Fs.read_text(path) ?? "") }
+        std.time.sleep(std.time.Duration { ns: 10_000_000 })
+    }
+    .None
+}
+
 /// --record folder steps.json out width height. `out` gets film.mjpeg, sound.wav and log.json.
-fn record(args: [str]) -> u8 needs { gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
-    if args.len() != 6 { std.sys.Stdio.eprintln("usage: --record folder steps.json out width height"); return 1 }
+/// --live folder inbox out width height does the same with the orders in `inbox`: 1.json, 2.json and so on. The game stands still until the next one.
+/// Each is answered with a picture, 1.jpg, and then a log of its steps, 1.reply.json. 0 is how it begins. A step that fails doesn't end it.
+fn record(args: [str]) -> u8 needs { gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    if args.len() != 6 { std.sys.Stdio.eprintln("usage: --record folder steps.json out width height | --live folder inbox out width height"); return 1 }
+    let live = args[0] == "--live"
     let (w, h) = (args[4].parse_u64() ?? return 1, args[5].parse_u64() ?? return 1)
     if w < 16 || h < 16 || w > 3840 || h > 3840 || w % 2 != 0 || h % 2 != 0 { std.sys.Stdio.eprintln("width and height must be even, from 16 to 3840"); return 1 }
     let (p, b, data) = open_project(args[1]) catch { engine.BadProject { why } => { std.sys.Stdio.eprintln(why); return 1 } }
-    let text = std.sys.Fs.read_text(args[2]) ?? { std.sys.Stdio.eprintln("cannot read ${args[2]}"); return 1 }
-    let steps = std.json.decode<Vec<engine.Step>>(text) ?? { std.sys.Stdio.eprintln("invalid steps"); return 1 }
+    let steps: Vec<engine.Step> = []
+    if !live {
+        let text = std.sys.Fs.read_text(args[2]) ?? { std.sys.Stdio.eprintln("cannot read ${args[2]}"); return 1 }
+        steps = std.json.decode<Vec<engine.Step>>(text) ?? { std.sys.Stdio.eprintln("invalid steps"); return 1 }
+    }
     std.sys.Fs.make_dir_all(args[3]) ?? return 9
     let mixer = engine.Mixer.new()
     for c in data.clips { mixer.obey(.Clip { clip: c.clone() }) }
@@ -86,15 +108,29 @@ fn record(args: [str]) -> u8 needs { gfx.Driver, std.Unsafe, std.sys.Fs, std.sys
     let log = Log { rate: engine.STEP_RATE }
     if !a.frame(film, mut device, mut own, p, b, mut r) { return 6 }
     log.steps.push(done(p, mut r, 0, 1))
-    for n in 0..steps.len() {
-        let d = r.start(p, steps[n]) catch { engine.BadProject { why } => { log.error = "step ${n + 1}: $why"; break } }
-        loop {
-            let more = d.go(mut r, p)
-            if !a.frame(film, mut device, mut own, p, b, mut r) { return 6 }
-            if !more { break }
+    let (orders, before, count) = (0u64, 0u64, 0u64)
+    loop {
+        for s in steps {
+            count += 1
+            let d = r.start(p, s) catch { engine.BadProject { why } => { log.error = "step $count: $why"; break } }
+            loop {
+                let more = d.go(mut r, p)
+                if !a.frame(film, mut device, mut own, p, b, mut r) { return 6 }
+                if !more { break }
+            }
+            log.steps.push(done(p, mut r, count, a.frames))
+            if d.missed() { log.error = "step $count: what it waited for didn't happen"; break }
         }
-        log.steps.push(done(p, mut r, n + 1, a.frames))
-        if d.missed() { log.error = "step ${n + 1}: what it waited for didn't happen"; break }
+        if !live { break }
+        let answer = Log { error: std.mem.take(mut log.error), rate: log.rate, steps: log.steps[before..].to_vec() }
+        before = log.steps.len()
+        std.sys.Fs.write_atomic(std.path.join(args[2], "$orders.jpg"), a.last) ?? return 9
+        std.sys.Fs.write_atomic(std.path.join(args[2], "$orders.reply.json"), std.bytes.of_str(std.json.encode(answer))) ?? return 9
+        orders += 1
+        let text = next_order(std.path.join(args[2], "$orders.json")) ?? { std.sys.Stdio.eprintln("nobody sent anything, so it ended"); break }
+        let o = std.json.decode<Order>(text) ?? { log.error = "these steps can't be read"; Order {} }
+        if o.end { break }
+        steps = move o.steps
     }
     log.card = device.report(false).card.clone()
     std.sys.Fs.write(std.path.join(args[3], "sound.wav"), wav(a.sound.view_of())) ?? return 9
