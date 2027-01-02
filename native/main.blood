@@ -290,7 +290,7 @@ fn run(path: Option<str>, home: str, found: std.sync.Channel<nako.update.Ready>,
 const RESTART: u8 = 75
 
 fn start(path: Option<str>) -> u8 needs { desktop.Host, nako.desktop.Dialogs, gfx.Driver, nako.platform.Win, nako.platform.MediaApi, nako.platform.Pulse, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.ProcSys, std.sys.Process, std.tasks.Tasks } {
-    if path is .Some(mode) && (mode == "--play" || mode == "--check-project" || mode == "--trace" || mode == "--shot") { return engine.native.project(mode) }
+    if path is .Some(mode) && (mode == "--play" || mode == "--check-project" || mode == "--trace" || mode == "--shot" || mode == "--record") { return engine.native.project(mode) }
     let version = built_version()
     let home = std.path.join(nako.platform.config_root(), "NakoEngine")
     let asks = std.sync.Channel.new<Ask>(4)

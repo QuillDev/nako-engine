@@ -1,0 +1,96 @@
+namespace engine
+
+priv const SHOP: str = """
+{"width":200,"height":100,"start":"a","counts":[{"id":"coin","start":0}],
+ "scenes":[{"id":"a","layers":[
+  {"id":"area","w":80,"h":60},{"id":"cover","w":50,"h":60},{"id":"label","w":80,"h":60},
+  {"id":"jar","x":100,"y":10,"w":20,"h":20,"drag":{"left":0,"top":0,"right":180,"bottom":80}},{"id":"shelf","x":150,"y":60,"w":20,"h":20},
+  {"id":"gone","visible":false,"w":9,"h":9}],
+  "events":[{"on":"Click","target":"area","scene":"b"},{"on":"Press","target":"cover","set":[{"count":"coin","by":1}]},{"on":"Drop","target":"jar","set":[{"count":"coin","by":5}]},
+   {"on":"KeyDown","key":"e","set":[{"count":"coin","by":1}]},{"on":"KeyUp","key":"e","set":[{"count":"coin","by":1}]}]},
+  {"id":"b","layers":[],"events":[{"on":"After","seconds":1,"scene":"a"}]}]}
+"""
+priv fn shop() -> Project { Project.load(SHOP) catch { BadProject { .. } => Project { width: 1, height: 1, start: "", scenes: [] } } }
+/// Play a step to its end: how many ticks it took, or why it couldn't.
+priv fn play(mut r: Player, p: Project, s: Step) -> (u64, str) {
+    let d = r.start(p, s) catch { BadProject { why } => return (0, why) }
+    let n: u64 = 1
+    while d.go(mut r, p) { n += 1 }
+    (n, if d.missed() { "missed" } else { "" })
+}
+
+test "a click finds the part of a layer that nothing covers" {
+    let p = shop()
+    let r = p.begin()
+    assert play(mut r, p, Step { click: "area" }) == (15, "") && p.scenes[r.scene].id == "b" && r.count("coin") == 0
+}
+
+test "a layer that is hidden, missing or does nothing can't be clicked" {
+    let p = shop()
+    let r = p.begin()
+    for id in ["gone", "nowhere", "label"] { let (n, why) = play(mut r, p, Step { click: id.clone() }); assert n == 0 && why.contains(id) }
+}
+
+test "a tapped key goes down once and comes back up, and a held one is let go at the end" {
+    let p = shop()
+    let r = p.begin()
+    assert play(mut r, p, Step { press: "e" }).1 == "" && r.count("coin") == 2
+    assert play(mut r, p, Step { hold: ["e"], seconds: .Some(2.0) }) == (60, "") && r.count("coin") == 4
+}
+
+test "dragging takes one layer to another and drops it there" {
+    let p = shop()
+    let r = p.begin()
+    assert play(mut r, p, Step { drag: "jar", to: "shelf" }).1 == "" && r.count("coin") == 5
+    for a in r.places { assert a.id != "jar" || a.x == 150.0 && a.y == 60.0 }
+}
+
+test "waiting ends as soon as it happens, and says so when it never does" {
+    let p = shop()
+    let r = p.begin()
+    assert play(mut r, p, Step { click: "area", until: .Some(Until { scene: "b" }) }) == (1, "")
+    let (n, why) = play(mut r, p, Step { until: .Some(Until { scene: "a" }) })
+    assert why == "" && n >= 28 && n <= 31
+    assert play(mut r, p, Step { seconds: .Some(1.0), until: .Some(Until { needs: [Need { count: "coin", least: .Some(1) }] }) }) == (30, "missed")
+}
+
+test "it lists only the keys and layers that do something now" {
+    let p = shop()
+    let r = p.begin()
+    let said = [if a.key.is_empty() { "${a.layer}: ${a.does}" } else { "${a.key}: ${a.does}" } for a in r.ways(p)]
+    assert said == ["e: count coin", "area: scene b", "cover: count coin", "jar: drag"]
+    assert play(mut r, p, Step { click: "area" }).1 == "" && r.ways(p).is_empty()
+}
+
+test "in a conversation it lists the answers, and clicking one gives it" {
+    let p = asking()
+    let r = asked(p)
+    let ways = r.ways(p)
+    assert ways[0].key == "1" && ways[0].does == "answer give" && ways[1].layer == "one" && !ways.is_empty()
+    assert play(mut r, p, Step { click: "one" }).1 == "" && r.count("apple") == 0
+}
+
+test "walking stops once the thing it goes to is in reach" {
+    let p = Project.load(PATCH_OF_GROUND.replace("\"x\":-0.8", "\"x\":-5")) catch { BadProject { .. } => { assert false; return } }
+    let r = p.begin()
+    r.floors = [Solid.new(street(0.2), Aabb { min: v3(-9.0, 0.0, -9.0), max: v3(9.0, 0.2, 9.0) })]
+    assert r.things(p)[0].id == "plant" && r.things(p)[0].away == 5.0 && r.ways(p).len() == 4
+    assert play(mut r, p, Step { hold: ["a"], until: .Some(Until { can: "plant" }) }).1 == ""
+    assert r.things(p)[0].away < 2.0 && r.things(p)[0].away > 0.5
+}
+
+test "a click on something in the world uses it when the mouse is one of its keys" {
+    let p = Project.load(PATCH_OF_GROUND.replace("\"keys\":[\"e\"],\"clip\":\"ripe\"", "\"keys\":[\"Mouse\"],\"clip\":\"ripe\"").replace("\"span\":8", "\"span\":8,\"pitch\":0.8,\"arm\":2")) catch { BadProject { .. } => { assert false; return } }
+    let r = p.begin()
+    assert r.things(p)[0].seen.is_some()
+    assert play(mut r, p, Step { click: "plant", seconds: .Some(0.1) }).1 == "" && r.cast()[1].now.clip == "bare"
+}
+
+test "nothing can be done while a scene fades out" {
+    let p = shop()
+    p.passage = .Some(Passage {})
+    let r = p.begin()
+    assert play(mut r, p, Step { click: "area", seconds: .Some(0.1) }).1 == "" && r.ways(p).is_empty()
+    assert play(mut r, p, Step { click: "area" }).1 != ""
+    assert play(mut r, p, Step { until: .Some(Until { scene: "b" }) }).1 == ""
+}

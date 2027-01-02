@@ -157,6 +157,16 @@ fn show_project(p: engine.Project, b: engine.Library, move data: engine.Uploads,
     }
 }
 
+/// Hand over a project's meshes and pictures, for drawing without a window.
+fn stock(mut own: gfx.Resources, move data: engine.Uploads) -> bool {
+    let engine.Uploads { meshes, pictures } = data
+    let slot = engine.PATCH + 1
+    for m in move meshes { if !own.mesh(slot, move m) { return false }; slot += 1 }
+    slot = 0
+    for (pic, fine) in move pictures { if !own.upload(slot, move pic, fine) { return false }; slot += 1 }
+    true
+}
+
 /// Draw one frame offscreen after some input: --shot folder input.json out.png width height
 fn shoot(args: [str]) -> u8 needs { gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
     if args.len() != 6 { return 1 }
@@ -166,11 +176,7 @@ fn shoot(args: [str]) -> u8 needs { gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.
     let r = b.begin(p)
     for e in inputs { r.send(p, e) }
     let own = gfx.Resources.new()
-    let engine.Uploads { meshes, pictures } = data
-    let slot = engine.PATCH + 1
-    for m in move meshes { if !own.mesh(slot, move m) { return 3 }; slot += 1 }
-    slot = 0
-    for (pic, fine) in move pictures { if !own.upload(slot, move pic, fine) { return 3 }; slot += 1 }
+    if !stock(mut own, move data) { return 3 }
     let f = b.frame(p, r, p.viewport(w.to_u32(), h.to_u32())) ?? return 4
     let device = gfx.Renderer.open(.Fastest) ?? return 5
     defer gfx.Renderer.close(move device)
@@ -188,9 +194,10 @@ fn shoot(args: [str]) -> u8 needs { gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.
 pub fn project(mode: str) -> u8 needs { Host, gfx.Driver, std.tasks.Tasks, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     let args = std.os.args()
     if mode == "--shot" { return shoot(args) }
+    if mode == "--record" { return record(args) }
     let required = if mode == "--trace" { 3u64 } else { 2u64 }
     let reduced = args.len() == required + 1 && args[required] == "--reduced"
-    if args.len() != required && !reduced { std.sys.Stdio.eprintln("usage: --play folder | --check-project folder | --trace folder input.json [--reduced] | --shot folder input.json out.png width height"); return 1 }
+    if args.len() != required && !reduced { std.sys.Stdio.eprintln("usage: --play folder | --check-project folder | --trace folder input.json [--reduced] | --shot folder input.json out.png width height | --record folder steps.json out width height"); return 1 }
     let (p, b, data) = open_project(args[1]) catch { engine.BadProject { why } => { std.sys.Stdio.eprintln(why); return 1 } }
     if mode == "--trace" { return trace_project(p, b, args[2], reduced) }
     if mode == "--check-project" { return if report(p, b, b.begin(p, reduced)) { 0 } else { 1 } }

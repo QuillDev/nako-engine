@@ -32,6 +32,21 @@ For the example above, this `inputs.json` visits `a`, `b`, then `a`:
 [{"phase":"Down","x":10,"y":10},{"phase":"Up","x":10,"y":10},{"phase":"KeyDown","key":"Enter"}]
 ```
 
+### Playing from a list of steps
+
+`build/editor --record DIR steps.json OUT 1280 720` plays a project without a window, with its own mouse and keyboard, and films it at 30 frames a second. It doesn't follow the real clock, so the same steps give the same film.
+
+```json
+[{"click":"start", "until":{"scene":"yard"}},
+ {"hold":["w"], "seconds":2},
+ {"press":"e", "until":{"talk":true}},
+ {"drag":"flask", "to":"pot", "seconds":1}]
+```
+
+A step can `press` a key, `hold` some, `click` a layer or something standing in the world by its id, `drag` a layer, `look` around in first person, or only wait for `seconds`. `until` waits for a `scene`, `state`, visible layer (`shows`), conversation (`talk`), counts (`needs`) or something to do (`can`, part of its text in the log), and the run ends there, with an `error` in its log, if that doesn't happen in time. See [Step](engine/steps.blood).
+
+`OUT` gets `film.mjpeg`, `sound.wav` and `log.json`. The log has the scene, state, counts and last frame of every step, and `can`: each key and layer that did something at that point. In a world it also has `at`, where the player stood, and `things`, what there was to walk to. `bags` has what is carried. Start with `[]` to see what the opening scene offers, then add steps. To make a video: `ffmpeg -framerate 30 -i film.mjpeg -i sound.wav -pix_fmt yuv420p film.mp4`. Saved games aren't read or written.
+
 ## Authoring
 
 [Project, Scene, Layer, Event and Edit](engine/project.blood) define the fields and defaults. Coordinates are top left, in logical pixels. Times are seconds. A scene has an ordered `layers` array, back to front. Omit content for an invisible hit region. Images default to natural size; specify `w,h` for hit testing or scaling. `parent` inherits visibility and position from an earlier layer. `enabled:false` turns off that layer's pointer handling without hiding it. `camera:{x,y,follow}` scrolls the world, optionally centering on a named layer. Put `screen:true` on a root to ignore scrolling. `crop` clips to a screen rectangle.

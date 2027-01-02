@@ -1,0 +1,105 @@
+/// Plays a project from a list of steps without a window, and writes what it looked and sounded like.
+namespace engine.native
+
+/// What came of a step. `frame` is its last one in the film, and `can` what the player could do then. `at` is where they stood `things` what there was to walk to, and `bags` what they carried.
+@derive(std.Json)
+struct Done {
+    step: u64, frame: u64, seconds: f32, scene: str, state: str, talk: Option<engine.Said>, counts: Vec<engine.Tally>, can: Vec<engine.Way>
+    at: Option<engine.V3>, things: Vec<engine.Thing>, bags: Vec<engine.Sack>
+}
+/// `steps` begins with how things were before the first. `error` says which step failed and why, and is empty when all went well.
+@derive(std.Json)
+struct Log { error: str = "", card: str = "", rate: u64, steps: Vec<Done> = [] }
+
+fn done(p: engine.Project, mut r: engine.Player, step: u64, frame: u64) -> Done {
+    let s = p.scenes[r.scene]
+    Done { step, frame, seconds: frame.to_f32() / engine.STEP_RATE.to_f32(), scene: s.id.clone(), state: if s.states.is_empty() { "" } else { s.states[r.state].id.clone() }
+        talk: r.line(p), counts: r.tallies().to_vec(), can: r.ways(p), at: r.stands_at(p), things: r.things(p), bags: [b.clone() for b in r.sacks()] }
+}
+
+/// Everything a recording writes. The pictures go in one file after another, as JPEGs.
+struct Film { at: u64 = 0, frames: u64 = 0, w: u32, h: u32, sound: std.bytes.Bytes, mixer: engine.Mixer, pixels: Vec<u8>, draping: engine.Draping }
+fn Film.frame(mut a: Film, file: std.os.Fd, mut device: gfx.Renderer, mut own: gfx.Resources, p: engine.Project, b: engine.Library, mut r: engine.Player) -> bool needs { gfx.Driver, std.Unsafe, std.sys.Fs } {
+    // A game that saves goes on as if it had.
+    if r.wants_save() { let _ = r.save_text(p) }
+    for s in std.mem.take(mut r.sounds) { a.mixer.obey(s.once(engine.Camera {})) }
+    a.sound.push_bytes(a.mixer.mix(engine.RATE / engine.STEP_RATE))
+    let port = r.fit(p, a.w, a.h)
+    let f = b.draped(p, r, port, mut a.draping, 1.0 / engine.STEP_RATE.to_f32()) ?? return false
+    for (at, mesh) in std.mem.take(mut a.draping.uploads) { if !own.mesh(at, mesh.clone()) { return false } }
+    if !(gfx.present(mut device, f, mut own, a.w, a.h) ?? false) || device.wait() != .Complete { return false }
+    let .Ready(n) = device.readback(mut a.pixels) ?? gfx.Readback.Unavailable else { return false }
+    if n != a.pixels.len() { return false }
+    gfx.swap_rb(mut a.pixels, n)
+    for k in 0..n / 4 { a.pixels[k * 4 + 3] = 255 }
+    let picture = image.Image { w: a.w, h: a.h, pixels: std.mem.take(mut a.pixels) }
+    let jpg = image.jpeg_encode(picture, 95) ?? return false
+    a.pixels = move picture.pixels
+    let wrote: u64 = 0
+    while wrote < jpg.len() {
+        let n = std.sys.write_at_non_append_fd(file, a.at + wrote, jpg[wrote..]) ?? return false
+        if n == 0 { return false }
+        wrote += n
+    }
+    a.at += wrote
+    a.frames += 1
+    true
+}
+
+fn wav(pcm: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(pcm.len() + 44)
+    out.push_str("RIFF")
+    out.push_u32_le((pcm.len() + 36).to_u32())
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(1)
+    out.push_u16_le(2)
+    out.push_u32_le(engine.RATE.to_u32())
+    out.push_u32_le(engine.RATE.to_u32() * 4)
+    out.push_u16_le(4)
+    out.push_u16_le(16)
+    out.push_str("data")
+    out.push_u32_le(pcm.len().to_u32())
+    out.push_bytes(pcm)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// --record folder steps.json out width height. `out` gets film.mjpeg, sound.wav and log.json.
+fn record(args: [str]) -> u8 needs { gfx.Driver, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
+    if args.len() != 6 { std.sys.Stdio.eprintln("usage: --record folder steps.json out width height"); return 1 }
+    let (w, h) = (args[4].parse_u64() ?? return 1, args[5].parse_u64() ?? return 1)
+    if w < 16 || h < 16 || w > 3840 || h > 3840 || w % 2 != 0 || h % 2 != 0 { std.sys.Stdio.eprintln("width and height must be even, from 16 to 3840"); return 1 }
+    let (p, b, data) = open_project(args[1]) catch { engine.BadProject { why } => { std.sys.Stdio.eprintln(why); return 1 } }
+    let text = std.sys.Fs.read_text(args[2]) ?? { std.sys.Stdio.eprintln("cannot read ${args[2]}"); return 1 }
+    let steps = std.json.decode<Vec<engine.Step>>(text) ?? { std.sys.Stdio.eprintln("invalid steps"); return 1 }
+    std.sys.Fs.make_dir_all(args[3]) ?? return 9
+    let mixer = engine.Mixer.new()
+    for c in data.clips { mixer.obey(.Clip { clip: c.clone() }) }
+    let own = gfx.Resources.new()
+    if !stock(mut own, move data) { return 3 }
+    let device = gfx.Renderer.open(.Fastest) ?? return 5
+    defer gfx.Renderer.close(move device)
+    let film = std.sys.Fs.open(std.path.join(args[3], "film.mjpeg"), .Truncate) ?? return 9
+    defer { let _ = try std.sys.Fs.close(move film) }
+    let a = Film { w: w.to_u32(), h: h.to_u32(), sound: std.bytes.Bytes.new(), mixer: move mixer, pixels: Vec.filled(w * h * 4, 0), draping: engine.Draping {} }
+    let r = b.begin(p)
+    let log = Log { rate: engine.STEP_RATE }
+    if !a.frame(film, mut device, mut own, p, b, mut r) { return 6 }
+    log.steps.push(done(p, mut r, 0, 1))
+    for n in 0..steps.len() {
+        let d = r.start(p, steps[n]) catch { engine.BadProject { why } => { log.error = "step ${n + 1}: $why"; break } }
+        loop {
+            let more = d.go(mut r, p)
+            if !a.frame(film, mut device, mut own, p, b, mut r) { return 6 }
+            if !more { break }
+        }
+        log.steps.push(done(p, mut r, n + 1, a.frames))
+        if d.missed() { log.error = "step ${n + 1}: what it waited for didn't happen"; break }
+    }
+    log.card = device.report(false).card.clone()
+    std.sys.Fs.write(std.path.join(args[3], "sound.wav"), wav(a.sound.view_of())) ?? return 9
+    std.sys.write_text(std.path.join(args[3], "log.json"), std.json.encode(log)) ?? return 9
+    // The recording is there either way, and shows what went wrong.
+    if !log.error.is_empty() { std.sys.Stdio.eprintln(log.error) }
+    0
+}
