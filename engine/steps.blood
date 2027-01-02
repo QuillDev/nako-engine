@@ -165,7 +165,7 @@ pub fn Player.ways(mut r: Player, p: Project) -> Vec<Way> {
         for a in b.buttons { if s.layer(a.layer) is .Some(i) && r.spot(p, s, i).is_some() { out.push(Way { layer: a.layer.clone(), does: std.json.encode(a.does).replace("\"", "") }) } }
         return out
     }
-    if r.focused is .Some(i) { for e in s.events { if e.on == .Use && e.target == s.layers[i].id { Way.add(mut out, e.key, e.does()) } } }
+    if r.focused is .Some(i) && r.layout.positions[i].visible { for own in [s.bindings(r.state), s.events.view_of()] { for e in own { if e.on == .Use && e.target == s.layers[i].id { Way.add(mut out, e.key, e.does()) } } } }
     for own in [s.bindings(r.state), s.events.view_of()] { for e in own {
         if e.on != .KeyDown || e.resume && (if e.slot > 0 { r.in_slot(e.slot).is_none() } else { r.newest().is_none() }) { continue }
         if !e.target.is_empty() && !(s.layer(e.target) is .Some(i) && r.layout.positions[i].visible && r.places[i].enabled) { continue }

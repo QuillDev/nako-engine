@@ -94,3 +94,17 @@ test "nothing can be done while a scene fades out" {
     assert play(mut r, p, Step { click: "area" }).1 != ""
     assert play(mut r, p, Step { until: .Some(Until { scene: "b" }) }).1 == ""
 }
+
+test "a prompt in sight is something to do, whether its use is set on the scene or only on the state" {
+    let p = Project.load("""
+{"width":200,"height":100,"start":"a","counts":[{"id":"coin"}],"scenes":[{"id":"a",
+ "layers":[{"id":"room","screen":true,"w":200,"h":100,"view":{"world":{"objects":[]},"first_person":{"at":{"z":0},"reach":3}}},
+  {"id":"lever","screen":true,"focus":{"min":{"x":-1,"z":-2},"max":{"x":1,"y":3,"z":-1.5}}}],
+ "events":[{"on":"Use","target":"lever","key":"f","set":[{"count":"coin","by":1}]}],
+ "states":[{"id":"open","events":[{"on":"Use","target":"lever","key":"e","state":"shut"}]},{"id":"shut"}]}]}
+""") catch { BadProject { why } => { assert why == ""; return } }
+    let r = p.begin()
+    assert play(mut r, p, Step { until: .Some(Until { can: "state shut" }) }).1 == ""
+    assert play(mut r, p, Step { press: "e", until: .Some(Until { state: "shut", can: "count coin" }) }).1 == ""
+    assert play(mut r, p, Step { until: .Some(Until { can: "state shut" }), seconds: .Some(0.5) }).1 == "missed"
+}
