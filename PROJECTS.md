@@ -78,6 +78,21 @@ An animated actor can give soft parts their own follow-through. Weight a region 
 
 `joint` is a skin joint index, once per helper. `point` is the point to follow in mesh bind space, in metres. The engine tracks its animated position after blending and before cloth simulation. It offsets only that joint's skinning matrix, not its children. Use a leaf joint and blend its weights back into the support at the edges. `hz` is the natural frequency (0.1 to 60), `damping` the damping ratio (0.01 to 1, where 1 removes oscillation), `limit` the maximum travel in metres (positive). Optional `gain` scales each model axis from 0 to 1 after limiting; omit the whole vector for full motion, or give only the axes that should move. Stills and reduced motion use the authored pose. Hidden actors and clip changes start fresh; loops keep their momentum.
 
+### Optional soft tissue
+
+For self-contact on an animated actor, put `NAKO_tissue` in the GLB's top-level `extensions` and list it in `extensionsUsed`. Include both the pressing surface and the surface that yields. The player finds opposing surfaces after posing the skin, without named collision pairs or animation events. Other actors, world objects and cloth are separate. Stills and reduced motion use the ordinary skin.
+
+```json
+{"root":0,"radius":0.01,"regions":[{"material":{"softness":0.8,"elasticity":0.5}},{"material":{"softness":0}}],
+ "panels":[{"part":0,"rows":12}],"zones":13,"influence":14}
+```
+
+* `root` is a uniformly scaled skin joint. Work in bind-space metres. `radius` is the radius of an inward contact sample at each vertex. Use outward triangle winding and enough vertices to resolve a dent. Keep vertex spacing smaller than the radius and penetration well below two radii. This is sampled contact, not continuous collision detection.
+* `panels` select skinned triangle parts by zero-based index. Each `rows` points to an unsigned SCALAR accessor with a row per vertex. Share a row across a seam only for identical positions, joint indices and weights. Use every row. Normals are recomputed across seams. Don't also assign these parts to cloth.
+* `zones` is an unsigned SCALAR accessor of region indices, one per row. `influence` is a float SCALAR accessor of the same length, from 0 (rigid, ordinary skin) to 1 (full response). Rigid rows still press into soft ones.
+* Each region has a `material` with controls from 0 to 1. `softness` sets its share of compression against other soft surfaces, zero for hard. `spread` and `bulge` control how far the dent travels and how much the rim rises. `elasticity` controls recovery speed; zero keeps the dent. `bounce` controls spring damping. Defaults are 0.5 except `softness` (required) and `bounce` (0). The simulation resets on clip changes or when hidden, not at loop boundaries.
+* For a knee, a region can also specify `bend:{upper,lower,start,pivot,end,center,radius}`. Give the two skin joint indices, bind-space `{x,y,z}` points at the proximal joint, rotation pivot, distal joint and soft center, and the joint radius in metres. The straight limb runs down Y with the front toward positive Z. Fade `influence` out along both ends. This supports the front and folds the back before surface contact. No bend is needed for contact itself.
+
 ### Optional cloth
 
 For an animated actor, put `NAKO_cloth` in the GLB's top-level `extensions` and list it in `extensionsUsed`. Keep the usual skin as the fallback for still instances and reduced motion. The simulation uses metres in bind space, relative to the uniformly scaled `root` joint. Use the model's joint order and triangle part order. Set `gravity:{x,y,z}`, `drag` per second and `iterations` (1 to 32 constraint passes per step). `substeps` (1 to 8, default 1) multiplies the 120 Hz simulation rate for stiffer fabric at higher cost. Optional `bumpers` are joint-driven capsules: `{joint,a:{x,y,z},b:{x,y,z},radius}`. Optional `friction` is a nonnegative coefficient of sliding resistance at body and cloth contacts, zero by default.

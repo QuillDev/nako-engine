@@ -45,7 +45,8 @@ pub fn Library.model(mut b: Library, p: Project, mut data: Uploads, id: str, fil
     } else { (Model.read(file) catch { BadModel { why } => fail problem("$id: $why") }, Animations {}) }
     let (one, meshes, pictures) = Model.place(move model, id, PATCH + 1 + data.meshes.len(), data.pictures.len(), p.has_stands()) ?? fail problem("no room for $id")
     let slots = if motion.garment is .Some(g) { g.panels.len() } else { 0 }
-    if one.mesh + meshes.len() + slots > gfx.MESHES { fail problem("no room for $id cloth") }
+    if motion.tissue is .Some(body) { slots += body.panels.len() }
+    if one.mesh + meshes.len() + slots > gfx.MESHES { fail problem("no room for $id moving surfaces") }
     for m in move meshes { data.meshes.push(move m) }
     for _ in 0..slots { data.meshes.push(gfx.Mesh {}) }
     for pic in move pictures { data.pictures.push((move pic, true)) }

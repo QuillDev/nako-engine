@@ -113,6 +113,7 @@ struct Spots { grids: Vec<Grid> = [], lamps: Vec<Lamp> = [] }
 struct Extras {
     @std.Json(rename: "NAKO_jiggle") jiggle: Option<JiggleEntry> = .None
     @std.Json(rename: "NAKO_cloth") cloth: Option<ClothEntry> = .None
+    @std.Json(rename: "NAKO_tissue") tissue: Option<TissueEntry> = .None
     @std.Json(rename: "NAKO_light_spots") spots: Option<Spots> = .None
     @std.Json(rename: "VRMC_vrm") vrm: Option<Vrm> = .None
     @std.Json(rename: "VRMC_springBone") springs: Option<Springs> = .None
@@ -404,6 +405,7 @@ fn assemble(g: Gltf, text: [u8], bin: [u8], move pictures: Vec<paint.Bitmap>, an
     out.pictures = move pictures
     if animated && g.extensions.jiggle is .Some(entry) { motion.attach_jiggle(entry.springs)? }
     if animated && g.extensions.cloth is .Some(entry) { motion.garment = .Some(read_cloth(g, bin, entry, motion.joints.len(), out.parts)?) }
+    if animated && g.extensions.tissue is .Some(entry) { motion.tissue = .Some(read_tissue(g, bin, entry, motion, out.parts)?) }
     if g.extensions.spots is .Some(s) {
         for one in s.grids { if !one.is_valid() { fail bad("The model's light can't be read") } }
         out.light = s.grids.clone()

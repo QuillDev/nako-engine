@@ -67,12 +67,13 @@ fn Library.world(b: Library, p: Project, v: View, r: Player, camera: Camera, w: 
     let (world, actor) = v.world.compose(c.index, b.models, camera, w, h, 0, acting, .None, .Some(air), .Some(r.shadow(v.world)), v.standing(r.cast(), r.near))
     if seconds >= 0.0 && !r.reduced && actor is .Some(j) && c.actor is .Some((_, m)) && r.playing is .Some(a) {
         let motion = b.motion[m]
-        if motion.garment.is_some() || !motion.jiggle.is_empty() {
+        if motion.garment.is_some() || motion.tissue.is_some() || !motion.jiggle.is_empty() {
             if d.scene != r.scene || d.model != m || d.clip != a.track.clip {
                 d = Draping { scene: r.scene, model: m, clip: a.track.clip.clone() }
             }
             d.visible = true
             motion.jiggle_pose(mut d, mut world.poses[j], seconds)
+            if motion.tissue is .Some(body) { body.press(mut d, mut world, j, b.models[m], seconds) }
             if motion.garment is .Some(g) {
                 if g.cloth.step(mut d.state, world.poses[j], seconds) { g.wrap(mut d, mut world, j, b.models[m]) }
                 else { d.state = Drape {} }

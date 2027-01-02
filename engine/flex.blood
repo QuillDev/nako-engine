@@ -1,0 +1,205 @@
+namespace engine
+
+@derive(std.Json)
+struct Bend {
+    upper: u64, lower: u64, start: V3, pivot: V3, end: V3, center: V3, radius: f32
+}
+struct BendState { bands: Vec<Band> = [], tissue: Vec<Compression> = [] }
+
+@derive(Copy)
+struct Hinge {
+    center: V3, radius: f32, angle: f32, sine: f32, cosine: f32, inside: f32
+    spacing: f32, material: Compliance, seconds: f32
+}
+
+fn Bend.hinge(zone: Bend, degrees: f32, material: Compliance, seconds: f32) -> Hinge {
+    let angle = degrees * (std.f32.PI / 360.0)
+    let (sine, cosine) = std.f32.sin_cos(angle)
+    let inside = zone.radius * 2.25
+    Hinge { center: zone.center, radius: zone.radius, angle, sine, cosine, inside,
+            spacing: zone.radius / 5.0, material, seconds }
+}
+
+priv fn Hinge.kneecap(hinge: Hinge, profile: BendProfile, local: V3, height: f32, depth: f32) -> f32 {
+    if local.z <= 0.0 || std.f32.abs(local.y) >= hinge.inside { return 0.0 }
+    let track = (height * profile.cap_tilt + depth * profile.cap_slide) / hinge.radius
+    let tendon = (track - 0.47) / 0.70
+    let rim = (track + 0.42) / (0.26 + 0.32 * hinge.sine)
+    let support = 0.40 * std.f32.exp(0.0 - rim * rim) - 0.52 * std.f32.exp(0.0 - tendon * tendon)
+    let front = ramp(local.z, 0.0, hinge.radius * 0.83)
+    let taper = ramp(std.f32.abs(local.y), hinge.inside, hinge.radius)
+    profile.cap_travel * front * taper * support
+}
+
+priv fn Hinge.roll(hinge: Hinge, length: f32) -> f32 {
+    if length >= hinge.inside { return 0.0 }
+    let fraction = length / hinge.inside
+    (1.0 - fraction) * (1.0 - fraction) * (1.0 + 1.55 * fraction)
+}
+
+@derive(Copy)
+struct Band {
+    upper: f32 = 0.0, lower: f32 = 0.0, pressure: Compression = Compression {}
+}
+
+fn Hinge.include_point(hinge: Hinge, mut bands: [Band], point: V3) {
+    let height = point.y - hinge.center.y
+    let index = std.f32.round(std.f32.abs(height) / hinge.spacing).to_u64()
+    if index >= bands.len() { return }
+    let thickness = hinge.center.z - point.z
+    if height > 0.0 { bands[index].upper = std.f32.max(bands[index].upper, thickness) }
+    else { bands[index].lower = std.f32.max(bands[index].lower, thickness) }
+}
+
+fn Bend.follow(fit: Bend, area: Region, guides: [Guide], joints: [[f32; 16]], mut points: [V3],
+               mut state: BendState, seconds: f32, mut settling: bool) {
+    let upper = joints[fit.upper]
+    let lower = joints[fit.lower]
+    let pivot = apply(upper, fit.pivot)
+    let up = apply(upper, fit.start).sub(pivot).unit()
+    let down = apply(lower, fit.end).sub(pivot).unit()
+    let across = down.cross(up).unit()
+    if across.dot(across) < 0.99 { return }
+    let forward = across.cross(up)
+    let angle = std.f32.acos(std.f32.clamp(0.0 - up.dot(down), -1.0, 1.0))
+    let hinge = fit.hinge(angle * (180.0 / std.f32.PI), area.material, seconds)
+    if state.bands.is_empty() {
+        state.bands = Vec.filled(26, Band {})
+        for row in area.rows { hinge.include_point(mut state.bands, guides[row].at) }
+        state.tissue = Vec.filled(area.rows.len(), Compression {})
+    }
+    let profile = hinge.squeeze(mut state.bands, mut settling)
+    let center = apply(upper, fit.center).add(apply(lower, fit.center)).times(0.5)
+    for index in 0..area.rows.len() {
+        let row = area.rows[index]
+        let offset = hinge.bend(guides[row].at, profile, mut state.tissue[index], mut settling).sub(fit.center)
+        let posed = center.add(across.times(offset.x)).add(up.times(offset.y)).add(forward.times(offset.z))
+        points[row] = points[row].add(posed.sub(points[row]).times(guides[row].pull))
+    }
+}
+
+struct BendProfile {
+    pressure: Vec<V3>, contour: Vec<V3>, fold: f32
+    support: f32, travel: f32
+    cap_tilt: f32, cap_slide: f32, cap_travel: f32
+}
+
+fn Hinge.squeeze(hinge: Hinge, mut bands: [Band], mut settling: bool) -> BendProfile {
+    let contour = [v3(band.upper, band.lower, 0.0) for band in bands]
+    let pads = hinge.sample_band(contour, hinge.radius)
+    let clearance = hinge.radius / std.f32.max(hinge.radius, (pads.x + pads.y) * 0.5)
+    let reach = hinge.sine / clearance
+    let support = ramp(std.f32.sqrt(std.f32.max(0.0, 1.0 - reach * reach)), 0.39, 0.84)
+    let samples = Vec.filled(bands.len(), V3 {})
+    for index in 0..bands.len() {
+        let length = index.to_f32() * hinge.spacing
+        let thickness = 0.5 * (bands[index].upper + bands[index].lower)
+        let turn = hinge.sine * (1.0 - hinge.roll(length) * support)
+        let touch = thickness * turn - length * hinge.cosine
+        if bands[index].pressure.advance(hinge.material, touch, hinge.seconds) { settling = true }
+        let shift = (bands[index].lower - bands[index].upper) * turn * 0.5
+        samples[index] = v3(shift, bands[index].pressure.depth, 0.0)
+    }
+    let smooth = Vec.filled(bands.len(), V3 {})
+    let radius = hinge.radius * (0.20 + hinge.material.spread * 0.48)
+    for index in 0..bands.len() {
+        let total = 0.0f32
+        for other in 0..bands.len() {
+            let distance = (index.to_f32() - other.to_f32()) * hinge.spacing / radius
+            let weight = std.f32.exp(0.0 - distance * distance)
+            smooth[index] = smooth[index].add(samples[other].times(weight))
+            total += weight
+        }
+        smooth[index] = smooth[index].times(1.0 / total)
+    }
+    let joint = hinge.sample_band(contour, hinge.radius * 0.6)
+    let fold = std.f32.clamp(joint.y - joint.x, 0.0 - hinge.radius * 0.3, hinge.radius * 0.3) * hinge.sine * support
+    let (cap_slide, cap_tilt) = std.f32.sin_cos(hinge.angle / 3.0)
+    let cap_travel = hinge.radius * hinge.sine * hinge.cosine * hinge.cosine * hinge.cosine
+    BendProfile { pressure: move smooth, contour: move contour, fold, support, travel: clearance * clearance, cap_tilt, cap_slide, cap_travel }
+}
+
+priv fn Hinge.sample_band(hinge: Hinge, bands: [V3], distance: f32) -> V3 {
+    let scaled = std.f32.clamp(distance / hinge.spacing, 0.0, (bands.len() - 2).to_f32())
+    let index = scaled.to_u64()
+    let blend = scaled - index.to_f32()
+    bands[index].times(1.0 - blend).add(bands[index + 1].times(blend))
+}
+
+fn Hinge.bend(hinge: Hinge, point: V3, bands: BendProfile, mut cushion: Compression, mut settling: bool) -> V3 {
+    let local = point.sub(hinge.center)
+    let length = std.f32.abs(local.y)
+    let side = if local.y < 0.0 { -1.0f32 } else { 1.0f32 }
+    let sine = hinge.sine
+    let cosine = hinge.cosine
+    let normal = cosine * length + sine * local.z
+    let along = cosine * local.z - sine * length
+    let blend = hinge.radius * 0.32
+    let free = 0.0f32
+    let wrap = 0.0f32
+    if length < hinge.inside {
+        let round = ramp(local.z, 0.0, hinge.radius * 0.5)
+        let front = if local.z < 0.0 - blend { 0.0f32 } else if local.z > blend { local.z }
+                    else { (local.z + blend) * (local.z + blend) / (4.0 * blend) }
+        if length < hinge.radius {
+            let taper = 1.0 - length / hinge.radius
+            let (turn, arc) = std.f32.sin_cos(hinge.angle * (1.0 - taper * taper))
+            normal += (turn - sine) * front
+            along += (arc - cosine) * front + (sine - turn) * round * length
+        }
+        if round < 1.0 {
+            let rolling = hinge.roll(length)
+            let roll = rolling * sine * (front - local.z)
+            wrap = std.f32.max(0.0, normal + roll)
+            let width = (0.54 - 0.29 * ramp(sine, 0.18, 0.55)) * hinge.radius * cosine
+            let shift = bands.fold * ramp(length, hinge.radius, 0.0) * ramp(0.0 - local.z, 0.0, hinge.radius * 0.5)
+            let distance = std.f32.abs(wrap * side + shift)
+            let corner = if distance < width { 0.5 * (width + distance * distance / width) } else { distance }
+            let back = (1.0 - round) * ramp(length, hinge.inside, 1.85 * hinge.radius)
+            free = back * bands.support
+            let travel = back * bands.travel / std.f32.max(cosine, 0.86)
+            let curve = (corner - wrap) * rolling
+            let reach = length + travel * (roll + sine * sine * curve)
+            let slide = hinge.sample_band(bands.contour, reach).sub(hinge.sample_band(bands.contour, length))
+            let share = ramp(local.y, 0.0 - hinge.radius, hinge.radius)
+            let fill = slide.x * share + slide.y * (1.0 - share)
+            along -= travel * (sine * (roll + curve) + fill * ramp(0.0 - local.z, 0.0, hinge.radius * 0.65))
+        }
+    }
+    let across = local.x
+    if length < hinge.radius * 4.5 {
+        let material = hinge.material
+        let edge = ramp(length / hinge.radius, 0.0, 0.85) * ramp(length / hinge.radius, 4.5, 3.83)
+        let reach = (0.0 - along) / hinge.radius
+        let seam = hinge.sample_band(bands.pressure, 0.0 - along).x * side * ramp(reach, 0.4, 1.55) * ramp(reach, 4.63, 3.89)
+        normal -= seam
+        let width = hinge.radius * sine * edge * (0.06 + 0.42 * material.spread)
+        let need = 0.0 - normal
+        if std.f32.abs(normal) < width {
+            let taper = 1.0 - std.f32.abs(normal) / width
+            need = std.f32.max(0.0, need) + width * 0.25 * taper * taper * material.softness
+        }
+        normal += std.f32.max(0.0, need)
+        normal += free * (wrap - normal)
+        need += free * (0.0 - wrap - need)
+        if need > 0.0 || cushion.depth != 0.0 || cushion.velocity != 0.0 {
+            if cushion.advance(material, need, hinge.seconds) { settling = true }
+            let push = std.f32.max(0.0, need)
+            let spring = (cushion.depth - push) * edge
+            normal = std.f32.max(0.0, normal + sine * spring)
+            along += cosine * spring
+        }
+        let depth = hinge.sample_band(bands.pressure, length).y
+        let volume = depth * material.bulge * edge * (0.25 + 0.78 * material.softness)
+        let outside = ramp(normal, 0.0, hinge.radius * 0.68)
+        let offset = local.x / hinge.radius
+        let flank = ramp(local.z, 0.0 - hinge.radius * 0.84, 0.0)
+        across += offset * volume * (0.36 + 0.75 * flank)
+        let crease = length * 0.05 * ramp(length, hinge.radius, 0.0)
+        let clearance = hinge.radius * 0.0015 * edge + crease
+        normal = std.f32.max(normal, clearance) + outside * volume * 0.43 * sine + seam * (1.0 - free)
+    }
+    normal *= side
+    along += hinge.kneecap(bands, local, normal, along)
+    hinge.center.add(v3(across, cosine * normal - sine * along, sine * normal + cosine * along))
+}

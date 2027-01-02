@@ -17,6 +17,7 @@ pub struct Animation { pub name: str, pub seconds: f32 = 0.0, tracks: Vec<Track>
 pub struct Animations {
     jiggle: Vec<Jiggle> = []
     garment: Option<Garment> = .None
+    tissue: Option<Tissue> = .None
     pub clips: Vec<Animation> = []
     names: Vec<str> = []
     parents: Vec<Option<u64>> = []
