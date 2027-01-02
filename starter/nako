@@ -38,7 +38,7 @@ def engine(newest=False):
             run("git", "clone", "-q", REPO, new); run("git", "-C", new, "checkout", "-q", "--detach", commit(new)); fill(new); new.rename(at)
         finally: shutil.rmtree(new, ignore_errors=True)
     elif newest:
-        run("git", "-C", at, "fetch", "-q", "origin", "--tags"); run("git", "-C", at, "checkout", "-q", "--detach", commit(at)); fill(at)
+        run("git", "-C", at, "fetch", "-q", "--no-recurse-submodules", "--tags", "origin"); run("git", "-C", at, "checkout", "-q", "--detach", commit(at)); fill(at)
     return at
 
 
